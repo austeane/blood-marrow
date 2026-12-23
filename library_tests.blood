@@ -15,3 +15,24 @@ test "a date too late to be stored is no date" {
     assert seconds("1960-01-01T00:00:00Z") == 0
     assert seconds("2026-12-01T10:00:00Z") == 1_796_119_200
 }
+
+test "only files of the index are its own" {
+    assert is_own("12w0-3") && is_own("7f-0")
+    assert !is_own("film-1") && !is_own("holiday.mp4") && !is_own("1w-") && !is_own("")
+    for name in [".notes.blood-tmp-7-8", ".blood-tmp-7-8", "catalog", ".catalog", "catalog.blood-tmp-7-8", "..catalog.blood-tmp-7-8", ".film-1.blood-tmp-7-8"] { assert !is_unfinished(name) }
+}
+
+test "each file of the index is known when a killed run left it unfinished" {
+    provide { Real } { at_home { mut h =>
+        for name in ["catalog", "barren", "forgotten", "forgetting", "12w0-3", "7f-0"] {
+            let folder = "${h.path}/of-$name"
+            std.sys.Fs.make_dir_all(folder)?
+            let n = Shared.new_atomic<u64>(0)
+            defer Shared.release_atomic(move n)
+            // The file is made; then neither writing nor removing it works.
+            let done = provide { Killed(1, n.share()) } { try { std.sys.Fs.write_atomic("$folder/$name", [1, 2])?; true } catch { std.sys.IoError { .. } => false } }
+            let left = names_in(folder)?
+            assert !done && left.len() == 1 && left[0] != name && is_unfinished(left[0])
+        }
+    }? }
+}

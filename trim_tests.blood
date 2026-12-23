@@ -78,8 +78,3 @@ test "control codes are not printed" {
     put_visible("a\u{1b}[2J\u{7}b\u{9b}c\u{202e}d\u{7f}\n\té", mut out)
     assert out.to_str()? == "a[2Jbcd\n\té"
 }
-
-test "only files of the index are its own" {
-    assert is_own("12w0-3") && is_own("7f-0")
-    assert !is_own("film-1") && !is_own("holiday.mp4") && !is_own("1w-") && !is_own("")
-}

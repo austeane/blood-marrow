@@ -732,8 +732,17 @@ pub fn unswept(c: Catalog, home: str) -> Vec<str> needs { std.sys.Fs } fails { s
     [e.name.clone() for e in std.sys.Fs.list("$home/$SEGMENTS")? if !used.contains(e.name) && (is_own(e.name) || is_unfinished(e.name))]
 }
 
-/// Whether `name` is that of a file which `write_atomic` had not finished.
-pub fn is_unfinished(name: str) -> bool { name.starts_with(".") && name.contains(".blood-tmp-") }
+/// The files beside the segments that are written with `write_atomic`.
+const WRITTEN: [str; 4] = ["catalog", "barren", FORGOTTEN, FORGETTING]
+
+/// Whether `name` is that of a file of the index which `write_atomic` had not finished, such as
+/// `.catalog.blood-tmp-7-8`. Another program's unfinished file can lie in the same folder.
+pub fn is_unfinished(name: str) -> bool {
+    let end = name.find(".blood-tmp-") ?? 0
+    if end == 0 || !name.starts_with(".") { return false }
+    for w in WRITTEN { if name[1..end] == w { return true } }
+    is_own(name[1..end])
+}
 
 /// Removes a file of the index, and says whether that worked. On Windows it fails while another program, such
 /// as a search or a virus scanner, has the file open. The next change removes it then.

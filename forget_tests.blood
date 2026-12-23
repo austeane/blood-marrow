@@ -328,6 +328,8 @@ test "files that a killed run left are gone too, also when nothing else is to be
         let kept = "${h.path}-kept"
         std.sys.Fs.write(kept, std.sys.Fs.read(from)?)?
         h.leave_behind(from)?
+        // This one is not marrow's.
+        put("${h.path}/.notes.blood-tmp-7-9", "the notes of another program")?
         // The catalog and the segment have it too.
         assert h.having("ylophagous")?.len() == 5
         // A search that has nothing to read leaves them. Forgetting does not.
@@ -341,7 +343,7 @@ test "files that a killed run left are gone too, also when nothing else is to be
         put("${h.path}/forgetting", "")?
         assert h.having("ylophagous")?.len() == 3 && h.finds("heron")?
         h.is_clean()?
-        assert !is_forgetting(h.path)?
+        assert !is_forgetting(h.path)? && std.sys.Fs.exists("${h.path}/.notes.blood-tmp-7-9")?
         std.sys.Fs.remove(kept)?
     }? }
 }
