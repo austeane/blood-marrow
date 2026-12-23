@@ -222,6 +222,50 @@ test "short pread succeeds across partial reads and fails cleanly on early EOF" 
     }? }
 }
 
+/// Wraps `Fs` like a system that gives no file a number from `limit` on, which is what `ulimit -n` does.
+layer FewFiles(limit: i32): std.sys.Fs needs { std.sys.Fs } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        let raw = std.os.into_raw(std.sys.Fs.open(path, how)?)
+        if raw >= limit {
+            std.sys.close_quiet(std.os.from_raw(raw))
+            fail std.sys.io_of(std.os.EMFILE, path)
+        }
+        std.os.from_raw(raw)
+    }
+    ..
+}
+
+/// Opens an index of 200 segments three times, so that files left open would add up, and reads in it. Returns
+/// how many segments did without an open file.
+fn read_200(home: str) -> u64 needs { std.sys.Fs, Bulk, std.tasks.Tasks, std.test.Asserts } fails { std.sys.IoError, std.Malformed, Damaged } {
+    let mapped: u64 = 0
+    for _ in 0..3 {
+        let segs: Vec<Segment> = []
+        defer close_all(move segs)
+        let loaded = open_index(home, .None, mut segs)?
+        assert segs.len() == 200
+        for want_n in [0u64, 100, 199] {
+            let q = Query.new()
+            q.ask("\"unique_item_$want_n\"")
+            let found = search(loaded, segs, mut q)?
+            assert found.len() == 1 && loaded.sources[found[0].file].session == "seg$want_n"
+        }
+        let all = texts_of(segs, 150)?
+        assert all.len() == 1
+        let cache = ViewCache.new()
+        defer ViewCache.close(move cache)
+        let u = Unpacked.new()
+        cache.unpack(segs, all[0].0, all[0].1, mut u)?
+        assert std.bytes.to_str(u.text(all[0].1))?.contains("marker150")
+        mapped = 0
+        for k in 0..segs.len() { if segs[k].held is .Map(_) { mapped += 1 } }
+        for k in [0u64, 199] {
+            assert segs[k].is_whole() && segs[k].stale([true for _ in 0..200])? == 1
+        }
+    }
+    mapped
+}
+
 test "200 segments open, search, show and close cleanly without leaking descriptors" {
     provide { Real } { at_home { mut h =>
         std.sys.Fs.make_dir_all("${h.path}/$SEGMENTS")?
@@ -244,25 +288,13 @@ test "200 segments open, search, show and close cleanly without leaking descript
             c.parts.push(Part { name, count: w.count, text: w.text, size: sz })
         }
         c.save(h.path)?
-        // Repeat 3 times so any leaked descriptor across 200 segments would accumulate to 600+.
-        for _ in 0..3 {
-            let segs: Vec<Segment> = []
-            defer close_all(move segs)
-            let loaded = open_index(h.path, .None, mut segs)?
-            assert segs.len() == 200
-            for want_n in [0u64, 100, 199] {
-                let q = Query.new()
-                q.ask("\"unique_item_$want_n\"")
-                let found = search(loaded, segs, mut q)?
-                assert found.len() == 1 && loaded.sources[found[0].file].session == "seg$want_n"
-            }
-            let all = texts_of(segs, 150)?
-            assert all.len() == 1
-            let cache = ViewCache.new()
-            defer ViewCache.close(move cache)
-            let u = Unpacked.new()
-            cache.unpack(segs, all[0].0, all[0].1, mut u)?
-            assert std.bytes.to_str(u.text(all[0].1))?.contains("marker150")
-        }
+        assert read_200(h.path)? == 0
+        // With fewer files than segments the largest keep theirs, and all are read just the same.
+        if std.os.windows() { return }
+        let free = std.os.into_raw(std.sys.Fs.open("${h.path}/catalog", .Read)?)
+        std.sys.close_quiet(std.os.from_raw(free))
+        provide { FewFiles(free + 60) } { assert read_200(h.path)? > 140 }
+        // Also when there is room for the lock and one file more.
+        provide { FewFiles(free + 2) } { assert read_200(h.path)? == 200 }
     }? }
 }

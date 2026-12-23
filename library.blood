@@ -638,8 +638,37 @@ pub fn open_index(home: str, move have: Option<Catalog>, mut segs: Vec<Segment>)
         .Some(h) => if h.is_current(home)? { h } else { Catalog.load(home)? },
         .None => Catalog.load(home)?,
     }
-    for p in c.parts { segs.push(Segment.open("$home/$SEGMENTS/${p.name}")?) }
+    if open_parts(c, home, .None, mut segs)? { return c }
+    // More segments than files may be open. The largest keep theirs, and some stay free for the rest of the run.
+    let room = if segs.len() > SPARE_FILES { segs.len() - SPARE_FILES } else { 0 }
+    let few = std.mem.replace(mut segs, [])
+    for s in move few { Segment.close(move s) }
+    let sizes: Vec<(u64, u64)> = [(c.parts[k].size, k) for k in 0..c.parts.len()]
+    sizes.sort_by { x, y => if x.0 > y.0 { .Less } else if x.0 < y.0 { .Greater } else { .Equal } }
+    let large: Set<u64> = Set.new()
+    for k in 0..std.num.min(room, sizes.len()) { let _ = large.insert(sizes[k].1) }
+    if !open_parts(c, home, .Some(large), mut segs)? { fail std.sys.io_of(std.os.EMFILE, "$home/$SEGMENTS") }
     c
+}
+
+/// Files that a run may still open next to those of the index.
+const SPARE_FILES: u64 = 16
+
+/// Opens the segments of `c`, and lets go of the files of those not in `large`, when that is given. Says no
+/// when the system allows no more open files.
+priv fn open_parts(c: Catalog, home: str, large: Option<Set<u64>>, mut segs: Vec<Segment>) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    for k in 0..c.parts.len() {
+        let s = try { Segment.open("$home/$SEGMENTS/${c.parts[k].name}")? } catch {
+            std.sys.IoError { kind, path } => {
+                if kind == std.sys.io_of(std.os.EMFILE, path).kind || kind == std.sys.io_of(std.os.ENFILE, path).kind { return false }
+                fail std.sys.IoError { kind, path }
+            },
+            _ => ?
+        }
+        let stays = match large { .Some(l) => l.contains(k), .None => true }
+        segs.push(if stays { s } else { Segment.let_go(move s)? })
+    }
+    true
 }
 
 /// Takes out segments that are missing or not as long as they were written, and with `closely` also

@@ -1,13 +1,18 @@
 /// Reads one segment on demand: keeps only the open file descriptor until a caller maps its tables,
-/// and reads packed text blocks with `pread` so they stay out of mmap RSS.
+/// and reads packed text blocks with `pread` so they stay out of mmap RSS. When a system allows fewer
+/// open files than there are segments, the small ones are mapped instead (`Segment.let_go`).
 namespace marrow
 
 /// Packed text that no longer unpacks.
 @derive(Copy)
 pub struct Damaged {}
 
-/// One segment file: its open descriptor and footer offsets. Tables are mapped briefly via `view()`.
-pub struct Segment { fd: std.os.Fd, len: u64, docs: u64, runs: u64, dict: u64, sparse: u64, blocks: u64, post: u64, end: u64 }
+/// What keeps the file of a segment readable, also after a newer index has removed it: the open file, or
+/// a map of it, which needs no open file.
+pub enum Held { File(std.os.Fd), Map(std.ReadMap) }
+
+/// One segment file and its footer offsets. Tables are mapped briefly via `view()`.
+pub struct Segment { held: Held, len: u64, docs: u64, runs: u64, dict: u64, sparse: u64, blocks: u64, post: u64, end: u64 }
 
 /// Temporary read-only mapping of one segment's tables; close immediately after use to bound RSS.
 pub struct View { map: std.ReadMap, docs: u64, runs: u64, dict: u64, sparse: u64, blocks: u64, post: u64, end: u64 }
@@ -51,7 +56,7 @@ pub fn Segment.open(path: str) -> Segment needs { std.sys.Fs } fails { std.sys.I
         || (runs - docs) % DOC_ROW != 0 || (dict - runs) % 8 != 0 || (blocks - sparse) % 8 != 0 || (post - blocks) % 16 != 0 {
         fail std.Malformed { at }
     }
-    Segment { fd, len: n, docs, runs, dict, sparse, blocks, post, end: at }
+    Segment { held: .File(move fd), len: n, docs, runs, dict, sparse, blocks, post, end: at }
 }
 
 /// A map that cannot be closed goes with the process, so there is nothing to do about it.
@@ -60,17 +65,48 @@ priv fn shut(move m: std.ReadMap) -> bool {
 }
 
 pub fn Segment.close(move s: Segment) needs { std.sys.Fs } {
-    let Segment { fd, .. } = s
-    std.sys.close_quiet(move fd)
+    let Segment { held, .. } = s
+    match move held {
+        .File(fd) => { std.sys.close_quiet(move fd) },
+        .Map(map) => { let _ = shut(move map) },
+    }
+}
+
+/// The same segment with its file closed and mapped until the segment is closed.
+pub fn Segment.let_go(move s: Segment) -> Segment needs { std.sys.Fs } fails { std.sys.IoError } {
+    let Segment { held, len, docs, runs, dict, sparse, blocks, post, end } = s
+    let map = match move held {
+        .Map(map) => map,
+        .File(fd) => {
+            defer std.sys.close_quiet(move fd)
+            std.sys.Fs.mmap_ro_fd(fd)?
+        },
+    }
+    Segment { held: .Map(move map), len, docs, runs, dict, sparse, blocks, post, end }
+}
+
+/// The bytes of the segment, and where they start in it: all of an open file, or, of one that stays mapped,
+/// a copy from `from` on.
+priv fn Segment.bytes(s: Segment, from: u64) -> (std.ReadMap, u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let (map, at): (std.ReadMap, u64) = match s.held {
+        .File(fd) => (std.sys.Fs.mmap_ro_fd(fd)?, 0),
+        .Map(all) => {
+            let part = std.bytes.Bytes.with_capacity(s.len - from)
+            part.push_bytes(all.view_of()[from..s.len])
+            (std.ReadMap.from_bytes(move part), from)
+        },
+    }
+    if map.len() + at != s.len {
+        let _ = shut(move map)
+        fail std.sys.io_of(std.os.EIO, "")
+    }
+    (map, at)
 }
 
 pub fn Segment.view(s: Segment) -> View needs { std.sys.Fs } fails { Damaged } {
-    let map = std.sys.Fs.mmap_ro_fd(s.fd) catch { _ => fail Damaged {} }
-    if map.len() != s.len {
-        let _ = shut(move map)
-        fail Damaged {}
-    }
-    View { map, docs: s.docs, runs: s.runs, dict: s.dict, sparse: s.sparse, blocks: s.blocks, post: s.post, end: s.end }
+    // The packed text stands before the tables and is not needed here.
+    let (map, at) = s.bytes(s.docs) catch { _ => fail Damaged {} }
+    View { map, docs: s.docs - at, runs: s.runs - at, dict: s.dict - at, sparse: s.sparse - at, blocks: s.blocks - at, post: s.post - at, end: s.end - at }
 }
 
 pub fn View.close(move v: View) {
@@ -80,8 +116,8 @@ pub fn View.close(move v: View) {
 
 /// Whether every byte is as it was written.
 pub fn Segment.is_whole(s: Segment) -> bool needs { std.sys.Fs } {
-    let open: Option<std.ReadMap> = try std.sys.Fs.mmap_ro_fd(s.fd)
-    let .Some(map) = move open else { return false }
+    let open: Option<(std.ReadMap, u64)> = try s.bytes(0)
+    let .Some((map, _)) = move open else { return false }
     let n = map.len()
     let ok = n == s.len && n >= 16 && std.hash.wyhash(map.view_of()[0..n - 16], 0) == map.read_le(n - 16, 8)
     let _ = shut(move map)
@@ -222,11 +258,7 @@ pub fn View.next_posting(v: View, mut it: Postings) -> Option<(u64, u64)> {
 
 /// Adds how many documents each file has here to `counts`.
 pub fn Segment.tally(s: Segment, mut counts: Vec<u64>) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let map = std.sys.Fs.mmap_ro_fd(s.fd)?
-    if map.len() != s.len {
-        let _ = shut(move map)
-        fail std.sys.io_of(std.os.EIO, "")
-    }
+    let (map, _) = s.bytes(0)?
     let n = (s.dict - s.runs) / 8
     for k in 0..n {
         let end = if k + 1 < n { map.read_le(s.runs + k * 8 + 12, 4) } else { s.count() }
@@ -237,11 +269,7 @@ pub fn Segment.tally(s: Segment, mut counts: Vec<u64>) needs { std.sys.Fs } fail
 
 /// How many documents belong to files marked in `dead`.
 pub fn Segment.stale(s: Segment, dead: Vec<bool>) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
-    let map = std.sys.Fs.mmap_ro_fd(s.fd)?
-    if map.len() != s.len {
-        let _ = shut(move map)
-        fail std.sys.io_of(std.os.EIO, "")
-    }
+    let (map, _) = s.bytes(0)?
     let n = (s.dict - s.runs) / 8
     let sum: u64 = 0
     for k in 0..n {
@@ -284,11 +312,14 @@ pub fn View.unpack(v: View, s: Segment, seg: u64, i: u64, mut u: Unpacked) needs
     let end = v.map.read_le(v.blocks + lo * 16 + 12, 4)
     let off = v.map.read_le(v.blocks + lo * 16, 8)
     let size = v.map.read_le(v.blocks + lo * 16 + 8, 4)
-    if off > v.docs || size > v.docs - off { fail Damaged {} }
+    if off > s.docs || size > s.docs - off { fail Damaged {} }
     u.zbuf.clear()
-    while u.zbuf.len() < size {
-        let got = std.sys.Fs.read_at(s.fd, off + u.zbuf.len(), size - u.zbuf.len(), mut u.zbuf) catch { _ => fail Damaged {} }
-        if got == 0 { fail Damaged {} }
+    match s.held {
+        .Map(all) => { u.zbuf.push_bytes(all.view_of()[off..off + size]) },
+        .File(fd) => while u.zbuf.len() < size {
+            let got = std.sys.Fs.read_at(fd, off + u.zbuf.len(), size - u.zbuf.len(), mut u.zbuf) catch { _ => fail Damaged {} }
+            if got == 0 { fail Damaged {} }
+        },
     }
     u.raw = try { std.compress.zstd.decompress(u.zbuf, 1_000_000_000)? } catch { _ => fail Damaged {} }
     u.starts.clear()
