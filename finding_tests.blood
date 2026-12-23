@@ -257,7 +257,7 @@ test "lines that are not there" {
     provide { Real } { at_home { mut h =>
         put(h.file(), said("the walrus sings"))?
         assert h.refused(["show", "a", "9"])?.contains("has 1 lines")
-        assert h.refused(["show", "a", "two"])?.contains("not a line number") && h.refused(["raw", "a", "0"])?.contains("not a line number")
+        assert h.refused(["show", "a", "0"])?.contains("not a line number") && h.refused(["raw", "a", "0"])?.contains("not a line number")
         assert h.refused(["show", "nosuch"])?.contains("marrow list")
         assert h.refused(["list", "--limit", "0"])?.contains("at least 1")
     }? }

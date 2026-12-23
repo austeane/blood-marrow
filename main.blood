@@ -116,11 +116,11 @@ pub struct Find {
     @cli.Command(help: "Print JSON") json: bool,
 }
 
-/// `marrow show ID [LINE]`: a session's requests and answers, or everything near one line.
+/// `marrow show ID [LINE] [WORDS...]`: a session's requests and answers, or everything near one line.
 @derive(cli.Command)
 @cli.Command(name: "marrow show")
 pub struct Show {
-    @cli.Command(positional: true, help: "A session id from a search, and optionally a line") what: Vec<str>,
+    @cli.Command(positional: true, help: "A session id, and optionally a line number and/or words to focus on") what: Vec<str>,
     @cli.Command(last_wins: true, default: "5", value_name: "N", help: "Texts to show on each side of LINE") around: u64,
 }
 
@@ -712,6 +712,17 @@ pub fn texts_of(segs: Vec<Segment>, at: u64) -> Vec<(u64, u64)> {
     [(x.1, x.2) for x in found]
 }
 
+/// What stands after the id: a line, words to look for, or a line and then words.
+priv fn parse_show(what: Vec<str>) -> (u64, Option<Query>) fails { marrow.Refused } {
+    if what.len() < 2 { return (0, .None) }
+    let line: Option<u64> = try std.num.parse_u64(what[1])
+    if line is .Some(n) && n == 0 { fail Refused { why: "\"${what[1]}\" is not a line number" } }
+    let words: Vec<str> = [what[k].clone() for k in (if line is .Some(_) { 2u64 } else { 1u64 })..what.len()]
+    let q = Query.new()
+    q.ask(asked_in(words))
+    (line ?? 0, if q.words.len() > 0 { .Some(q) } else { .None })
+}
+
 priv fn show(home: str, move have: Option<Catalog>, s: Show)
     needs { Machine } fails { std.sys.IoError, std.Malformed, Damaged, marrow.Refused } {
     if s.what.len() == 0 { fail Refused { why: "say which session, by its id" } }
@@ -719,28 +730,81 @@ priv fn show(home: str, move have: Option<Catalog>, s: Show)
     defer close_all(move segs)
     let c = open_index(home, move have, mut segs)?
     let (g, at) = locate(c, s.what[0])?
-    let line: u64 = if s.what.len() > 1 { line_in(s.what)? } else { 0 }
-    let last = c.sources[at].lines
-    if line > last { fail Refused { why: "that transcript has $last lines, so no line $line" } }
+    let (line, focus) = parse_show(s.what)?
+    if line > c.sources[at].lines { fail Refused { why: "that transcript has ${c.sources[at].lines} lines, so no line $line" } }
     let out = std.bytes.Bytes.new()
     heading(c, if c.sources[at].sub.len() > 0 { [at] } else { g }, false, mut out)
     out.push_str("   ${c.sources[at].path}\n\n")
     let u = Unpacked.new()
     let all = texts_of(segs, at)
-    if line > 0 {
-        let mid: u64 = 0
-        for k in 0..all.len() { if segs[all[k].0].doc(all[k].1).line <= line { mid = k } }
-        for k in (if mid > s.around { mid - s.around } else { 0 })..std.num.min(all.len(), mid + s.around + 1) {
-            let (n, i) = all[k]
-            let d = segs[n].doc(i)
-            segs[n].unpack(n, i, mut u)?
-            out.push_str("${d.line} ${role_name(d.role)}: ")
-            // The line asked for in full, unless it is a whole file; what stands around it in short.
-            if d.line == line { put_ends(u.text(i), 6000, 2000, mut out) } else { put_ends(u.text(i), 700, 300, mut out) }
-            out.push_str("\n\n")
-        }
-    } else { outline(c.sources[at], segs, all, mut u, mut out)? }
+    if line > 0 { show_line(segs, all, line, s.around, focus, mut u, mut out)? }
+    else { outline(c.sources[at], segs, all, focus, mut u, mut out)? }
     say(out.to_str() ?? "")?
+}
+
+/// Prints one text around `line`, keeping prose neighbors whole, compressing tool chatter to single
+/// lines, and bridging across tool bursts to reach the stretch's request and next agent reply.
+priv fn show_line(segs: Vec<Segment>, all: Vec<(u64, u64)>, line: u64, around: u64, focus: Option<Query>, mut u: Unpacked, mut out: std.bytes.Bytes) fails { Damaged } {
+    if all.len() == 0 { return }
+    let mid: u64 = 0
+    for k in 0..all.len() { if segs[all[k].0].doc(all[k].1).line <= line { mid = k } }
+    let lo = if mid > around { mid - around } else { 0 }
+    let hi = std.num.min(all.len(), mid + around + 1)
+    let d_mid = segs[all[mid].0].doc(all[mid].1)
+    let (ask_k, ans_k): (u64, u64) = (u64.MAX, u64.MAX)
+    if around > 0 && d_mid.role != 'm' && lo > 0 && !(for k in lo..mid { if segs[all[k].0].doc(all[k].1).role == 'm' { break true } } else { false }) {
+        let k = lo
+        while k > (if lo > 20 { lo - 20 } else { 0 }) {
+            k -= 1
+            let e = segs[all[k].0].doc(all[k].1)
+            if e.began != d_mid.began { break }
+            if e.role == 'm' { ask_k = k; break }
+        }
+    }
+    if around > 0 && hi < all.len() {
+        let last_r = segs[all[hi - 1].0].doc(all[hi - 1].1).role
+        if last_r == 'c' || last_r == 't' || !(for k in (mid + 1)..hi { if segs[all[k].0].doc(all[k].1).role == 'a' { break true } } else { false }) {
+            for k in hi..std.num.min(all.len(), hi + 20) {
+                let e = segs[all[k].0].doc(all[k].1)
+                if e.role == 'a' && e.len >= 12 { ans_k = k; break }
+            }
+        }
+    }
+    let (near_l, near_r): (u64, u64) = (u64.MAX, u64.MAX)
+    let kl = mid
+    while kl > lo { kl -= 1; let r = segs[all[kl].0].doc(all[kl].1).role; if r == 'a' || r == 'm' || r == 'b' { near_l = kl; break } }
+    for kr in (mid + 1)..hi { let r = segs[all[kr].0].doc(all[kr].1).role; if r == 'a' || r == 'm' || r == 'b' { near_r = kr; break } }
+    if ask_k < all.len() {
+        put_show_entry(segs, all[ask_k], false, true, focus, mut u, mut out)?
+        if ask_k + 1 < lo { out.push_str("[... ${lo - ask_k - 1} tool steps]\n\n") }
+    }
+    for k in lo..hi {
+        let d = segs[all[k].0].doc(all[k].1)
+        let dist = if k >= mid { k - mid } else { mid - k }
+        put_show_entry(segs, all[k], d.line == line, dist <= 2 || k == near_l || k == near_r || d.began == d_mid.began, focus, mut u, mut out)?
+    }
+    if ans_k < all.len() {
+        if ans_k > hi { out.push_str("[... ${ans_k - hi} tool steps]\n\n") }
+        put_show_entry(segs, all[ans_k], false, true, focus, mut u, mut out)?
+    }
+}
+
+priv fn put_show_entry(segs: Vec<Segment>, at: (u64, u64), is_target: bool, near_prose: bool, focus: Option<Query>, mut u: Unpacked, mut out: std.bytes.Bytes) fails { Damaged } {
+    let (n, i) = at
+    let d = segs[n].doc(i)
+    segs[n].unpack(n, i, mut u)?
+    let raw = u.text(i)
+    out.push_str("${d.line} ${role_name(d.role)}: ")
+    if is_target {
+        if focus is .Some(q) { put_focused(raw, q, 1000, 2200, 800, mut out) } else { put_ends(raw, 3200, 1500, mut out) }
+        out.push_str("\n\n")
+    } else if near_prose && d.role != 'c' && d.role != 't' {
+        put_ends(raw, 700, 300, mut out)
+        out.push_str("\n\n")
+    } else {
+        put_flat(raw, if d.role == 'c' { 160u64 } else if d.role == 't' { 120u64 } else { 200u64 }, mut out)
+        out.push_byte('\n')
+    }
 }
 
 /// The line in `ID LINE`.
@@ -752,13 +816,20 @@ priv fn line_in(what: Vec<str>) -> u64 fails { marrow.Refused } {
 }
 
 /// About how many bytes the outline of a session may take, and the least and most for one text of it.
-const OUTLINE: u64 = 14_000
-const ENTRY_MIN: u64 = 120
-const ENTRY_MAX: u64 = 700
+const OUTLINE: u64 = 5_500
+const ENTRY_MIN: u64 = 110
+const ENTRY_MAX: u64 = 650
+const DECISION_CUES: [str; 12] = ["instead", "decided", "never ", "always ", "switch", "don't ", "prefer", "actually", "keep ", "let's use", "changed", "must "]
 
-/// Each request of a session, then the last thing the agent said before the next one. The more there
-/// are, the less is shown of each; of a very long session, the beginning and more of the end.
-priv fn outline(s: Source, segs: Vec<Segment>, all: Vec<(u64, u64)>, mut u: Unpacked, mut out: std.bytes.Bytes) fails { Damaged } {
+priv fn is_decision(d: [u8]) -> bool {
+    if d.len() < 20 || d.len() > 500 { return false }
+    for cue in DECISION_CUES { if find_fold(d, std.bytes.of_str(cue)) < d.len() { return true } }
+    false
+}
+
+/// Each request of a session, then the last thing the agent said before the next one. With `focus`
+/// words, leads with the turns that match them; on long sessions, also surfaces middle decision turns.
+priv fn outline(s: Source, segs: Vec<Segment>, all: Vec<(u64, u64)>, focus: Option<Query>, mut u: Unpacked, mut out: std.bytes.Bytes) fails { Damaged } {
     let rows: Vec<(u64, u64)> = []
     let answer: Option<(u64, u64)> = .None
     for (n, i) in all {
@@ -771,19 +842,91 @@ priv fn outline(s: Source, segs: Vec<Segment>, all: Vec<(u64, u64)>, mut u: Unpa
     }
     if answer is .Some(a) { rows.push(a) }
     if rows.len() == 0 { return }
-    let width = std.num.min(ENTRY_MAX, std.num.max(ENTRY_MIN, OUTLINE / rows.len()))
-    let most = OUTLINE / width
-    let skip_from = if rows.len() > most { most / 3 } else { rows.len() }
-    let skip_to = if rows.len() > most { rows.len() - (most - most / 3) } else { rows.len() }
+    let shown_docs: Vec<(u64, u64)> = []
+    let rem_budget = OUTLINE
+    if focus is .Some(q) && q.words.len() > 0 {
+        let which = query_words_map(q)
+        let scored: Vec<(f64, u64)> = []
+        for idx in 0..all.len() {
+            let (n, i) = all[idx]
+            let r = segs[n].doc(i).role
+            if r != 'a' && r != 'm' && r != 'b' { continue }
+            segs[n].unpack(n, i, mut u)?
+            let sc = focus_score(u.text(i), q, which)
+            if sc > 0.0 { scored.push((sc, idx)) }
+        }
+        scored.sort_by { x, y => if x.0 > y.0 { .Less } else if x.0 < y.0 { .Greater } else if x.1 < y.1 { .Less } else if x.1 > y.1 { .Greater } else { .Equal } }
+        let top_idx: Vec<u64> = [scored[k].1 for k in 0..std.num.min(4u64, scored.len())]
+        top_idx.sort()
+        let need_lead = rows.len() > 8 || (for idx in top_idx { if !rows.contains(all[idx]) || segs[all[idx].0].doc(all[idx].1).len > ENTRY_MAX { break true } } else { false })
+        if need_lead && top_idx.len() > 0 {
+            let before = out.len()
+            out.push_str("Matching turns:\n")
+            for idx in top_idx {
+                if out.len() - before >= 2_600 { break }
+                let (n, i) = all[idx]
+                if shown_docs.contains((n, i)) { continue }
+                segs[n].unpack(n, i, mut u)?
+                let d = segs[n].doc(i)
+                out.push_str("${d.line} ${role_name(d.role)}: ${passage(u.text(i), q, 420)}${if d.role == 'a' { "\n\n" } else { "\n" }}")
+                shown_docs.push((n, i))
+                if d.role == 'm' && out.len() - before < 2_600 {
+                    for j in (idx + 1)..std.num.min(all.len(), idx + 15) {
+                        let (an, ai) = all[j]
+                        let ad = segs[an].doc(ai)
+                        if ad.began != d.began { break }
+                        if ad.role == 'a' && !shown_docs.contains((an, ai)) {
+                            segs[an].unpack(an, ai, mut u)?
+                            out.push_str("${ad.line} ${role_name(ad.role)}: ${passage(u.text(ai), q, 360)}\n\n")
+                            shown_docs.push((an, ai))
+                            break
+                        }
+                    }
+                }
+            }
+            let spent = out.len() - before
+            rem_budget = if OUTLINE > spent + 2_200 { OUTLINE - spent } else { 2_200 }
+            out.push_str("Outline:\n")
+        }
+    }
+    let width = std.num.min(ENTRY_MAX, std.num.max(ENTRY_MIN, rem_budget / rows.len()))
+    let most = std.num.max(4u64, rem_budget / width)
+    // 0 = skip, 1 = keep at normal width, 2 = middle decision pair (kept slightly wider).
+    let keep: Vec<u8> = Vec.filled(rows.len(), 1u8)
+    if rows.len() > most {
+        for k in 0..rows.len() { keep[k] = 0 }
+        let head_n = std.num.max(2u64, most / 4)
+        let tail_n = std.num.max(2u64, most / 2)
+        for k in 0..std.num.min(head_n, rows.len()) { keep[k] = 1 }
+        let tail_from = if rows.len() > tail_n { rows.len() - tail_n } else { 0 }
+        for k in tail_from..rows.len() { keep[k] = 1 }
+        let left = if most > head_n + tail_n { std.num.min(6u64, most - head_n - tail_n) } else { 0 }
+        for k in head_n..tail_from {
+            if left == 0 { break }
+            let (n, i) = rows[k]
+            let d = segs[n].doc(i)
+            if d.role != 'm' || shown_docs.contains((n, i)) || d.len < 20 || d.len > 500 { continue }
+            segs[n].unpack(n, i, mut u)?
+            if !is_decision(u.text(i)) { continue }
+            keep[k] = 2
+            left -= 1
+            if k + 1 < tail_from && left > 0 && segs[rows[k + 1].0].doc(rows[k + 1].1).role == 'a' { keep[k + 1] = 2; left -= 1 }
+        }
+    }
+    if shown_docs.len() > 0 && rows.len() > 8 { for k in 0..rows.len() { if shown_docs.contains(rows[k]) { keep[k] = 0 } } }
+    let skipped: u64 = 0
     for k in 0..rows.len() {
-        if k == skip_from { out.push_str("[... ${skip_to - skip_from} more; find them with marrow WORDS --session ${id_of(s, false)}]\n\n") }
-        if k >= skip_from && k < skip_to { continue }
+        if keep[k] == 0 { skipped += 1; continue }
+        if skipped > 0 { out.push_str("[... $skipped more; find them with marrow WORDS --session ${id_of(s, false)}]\n\n"); skipped = 0 }
         let (n, i) = rows[k]
         segs[n].unpack(n, i, mut u)?
-        out.push_str("${segs[n].doc(i).line} ${role_name(segs[n].doc(i).role)}: ")
-        put_flat(u.text(i), width, mut out)
-        out.push_str(if segs[n].doc(i).role == 'a' { "\n\n" } else { "\n" })
+        let d = segs[n].doc(i)
+        let w = if keep[k] == 2 { std.num.max(width, 220u64) } else if d.role == 'm' && rows.len() > 8 { std.num.min(width, 280u64) } else { width }
+        out.push_str("${d.line} ${role_name(d.role)}: ")
+        put_flat(u.text(i), w, mut out)
+        out.push_str(if d.role == 'a' { "\n\n" } else { "\n" })
     }
+    if skipped > 0 { out.push_str("[... $skipped more; find them with marrow WORDS --session ${id_of(s, false)}]\n\n") }
 }
 
 /// Prints one line of the transcript itself. `have` is the catalog after a look at what changed, so a

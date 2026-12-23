@@ -41,6 +41,7 @@ The first result shows its best passages and how the work ended; the others show
 ```bash
 marrow show 1f0c9a52 2               # that text whole, with what stands around it
 marrow show 1f0c9a52                 # each request and the last answer to it
+marrow show 1f0c9a52 cookie login    # the same, with what fits these words first
 marrow list --project shop           # recent sessions; also --since, --until, --account
 marrow raw 1f0c9a52 2                # the original transcript line, as JSON
 ```
