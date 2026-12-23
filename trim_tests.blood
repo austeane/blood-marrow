@@ -47,14 +47,6 @@ test "a result keeps the lines that say how it went" {
     assert kept.len() < 800
 }
 
-test "history searches are recognised as commands only" {
-    let names: Vec<str> = ["marrow"]
-    assert runs("Bash\nmarrow disk", names)
-    assert runs("cd x && marrow disk", names)
-    assert runs("/usr/bin/marrow disk", names)
-    assert !runs("the marrow of it", names)
-}
-
 test "code and prose about secrets are kept" {
     for s in [
         "npm_config_registry_for_the_shop = x", "ASIA-PACIFIC-REGION-SALES-2026", "max_tokens=200000", "token: string,", "password = get_password(user1)",

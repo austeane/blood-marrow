@@ -3,6 +3,14 @@ namespace marrow
 
 fn looked_up(command: str) -> Vec<str> { searches_in(std.bytes.of_str(command), ["marrow", "oldsearch"]) }
 
+test "history searches are recognised as commands only" {
+    let names: Vec<str> = ["marrow"]
+    assert runs("Bash\nmarrow disk", names)
+    assert runs("cd x && marrow disk", names)
+    assert runs("/usr/bin/marrow disk", names)
+    assert !runs("the marrow of it", names)
+}
+
 test "a search is what stands after the name, without the options" {
     assert looked_up("Bash\nmarrow webhook retry policy --since 3w payment failed --mine backoff --limit=4 2>/dev/null | head") == ["webhook retry policy payment failed backoff"]
     assert looked_up("cd /tmp && MARROW_HOME=x ~/.local/bin/marrow 'disk full'; ls") == ["disk full"]
