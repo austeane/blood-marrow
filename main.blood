@@ -1406,8 +1406,14 @@ priv fn stats(home: str) needs { Machine } fails { std.sys.IoError, std.Malforme
 
 fn args_after(args: Vec<str>) -> Vec<str> { [(args[k].clone()) for k in 1..args.len()] }
 
-/// The commands, all but `setup`, which `is_setup` knows.
+/// The commands, all but `help` and `setup`, which `is_setup` knows.
 const COMMANDS: [str; 9] = ["show", "list", "raw", "index", "import", "files", "stats", "again", "forget"]
+
+/// Whether `name` is that of a command. Anything else after `marrow` is a search.
+fn is_command(name: str) -> bool {
+    for c in COMMANDS { if c == name { return true } }
+    name == "setup" || name == "help"
+}
 
 /// Whether `args` begin with the name of a command but are words to search for, such as `list view scrolls
 /// too far` or `show more button missing`.
@@ -1444,7 +1450,7 @@ priv fn answer(typed: Vec<str>)
     fails { std.sys.IoError, std.Malformed, Damaged, marrow.Refused, cli.Usage } {
     let home = marrow_home()
     let args = days_joined(typed)
-    if args.len() == 2 && args[0] == "help" && (args[1] == "setup" || (for c in COMMANDS { if c == args[1] { break true } } else { false })) { args = [args[1].clone(), "--help"] }
+    if args.len() == 2 && args[0] == "help" && is_command(args[1]) { args = [args[1].clone(), "--help"] }
     let search = is_search(args)
     if args.len() == 0 || !search && args[0] == "help" || args[0] == "--help" || args[0] == "-h" { say(HELP)?; return }
     if args[0] == "--version" || args[0] == "-V" || args.len() == 1 && args[0] == "version" { say("marrow $VERSION\n")?; return }

@@ -1,9 +1,6 @@
 /// Reads out of a shell command what it looked up in past sessions.
 namespace marrow
 
-/// The other commands of marrow. Anything else after its name is a search.
-const NOT_SEARCHES: [str; 10] = ["show", "list", "raw", "index", "import", "files", "stats", "setup", "help", "again"]
-
 /// What the search command of another history tool is called.
 const SEARCHES: [str; 3] = ["search", "find", "query"]
 
@@ -70,7 +67,7 @@ priv fn wanted(args: Vec<Arg>, own: bool) -> str {
     let k: u64 = 0
     if args.len() == 0 { return "" }
     if !args[0].quoted {
-        if own { for name in NOT_SEARCHES { if args[0].text == name { return "" } } }
+        if own { if is_command(args[0].text) { return "" } }
         else {
             for name in SEARCHES { if args[0].text == name { k = 1 } }
             if k == 0 { return "" }

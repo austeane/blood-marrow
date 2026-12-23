@@ -34,6 +34,8 @@ test "another history tool counts when it is told to search or given quoted text
 }
 
 test "what is not a search is not taken for one" {
+    for c in COMMANDS { assert looked_up("marrow $c disk full") == [] }
+    assert looked_up("marrow forget 1f0c9a52") == [] && looked_up("marrow setup --remove") == [] && looked_up("marrow help forget") == []
     for c in ["marrow show 1f0c9a52 cookie", "marrow list --days 3", "marrow --help", "git -C ~/dev/marrow log", "marrow again disk", "echo marrow", "Marrow reads new transcripts", "marrow # comment", "marrow \"<words>\"", "marrow raw 1f0c9a52 2"] {
         assert looked_up(c) == []
     }
