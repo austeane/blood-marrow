@@ -777,9 +777,10 @@ priv fn has_digit(s: str) -> bool {
     false
 }
 
-/// The command that `word` is a slip of the finger away from.
+/// The command that `word` is a slip of the finger away from. Never `forget`: a slip should not lead anyone
+/// to a command that deletes.
 priv fn meant(word: str) -> Option<str> {
-    for name in ["show", "list", "raw", "index", "import", "files", "stats", "help", "again"] { if is_slip(word, name) { return .Some(name.clone()) } }
+    for name in ["show", "list", "raw", "index", "import", "files", "stats", "help", "again", "setup"] { if is_slip(word, name) { return .Some(name.clone()) } }
     if word == "version" { .Some("--version") } else { .None }
 }
 

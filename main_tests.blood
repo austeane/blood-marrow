@@ -38,6 +38,8 @@ test "a word close to a command is taken for one when nothing is found" {
     let q = Query.new()
     for w in ["lsit", "lst", "lists", "lost"] { assert nothing(q, [w.clone()]) == "Nothing found. Did you mean marrow list?\n" }
     assert nothing(q, ["version"]).contains("marrow --version")
+    assert nothing(q, ["setpu"]) == "Nothing found. Did you mean marrow setup?\n"
+    for w in ["forgte", "forgets", "forgot"] { assert !nothing(q, [w.clone()]).contains("mean") && !nothing(q, [w.clone(), "b1"]).contains("mean") }
     assert !nothing(q, ["walrus"]).contains("mean") && !nothing(q, ["lsit", "walrus"]).contains("mean")
 }
 
