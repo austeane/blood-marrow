@@ -82,9 +82,11 @@ try {
     & $marrow index --fresh | Out-Null
     Check 'and goes later' (-not (Test-Path $old)) $old
 
-    # Others on this computer.
-    $who = (Get-Acl "$me\.marrow").Access | ForEach-Object { $_.IdentityReference.Value }
-    "the index can be read by: $($who -join ', ')"
+    # A folder in the user's own has the same rights. S-1-5-18 is the system, S-1-5-32-544 are administrators.
+    $mine = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $rules = (Get-Acl "$me\.marrow\catalog").GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+    $others = @($rules | Where-Object { $_.IdentityReference.Value -notin 'S-1-5-18', 'S-1-5-32-544', $mine })
+    Check 'no other user can read the index' ($others.Count -eq 0) ($others | Out-String)
 
     # Several at once, each with something new to read.
     $jobs = 1..6 | ForEach-Object {
@@ -96,5 +98,20 @@ try {
     Check 'six at once' (-not $err.Contains('cannot')) $err
     $out = (& $marrow otter --limit 20 --json) -join "`n" | ConvertFrom-Json
     Check 'and nothing is lost' (@($out).Count -eq 6) ($out | Out-String)
+
+    # Paths as Windows writes them, in the settings and as arguments.
+    Put "$top\backup\.claude\projects\old\d.jsonl" ((Line 'dddddddd-1' 'C:\code\shop' 'the marmot sleeps') + "`n")
+    $out = (& $marrow import "$top\backup") -join "`n"
+    Check 'import' ($LASTEXITCODE -eq 0 -and $out.Contains('found 1 transcripts, 1 of them new')) $out
+    $env:CLAUDE_CONFIG_DIR = "$top\elsewhere\"
+    Put "$top\elsewhere\projects\x\e.jsonl" ((Line 'eeeeeeee-1' 'E:\code\till' 'the lynx waits') + "`n")
+    $out = (& $marrow lynx --project 'code\till') -join "`n"
+    Check 'CLAUDE_CONFIG_DIR, and part of a folder as the project' ($out.Contains('(till, Claude')) $out
+    $env:MARROW_HOME = "$top\index two"
+    Put "$top\index two\roots" ("mine`tclaude`t~\.claude\projects`r`nother`tclaude`t$top\elsewhere\projects\`r`n")
+    $out = (& $marrow lynx --account other) -join "`n"
+    Check 'MARROW_HOME and a roots file with \' ($out.Contains('the lynx waits')) $out
+    $out = (& $marrow walrus --account mine) -join "`n"
+    Check 'and with ~\' ($out.Contains('walrus sings')) $out
 } finally { Remove-Item -Recurse -Force $top -ErrorAction SilentlyContinue }
 if ($failed) { throw "$failed checks failed" }

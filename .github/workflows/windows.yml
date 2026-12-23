@@ -18,7 +18,7 @@ concurrency:
 env:
   # `blood test` needs Blood itself on Windows. It is built from its source once, which takes half an
   # hour, and then comes from the cache. GitHub drops what nobody used for a week.
-  BLOOD_KEY: blood-windows-0.0.19-1
+  BLOOD_KEY: blood-windows-0.0.19-2
   BLOOD_COMMIT: 2d107f137191b2c89b36998034017627a48fbf34 # v0.0.19
 
 jobs:
@@ -62,7 +62,6 @@ jobs:
       - run: .github/try.ps1
       - run: .github/try.ps1
         shell: powershell
-      - run: .github/probe.ps1
       - name: Pack
         run: |
           $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { (./marrow.exe --version).Split(' ')[1] }
@@ -154,3 +153,28 @@ jobs:
           "$PWD\blood-windows\bin", 'C:\Program Files\LLVM\bin' >> $env:GITHUB_PATH
       - run: blood --version; clang --version
       - run: blood test
+      - run: |
+          blood build marrow.main -o own.exe
+          Import-Module "$(& "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath)\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath (& "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath) -SkipAutomaticLocation -DevCmdArguments '-arch=x64' | Out-Null
+          dumpbin /DEPENDENTS own.exe
+
+  older:
+    needs: program
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-x86_64
+          path: dist
+      - run: |
+          Expand-Archive dist/marrow-0.1.0-windows-x86_64.zip .
+          Copy-Item marrow-0.1.0-windows-x86_64/marrow.exe .
+          Get-ChildItem -Recurse marrow-0.1.0-windows-x86_64 | Select-Object FullName, Length
+          [Environment]::OSVersion.Version
+      - run: .github/try.ps1
+      - run: .github/try.ps1
+        shell: powershell
+      - run: .github/try-install.ps1 -Version 0.1.0
+        shell: powershell
