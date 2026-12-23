@@ -192,8 +192,9 @@ pub fn walk(roots: Vec<Root>, now: i64, mut b: Barren, mut out: Vec<Seen>, mut c
         let last = tasks.len() - 1
         tasks[last].1.push(known[k].clone())
     }
-    let done = std.tasks.par_map_dynamic(tasks, 1) { t =>
-        let x = Walk { out: [], folders: t.0.clone(), odd: t.1.clone(), empty: [], closed: [] }
+    // More at once are no faster: they wait for each other in the system, and keep every core busy with it.
+    let done = std.tasks.for_n_bounded(tasks.len(), WORKERS) { k =>
+        let x = Walk { out: [], folders: tasks[k].0.clone(), odd: tasks[k].1.clone(), empty: [], closed: [] }
         x.go(b, now, 18_446_744_073_709_551_615)
         x
     }
