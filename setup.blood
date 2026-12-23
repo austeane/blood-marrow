@@ -134,8 +134,19 @@ fn setup(s: Setup) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.
     if all.len() == 0 {
         fail Refused { why: "found no Claude Code, Codex or agy here. For another agent, add to its instructions: To look up earlier sessions, run `marrow help`." }
     }
-    for (agent, skills) in all { say("$agent: ${teach(skills, s.remove)?}\n")? }
+    let shut = false
+    for (agent, skills) in all {
+        let did = try { teach(skills, s.remove)? } catch {
+            std.sys.IoError { kind, path } => {
+                shut = true
+                "cannot write in $skills (${kind.message()})"
+            },
+            _ => ?
+        }
+        say("$agent: $did\n")?
+    }
+    if shut { fail Refused { why: "if this runs in a sandbox, run `marrow setup` outside it" } }
     if !s.remove {
-        say("Sessions that you start from now on will use it. Try it: start one and ask \"What did I work on this week?\"\nRun this again after you update marrow.\n")?
+        say("Sessions that you start from now on will use it. Try it: start one and ask \"What did I work on this week?\"\nAfter you update marrow, run `marrow setup` again.\n")?
     }
 }

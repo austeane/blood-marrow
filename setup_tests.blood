@@ -65,6 +65,20 @@ test "setup replaces its older skill, and leaves a link and another tool's skill
     }
 }
 
+test "setup says what to do when it can't write, and still does the rest" {
+    provide { Real } { at_home { mut h =>
+        // Windows has no such rights on a folder.
+        if std.os.windows() { return }
+        std.sys.Fs.make_dir_all("${h.path}/.claude")?
+        std.sys.Fs.make_dir_all("${h.path}/.codex")?
+        while_closed("${h.path}/.claude") {
+            let r = h.ran(["setup"])?
+            assert r.code == 1 && r.out.contains("Claude Code: cannot write in") && r.out.contains("Codex: added the skill")
+            assert r.err.contains("run `marrow setup` outside it")
+        }?
+    }? }
+}
+
 test "setup without any agent says what to do" {
     provide { Real } { at_home { mut h => assert h.refused(["setup"])?.contains("marrow help") }? }
 }
