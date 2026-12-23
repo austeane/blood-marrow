@@ -45,6 +45,8 @@ pub struct Source {
     fault: bool = false
     /// Goes on with a session that another transcript began, as `tell_apart` found. Not stored.
     part: bool = false
+    /// Its file is called like another session. Not stored.
+    shared: bool = false
 }
 
 pub struct Part { name: str, count: u64, text: u64, size: u64 }
@@ -69,7 +71,7 @@ const SLOW_FROM: u64 = 1_000_000_000
 const WORKERS: u64 = 6
 /// What is read is saved in this many steps, unless they get smaller than so many bytes.
 const STEPS: u64 = 12
-const STEP_MIN: u64 = 500_000_000
+const STEP_MIN: u64 = 250_000_000
 
 /// The longest line read. A longer one is counted as unreadable and skipped.
 const MAX_LINE: u64 = 268_435_456
@@ -687,17 +689,20 @@ priv fn read_in_steps(mut c: Catalog, move work: Vec<(u64, u64)>, before: Map<u6
     needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
     let total: u64 = 0
     for x in work { total += x.1 }
-    if total >= SLOW_FROM {
+    // An earlier run found some of these and was stopped before it read them.
+    let resumed = for x in work { if before.lookup(x.0) is .Some(b) && b.fault && b.size == 0 && c.sources[x.0].offset == 0 { break true } } else { false }
+    if total >= SLOW_FROM || resumed && total >= STEP_MIN {
         let tenths = total / 100_000_000
-        let all = "${work.len()} transcripts (${tenths / 10}.${tenths % 10} GB)"
-        std.sys.Stdio.eprintln("marrow: reading $all, the newest first. This can take some minutes. If it is stopped, the next command goes on from there")
+        let left = "transcripts (${tenths / 10}.${tenths % 10} GB)"
+        let all = if resumed { "the ${work.len()} $left that are left" } else { "${work.len()} $left, the newest first" }
+        std.sys.Stdio.eprintln("marrow: reading $all. This can take some minutes. If a time limit stops it, run it again: it goes on from there")
     }
     work.sort_by { x, y => {
         let (a, b) = (c.sources[x.0].mtime, c.sources[y.0].mtime)
         if a > b { .Less } else if a < b { .Greater } else if x.0 < y.0 { .Less } else if x.0 > y.0 { .Greater } else { .Equal }
     } }
     let step = std.num.max(total / STEPS, least)
-    let live = total >= SLOW_FROM && std.sys.Stdio.is_tty(2)
+    let live = (total >= SLOW_FROM || resumed && total >= STEP_MIN) && std.sys.Stdio.is_tty(2)
     let rewritten: Vec<u64> = []
     let open: Map<u64, Before> = before.clone()
     let from: u64 = 0

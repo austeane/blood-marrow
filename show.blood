@@ -40,7 +40,8 @@ pub fn compact_heading(c: Catalog, sources: Vec<u64>, twin: bool, mut out: std.b
     let last_w = when(last)
     let multi = from > 0 && to > from && !last_w.starts_with(from_d)
     out.push_str("${if twin { "${s.account}/" } else { "" }}${short(s.session, s.agent is .Codex)} ")
-    if s.title.len() > 0 { out.push_str(s.title) } else { put_flat(std.bytes.of_str(s.first), 80, mut out) }
+    let title = title_of(c, sources)
+    if title.len() > 0 { out.push_str(title) } else { put_flat(std.bytes.of_str(s.first), 80, mut out) }
     out.push_str(" (${project_of(s.cwd)}, ${agent_name(s)}, ")
     if multi { out.push_str("$from_d-$last_w") } else { out.push_str(last_w) }
     if sources.len() > 1 { out.push_str(", ${sources.len() - 1} sub") }
@@ -63,6 +64,14 @@ pub fn lead(c: Catalog, sources: Vec<u64>) -> u64 {
     sources[0]
 }
 
+/// The title of a session. When it has several main transcripts, only one of them may have it.
+pub fn title_of(c: Catalog, sources: Vec<u64>) -> str {
+    let own = c.sources[lead(c, sources)].title.clone()
+    if own.len() > 0 { return own }
+    for i in sources { if c.sources[i].part && c.sources[i].title.len() > 0 { return c.sources[i].title.clone() } }
+    ""
+}
+
 /// The id in the name of the file that holds `s`. The files of agy all have one name.
 priv fn file_id(s: Source) -> str {
     if s.agent is .Agy { return s.session.clone() }
@@ -82,7 +91,12 @@ pub fn tell_apart(mut c: Catalog, sources: Vec<u64>) {
     if mains.len() < 2 { return }
     let first = mains[0]
     for i in mains { if file_id(c.sources[i]) == c.sources[i].session { first = i; break } }
-    for i in mains { c.sources[i].part = i != first }
+    for i in mains {
+        if i == first { c.sources[i].part = false; continue }
+        c.sources[i].part = true
+        let id = file_id(c.sources[i])
+        c.sources[i].shared = for s in c.sources { if s.sub.len() == 0 && !s.dead && s.session == id { break true } } else { false }
+    }
 }
 
 /// Whether `id` begins or ends the id of the file of a main transcript.
@@ -99,9 +113,11 @@ priv fn agent_name(s: Source) -> str {
 }
 
 /// The id that names the transcript `s` in later commands. With `twin`, another account has a session
-/// of the same id, so the account goes before it.
+/// of the same id, so the account goes before it. A file called like another session has its own session before it.
 pub fn id_of(s: Source, twin: bool) -> str {
-    let id = if s.sub.len() > 0 { short(s.sub, true) } else { short(if s.part { file_id(s) } else { s.session.clone() }, s.agent is .Codex) }
+    let by_time = s.agent is .Codex
+    let id = if s.sub.len() > 0 { short(s.sub, true) } else if !s.part { short(s.session, by_time) }
+        else if s.shared { "${short(s.session, by_time)}/${short(file_id(s), by_time)}" } else { short(file_id(s), by_time) }
     if twin { "${s.account}/$id" } else { id }
 }
 
@@ -115,7 +131,8 @@ pub fn heading(c: Catalog, sources: Vec<u64>, twin: bool, mut out: std.bytes.Byt
         if c.sources[i].to > to { to = c.sources[i].to }
     }
     out.push_str("${if twin { "${s.account}/" } else { "" }}${short(s.session, s.agent is .Codex)}  ")
-    if s.title.len() > 0 { out.push_str(s.title) } else { put_flat(std.bytes.of_str(s.first), 90, mut out) }
+    let title = title_of(c, sources)
+    if title.len() > 0 { out.push_str(title) } else { put_flat(std.bytes.of_str(s.first), 90, mut out) }
     out.push_str("\n   ${project_of(s.cwd)} · ${agent_name(s)} · ${when(from)}")
     if to > from && when_day(to) == when_day(from) { let w = when(to); out.push_str(" to ${w[w.len() - 5..w.len()]}") }
     else if to > from { out.push_str(" to ${when(to)}") }
@@ -139,18 +156,22 @@ pub fn sessions(c: Catalog) -> Vec<Vec<u64>> {
     out
 }
 
-/// The sessions whose id, or that of a subagent or a file of theirs, starts or ends with `what`, or with
-/// what follows the account in `account/id`.
+/// Whether `part` begins or ends `id`.
+pub fn fits(id: str, part: str) -> bool { part.len() > 0 && (id.starts_with(part) || id.ends_with(part)) }
+
+/// The sessions whose id, or that of a subagent or a file of theirs, starts or ends with `what`. Before that
+/// can stand the account or the session, as in `account/id`.
 pub fn named(c: Catalog, what: str) -> Vec<Vec<u64>> {
-    let parts = what.split("/")
-    let id = if parts.len() == 2 { parts[1].clone() } else { what.clone() }
+    let before = what.split("/")
+    let id = before[before.len() - 1].clone()
     let out: Vec<Vec<u64>> = []
     if id.len() == 0 { return out }
     for g in sessions(c) {
         for i in g {
             let s = c.sources[i].clone()
-            if parts.len() == 2 && s.account != parts[0] { continue }
-            if s.session.starts_with(id) || s.session.ends_with(id) || (s.sub.len() > 0 && (s.sub.starts_with(id) || s.sub.ends_with(id))) || is_file_id(s, id) {
+            let elsewhere = for k in 0..before.len() - 1 { if s.account != before[k] && !fits(s.session, before[k]) { break true } } else { false }
+            if elsewhere { continue }
+            if fits(s.session, id) || (s.sub.len() > 0 && fits(s.sub, id)) || is_file_id(s, id) {
                 out.push(g.clone())
                 break
             }

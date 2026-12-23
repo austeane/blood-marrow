@@ -302,9 +302,24 @@ test "a session with several transcripts names the one that holds a line" {
         assert h.run(["show", "5a0c0000", "2"])?.contains("the badger") && !h.run(["show", "5a0c0000", "2"])?.contains("two")
         assert h.run(["show", "5a0c0000"])?.contains("more transcripts: marrow show d9340000 (1 Dec, 3 lines)")
         assert h.refused(["show", "5a0c0000", "9"])?.contains("has 2 lines, so no line 9")
+        add(h.file(more), row("\"type\": \"custom-title\", \"customTitle\": \"Birds of the lake\"").replace("\"sessionId\": \"a\"", "\"sessionId\": \"$id\""))?
+        assert h.run(["heron"])?.contains("1. 5a0c0000 Birds of the lake (")
         let last = "e0000000-1111-4111-8111-000000000003"
         put(h.file(last), "${said("a", session: id.clone())}${said("b", session: id.clone())}${said("the otter", session: id.clone())}")?
         assert h.refused(["show", "5a0c0000", "3"])?.contains("marrow show d9340000 3, marrow show e0000000 3")
+    }? }
+}
+
+test "a transcript that is called like another session is told apart from it" {
+    provide { Real } { at_home { mut h =>
+        let (one, two, three) = ("11110000-1111-4111-8111-000000000001", "22220000-1111-4111-8111-000000000002", "33330000-1111-4111-8111-000000000003")
+        put(h.file(one), said("count the walrus", session: one.clone()))?
+        put(h.file(two), "${said("now the heron", session: one.clone())}${said("and the plover", session: one.clone())}")?
+        put(h.file(three), "${said("feed the badger", session: two.clone())}${said("and the otter", session: two.clone())}")?
+        assert h.run(["heron"])?.contains("1. 11110000 ") && h.run(["heron"])?.contains("\n  11110000/22220000 1 you: now the heron")
+        assert h.run(["show", "11110000/22220000", "1"])?.contains("1 you: now the heron")
+        assert h.run(["badger"])?.contains("1. 22220000 feed the badger") && h.run(["badger"])?.contains("\n  1 you: feed the badger")
+        assert h.run(["show", "22220000", "1"])?.contains("1 you: feed the badger") && !h.run(["show", "22220000", "1"])?.contains("heron")
     }? }
 }
 

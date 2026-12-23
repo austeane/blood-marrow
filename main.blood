@@ -805,7 +805,7 @@ priv fn as_hit(c: Catalog, segs: Vec<Segment>, hit: Found, q: Query, mut u: Unpa
         })
     } }
     Hit {
-        id: id_of(s, hit.twin), session: s.session.clone(), title: s.title.clone(), first: s.first.clone(),
+        id: id_of(s, hit.twin), session: s.session.clone(), title: title_of(c, hit.sources), first: s.first.clone(),
         project: project_of(s.cwd), folder: s.cwd.clone(), branch: s.branch.clone(), agent: s.agent.name(),
         account: s.account.clone(), from: s.from, to: s.to, path: s.path.clone(), passages
     }
@@ -818,8 +818,9 @@ priv fn locate(mut c: Catalog, id: str) -> (Vec<u64>, u64) fails { marrow.Refuse
     let parts = id.split("/")
     let bare = parts[parts.len() - 1].clone()
     if all.len() > 1 {
-        // Subagents of a transcript can be filed under its own id, away from the session it goes on with.
-        let own: Vec<Vec<u64>> = [g.clone() for g in all if (for i in g { if is_file_id(c.sources[i], bare) { break true } } else { false })]
+        // The session of that name goes first. When it holds nothing but subagents, the file of that name does.
+        let own: Vec<Vec<u64>> = [g.clone() for g in all if (for i in g { if c.sources[i].sub.len() == 0 && fits(c.sources[i].session, bare) { break true } } else { false })]
+        if own.len() == 0 { own = [g.clone() for g in all if (for i in g { if is_file_id(c.sources[i], bare) { break true } } else { false })] }
         if own.len() == 1 { all = own }
     }
     if all.len() > 1 {
@@ -837,7 +838,7 @@ priv fn locate(mut c: Catalog, id: str) -> (Vec<u64>, u64) fails { marrow.Refuse
     let at = lead(c, g)
     for i in g {
         let s = c.sources[i].clone()
-        if s.sub.len() > 0 && (s.sub.starts_with(bare) || s.sub.ends_with(bare)) || s.part && is_file_id(s, bare) { at = i }
+        if s.sub.len() > 0 && (s.sub.starts_with(bare) || s.sub.ends_with(bare)) || s.part && is_file_id(s, bare) && (parts.len() > 1 || !fits(s.session, bare)) { at = i }
     }
     (g, at)
 }
