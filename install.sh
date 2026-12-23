@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs Marrow: the program into ~/.local/bin, and the skill for each agent that is set up here.
+# Installs Marrow: the program into ~/.local/bin, and, with `marrow setup`, the skill for each agent it finds.
 #   sh install.sh [--version 0.1.0] [--bin DIR] [--no-skill]
 # Nothing needs root, and no shell settings are changed.
 set -eu
@@ -60,17 +60,8 @@ chmod 755 "$bin/.marrow.new"
 mv -f "$bin/.marrow.new" "$bin/marrow"
 say "installed $("$bin/marrow" --version) as $bin/marrow"
 
-put_skill() {
-  if [ -L "$1/marrow" ]; then say "left $1/marrow as it is: it is a link"; return; fi
-  mkdir -p "$1/marrow"
-  cp "$from/skills/marrow/SKILL.md" "$1/marrow/SKILL.md"
-  say "installed the skill as $1/marrow"
-}
-if [ "$skill" = yes ]; then
-  claude=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
-  if [ -d "$claude" ]; then put_skill "$claude/skills"; fi
-  if [ -d "${CODEX_HOME:-$HOME/.codex}" ]; then put_skill "$HOME/.agents/skills"; fi
-fi
+# This says itself what it did, also when there is no agent here yet.
+if [ "$skill" = yes ]; then "$bin/marrow" setup || true; fi
 
 first=$(command -v marrow || true)
 if [ -n "$first" ] && [ "$first" != "$bin/marrow" ] && ! ours "$first"; then say "a different marrow comes first on your PATH: $first"; fi

@@ -4,13 +4,13 @@ namespace marrow
 bundle Machine = { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock }
 
 /// Prints `s`. Transcripts can hold control codes, which a terminal would obey, so those are left out.
-priv fn say(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+fn say(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
     let out = std.bytes.Bytes.new()
     put_visible(std.bytes.of_str(s), mut out)
     std.sys.Stdio.write_out(out)?
 }
 
-priv fn home_dir() -> str needs { std.sys.Env } { std.sys.Env.var("HOME") ?? "/" }
+fn home_dir() -> str needs { std.sys.Env } { std.sys.Env.var("HOME") ?? "/" }
 
 pub fn marrow_home() -> str needs { std.sys.Env } {
     match std.sys.Env.var("MARROW_HOME") { .Some(v) => v, .None => "${home_dir()}/.marrow" }
@@ -85,7 +85,7 @@ priv fn check_account(c: Catalog, name: str) fails { marrow.Refused } {
 
 /// The usual folder, and the one that the variable `name` gives, unless its `inner` folder is the same
 /// one, perhaps by way of a link.
-priv fn either(usual: str, name: str, inner: str) -> Vec<str> needs { std.sys.Fs, std.sys.Env } {
+fn either(usual: str, name: str, inner: str) -> Vec<str> needs { std.sys.Fs, std.sys.Env } {
     let out: Vec<str> = [usual.clone()]
     let .Some(given) = std.sys.Env.var(name) else { return out }
     let d = given.clone()
@@ -156,7 +156,7 @@ pub struct Passage { path: str, line: u64, at: u32, role: str, text: str }
 /// What the person asked for could not be done; the message says why.
 pub struct Refused { why: str }
 
-const HELP: str = "marrow finds what happened in your past agent sessions.\n\n  marrow WORDS...        find sessions. Write 6 to 12 words: the thing, other names for it, what\n                         happened to it. Not all have to fit. Put exact text in quotes: disk \"no space left\"\n  marrow show ID LINE    one text whole, with what stands around it\n  marrow show ID         a session's requests and answers\n  marrow list            recent sessions\n  marrow raw ID LINE     the original transcript line\n\nOnly some texts: --mine (what the person typed), --commands (tool calls), --session ID (one session,\nor `this`). Filters: --since DATE, --until DATE, --days N, --project NAME, --account NAME\nMore: marrow --help, marrow show --help\n\n  marrow index           read new transcripts (every command does this first) and check the index\n  marrow import DIR      read copies of transcripts, such as an unpacked archive\n  marrow files           every transcript as JSON lines, for scripts\n  marrow stats           what is stored\n"
+const HELP: str = "marrow finds what happened in your past agent sessions.\n\n  marrow WORDS...        find sessions. Write 6 to 12 words: the thing, other names for it, what\n                         happened to it. Not all have to fit. Put exact text in quotes: disk \"no space left\"\n  marrow show ID LINE    one text whole, with what stands around it\n  marrow show ID         a session's requests and answers\n  marrow list            recent sessions\n  marrow raw ID LINE     the original transcript line\n\nOnly some texts: --mine (what the person typed), --commands (tool calls), --session ID (one session,\nor `this`). Filters: --since DATE, --until DATE, --days N, --project NAME, --account NAME\nMore: marrow --help, marrow show --help\n\n  marrow index           read new transcripts (every command does this first) and check the index\n  marrow import DIR      read copies of transcripts, such as an unpacked archive\n  marrow files           every transcript as JSON lines, for scripts\n  marrow stats           what is stored\n  marrow setup           teach the agents on this computer to use marrow\n"
 
 priv fn seconds_now() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000_000).to_u64() }
 
@@ -884,6 +884,8 @@ priv fn stats(home: str) needs { Machine } fails { std.sys.IoError, std.Malforme
     say("${sessions(c).len()} sessions in ${c.sources.len() - gone} transcripts, $texts texts, ${bytes / 1_000_000} MB before packing, ${c.parts.len()} segments\n")?
 }
 
+fn args_after(args: Vec<str>) -> Vec<str> { [(args[k].clone()) for k in 1..args.len()] }
+
 /// Does what `args` ask.
 priv fn answer(args: Vec<str>)
     needs { Machine, std.os.Libc, Bulk, std.tasks.Tasks }
@@ -891,9 +893,9 @@ priv fn answer(args: Vec<str>)
     let home = marrow_home()
     if args.len() == 0 || args[0] == "help" { say(HELP)?; return }
     if args[0] == "--version" || args[0] == "-V" { say("marrow $VERSION\n")?; return }
+    if is_setup(args) { setup(cli.parse<marrow.Setup>(args_after(args))?)?; return }
     if args[0] != "index" && kind_at(home)? is .Foreign { fail Refused { why: another(home, foreign_index(home, home)?) } }
-    let rest: Vec<str> = []
-    for k in 1..args.len() { rest.push(args[k].clone()) }
+    let rest = args_after(args)
     if args[0] == "index" {
         let t = std.time.Timer.start()
         let i = cli.parse<marrow.Index>(rest)?

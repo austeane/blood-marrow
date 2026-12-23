@@ -1,0 +1,79 @@
+namespace marrow
+
+fn skill_in(h: Home, dir: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text("${h.path}/$dir/marrow/SKILL.md") ?? "" }
+
+test "the program holds the same skill as skills/marrow/SKILL.md" {
+    provide { Real } {
+        assert SKILL == std.sys.Fs.read_text("skills/marrow/SKILL.md")?
+        assert SKILL.contains(OURS)
+    }
+}
+
+test "setup teaches the agents that are here, and only those" {
+    provide { Real } {
+        at_home { mut h =>
+            std.sys.Fs.make_dir_all("${h.path}/.claude")?
+            std.sys.Fs.make_dir_all("${h.path}/.codex")?
+            let first = h.run(["setup"])?
+            assert first.contains("Claude Code: added the skill")
+            assert first.contains("Codex: added the skill")
+            assert !first.contains("agy")
+            assert skill_in(h, ".claude/skills") == SKILL
+            assert skill_in(h, ".agents/skills") == SKILL
+            assert !std.sys.Fs.exists("${h.path}/.gemini")?
+            std.sys.Fs.make_dir_all("${h.path}/.gemini/antigravity-cli")?
+            let second = h.run(["setup"])?
+            assert second.contains("Claude Code: has the skill")
+            assert second.contains("agy: added the skill")
+            assert skill_in(h, ".gemini/config/skills") == SKILL
+        }?
+    }
+}
+
+test "setup finds a Claude folder that is somewhere else" {
+    provide { Real } {
+        at_home { mut h =>
+            std.sys.Fs.make_dir_all("${h.path}/work")?
+            h.env.push(("CLAUDE_CONFIG_DIR", "${h.path}/work/"))
+            let _ = h.run(["setup"])?
+            assert skill_in(h, "work/skills") == SKILL
+        }?
+    }
+}
+
+test "setup replaces its older skill, and leaves a link and another tool's skill alone" {
+    provide { Real } {
+        at_home { mut h =>
+            for d in [".claude/skills/marrow", ".agents/skills/marrow", ".codex", ".gemini/antigravity-cli", ".gemini/config/skills", "mine"] {
+                std.sys.Fs.make_dir_all("${h.path}/$d")?
+            }
+            put("${h.path}/.claude/skills/marrow/SKILL.md", "old text\n  $OURS\n")?
+            put("${h.path}/.agents/skills/marrow/SKILL.md", "name: marrow, from another tool")?
+            std.sys.Fs.symlink("${h.path}/mine", "${h.path}/.gemini/config/skills/marrow")?
+            let out = h.run(["setup"])?
+            assert out.contains("Claude Code: brought the skill up to date")
+            assert out.contains("Codex: left")
+            assert out.contains("agy: left")
+            assert skill_in(h, ".claude/skills") == SKILL
+            assert skill_in(h, ".agents/skills") == "name: marrow, from another tool"
+            assert std.sys.Fs.list("${h.path}/mine")?.len() == 0
+            let gone = h.run(["setup", "--remove"])?
+            assert gone.contains("Claude Code: took the skill away")
+            assert !std.sys.Fs.exists("${h.path}/.claude/skills/marrow")?
+            assert skill_in(h, ".agents/skills") == "name: marrow, from another tool"
+        }?
+    }
+}
+
+test "setup without any agent says what to do" {
+    provide { Real } { at_home { mut h => assert h.refused(["setup"])?.contains("marrow help") }? }
+}
+
+test "a search may begin with the word setup" {
+    provide { Real } {
+        at_home { mut h =>
+            put(h.file(), said("the walrus setup is broken"))?
+            assert h.run(["setup", "walrus"])?.contains("walrus setup")
+        }?
+    }
+}

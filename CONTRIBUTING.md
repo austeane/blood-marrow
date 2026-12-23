@@ -30,6 +30,7 @@ The tests run the whole program on made-up transcripts. They make their own home
 | `search.blood` | ranks sessions and picks passages |
 | `show.blood` | prints sessions |
 | `upgrade.blood` | carries the text of an older index over |
+| `setup.blood` | adds the skill to the agents on this computer; it holds the same text as `skills/marrow/SKILL.md`, so change both |
 
 A change to what is read, kept or masked needs a test. If you change how the index is stored, raise the number in `FORMAT` in `library.blood` and add the old number to `CARRIED` in `upgrade.blood`. The next command then reads every transcript into a new index and copies the text of those that are gone out of the old one. For that, Marrow must still be able to read the old files:
 

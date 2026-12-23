@@ -1,0 +1,20 @@
+{
+  "name": "blood-marrow",
+  "interface": {
+    "displayName": "Marrow"
+  },
+  "plugins": [
+    {
+      "name": "blood-marrow",
+      "source": {
+        "source": "url",
+        "url": "./"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_USE"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}
