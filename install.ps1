@@ -63,11 +63,13 @@ if ($LASTEXITCODE) { Stop-Install "$target does not start. Security software may
 # This says itself what it did, also when there is no agent here yet.
 if (-not $NoSkill) { $ErrorActionPreference = 'Continue'; & $target setup }
 
+$run = 'marrow'
 $first = Get-Command marrow -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($first -and $first.Source -ne $target -and -not (Test-Ours $first.Source)) { "a different marrow comes first on your PATH: $($first.Source)" }
 if (($env:PATH -split ';' | ForEach-Object { $_.TrimEnd('\') }) -notcontains $Bin.TrimEnd('\')) {
-    "add $Bin to your PATH to run it as: marrow"
-    'Windows Settings has it under "Edit environment variables for your account". Then open a new terminal.'
+    "$Bin is not on your PATH, so you and your agents can't run it as marrow yet."
+    'To add it, open "Edit environment variables for your account" in Windows Settings and add that folder to Path. Then open a new terminal.'
+    $run = if ($target.Contains(' ')) { "& '$target'" } else { $target }
 }
-'try: marrow list'
+"to check that it works: $run list"
 exit 0

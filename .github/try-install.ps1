@@ -28,7 +28,7 @@ try {
     $out = Install -Version $Version
     Check 'it installs the program' ($LASTEXITCODE -eq 0 -and (Test-Path $exe) -and $out.Contains("installed marrow $Version")) $out
     Check 'it adds the skill' (Test-Path "$top\home\.claude\skills\marrow\SKILL.md") $out
-    Check 'it says what to add to PATH' ($out.Contains("add $top\home\.local\bin to your PATH")) $out
+    Check 'it says what to add to PATH' ($out.Contains("$top\home\.local\bin is not on your PATH") -and $out.Contains("to check that it works: $exe list")) $out
 
     # A marrow that waits for another run while it is replaced.
     New-Item -ItemType Directory -Force "$top\home\.marrow" | Out-Null

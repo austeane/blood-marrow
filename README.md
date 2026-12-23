@@ -60,7 +60,7 @@ There is no version for Macs with an Intel processor.
 
 To check that it works, run `marrow list`. It shows your sessions of the last seven days. The first run reads all your transcripts, which can take some minutes when there are many. If you or your agent stop it, the next command goes on from there. After that, each command reads only what is new.
 
-If `~/.local/bin` is not on your `PATH`, the script prints the line that adds it. Your agents can't run `marrow` before that is done.
+If `~/.local/bin` is not on your `PATH`, the script says how to add it. Your agents can't run `marrow` before that is done.
 
 The package is called `blood-marrow` because other tools are called Marrow too; the command is `marrow`. If you already have a different `marrow`, the script stops and changes nothing, and `sh install.sh --bin DIR` (`install.ps1 -Bin DIR` on Windows) puts this one somewhere else. `marrow setup` leaves another tool's skill alone.
 
