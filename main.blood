@@ -147,7 +147,7 @@ pub struct Listing {
 @derive(std.Json)
 pub struct Hit {
     id: str, session: str, title: str, first: str, project: str, folder: str, branch: str,
-    agent: str, account: str, from: u32, to: u32, path: str, passages: Vec<Passage>,
+    agent: str, account: str, from: u32, to: u32, path: str, passages: Vec<Passage>, also: Vec<str>,
 }
 
 @derive(std.Json)
@@ -582,7 +582,7 @@ priv fn show_within(c: Catalog, segs: Vec<Segment>, found: Vec<Found>, q: Query,
     for k in 0..found.len() {
         let hit = found[k].clone()
         out.push_str("${k + 1}. ")
-        let multi = compact_heading(c, hit.sources, hit.twin, mut out)
+        let multi = compact_heading(c, hit.sources, hit.twin, hit.also, mut out)
         let lead_id = id_of(c.sources[lead(c, hit.sources)], hit.twin)
         let used: Vec<(u64, u64)> = []
         for n in 0..hit.matches.len() {
@@ -682,7 +682,7 @@ priv fn show_budgeted(c: Catalog, segs: Vec<Segment>, found: Vec<Found>, q: Quer
     for k in 0..found.len() {
         let hit = found[k].clone()
         out.push_str("${k + 1}. ")
-        let multi = compact_heading(c, hit.sources, hit.twin, mut out)
+        let multi = compact_heading(c, hit.sources, hit.twin, hit.also, mut out)
         let lead_id = id_of(c.sources[lead(c, hit.sources)], hit.twin)
         let rows = chosen[k].clone()
         rows.sort_by { x, y => if x.0 < y.0 { .Less } else if x.0 > y.0 { .Greater } else { .Equal } }
@@ -822,10 +822,11 @@ priv fn as_hit(c: Catalog, segs: Vec<Segment>, hit: Found, q: Query, mut u: Unpa
             path: c.sources[d.file].path.clone(), line: d.line, at: d.at, role: role_name(d.role), text: passage(u.text(p.doc), q, 400)
         })
     } }
+    let also: Vec<str> = [also_id(c.sources[i], s.account, tw) for (i, tw) in hit.also]
     Hit {
         id: id_of(s, hit.twin), session: s.session.clone(), title: title_of(c, hit.sources), first: s.first.clone(),
         project: project_of(s.cwd), folder: s.cwd.clone(), branch: s.branch.clone(), agent: s.agent.name(),
-        account: s.account.clone(), from: s.from, to: s.to, path: s.path.clone(), passages
+        account: s.account.clone(), from: s.from, to: s.to, path: s.path.clone(), passages, also
     }
 }
 

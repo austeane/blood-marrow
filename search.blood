@@ -35,8 +35,9 @@ pub struct Pick { score: f64, seg: u64, doc: u64, rank: u64 = 0 }
 pub struct Match { file: u64, began: u64, score: f64, picks: Vec<Pick> }
 
 /// One session, with its best stretches first. `twin` says that another account has a session with
-/// the same id, so that the id alone does not name it.
-pub struct Found { file: u64, score: f64, matches: Vec<Match>, sources: Vec<u64>, twin: bool = false }
+/// the same id, so that the id alone does not name it. `also` lists `(source, twin)` for other
+/// sessions whose matched text was a byte-for-byte copy of this result's.
+pub struct Found { file: u64, score: f64, matches: Vec<Match>, sources: Vec<u64>, twin: bool = false, also: Vec<(u64, bool)> = [] }
 
 /// Whether two transcripts belong to one session.
 pub fn same_session(a: Source, b: Source) -> bool {
@@ -474,7 +475,119 @@ pub fn search(c: Catalog, segs: Vec<Segment>, mut q: Query) -> Vec<Found>
     }
     ranked.sort_by { x, y => by_score(x, y) }
     if nt > 1 { reorder(c, segs, all, q, terms, which, heads, own, mut ranked) }
-    gather(c, all, ranked, q)
+    gather(c, segs, all, ranked, q)
+}
+
+/// Minimum bytes for two identical texts in different sessions to count as a copied stretch.
+const COPY_MIN: u64 = 60
+
+/// Second pick of stretch `g` when its primary is a prompt (`m`/`b`), so different replies to the
+/// same prompt stay distinct while full copied stretches share a signature.
+priv fn pair_pick(segs: Vec<Segment>, all: Tally, g: u64, only_first: bool) -> Option<Pick> {
+    let d0 = segs[all.picks[g * PICKS].seg].doc(all.picks[g * PICKS].doc)
+    if only_first || (d0.role != 'm' && d0.role != 'b') { return .None }
+    let p1 = all.picks[g * PICKS + 1]
+    if p1.score > 0.0 && segs[p1.seg].doc(p1.doc).len >= COPY_MIN { .Some(p1) } else { .None }
+}
+
+/// Fast metadata key `(len, role)` for exact-copy pre-filtering (0 if too short).
+priv fn stretch_lr(segs: Vec<Segment>, all: Tally, g: u64, only_first: bool) -> u64 {
+    let d0 = segs[all.picks[g * PICKS].seg].doc(all.picks[g * PICKS].doc)
+    if d0.len < COPY_MIN { return 0 }
+    let key = (d0.len << 3) | (d0.role.to_u64() & 7)
+    if pair_pick(segs, all, g, only_first) is .Some(p1) {
+        let d1 = segs[p1.seg].doc(p1.doc)
+        key ^= (d1.len << 24) ^ ((d1.role.to_u64() & 7) << 21)
+    }
+    key
+}
+
+/// Exact content hash of stretch `g`'s primary text (plus `pair_pick` when present).
+priv fn stretch_sig(segs: Vec<Segment>, all: Tally, g: u64, only_first: bool, mut u: Unpacked) -> Option<u64> {
+    let p0 = all.picks[g * PICKS]
+    if segs[p0.seg].doc(p0.doc).len < COPY_MIN || !text_at(segs[p0.seg], p0.seg, p0.doc, mut u) { return .None }
+    let h = std.hash.wyhash(u.text(p0.doc), 0)
+    if pair_pick(segs, all, g, only_first) is .Some(p1) {
+        if text_at(segs[p1.seg], p1.seg, p1.doc, mut u) { h = std.hash.wyhash(u.text(p1.doc), h) }
+    }
+    .Some(h)
+}
+
+/// Lazy exact-copy table indexed by `(len, role)` so clean queries with no collisions do zero unpacks.
+struct CopyMap {
+    lr_at: Map<u64, u64>
+    /// Each bucket holds `(hash_or_0, owner_id, stretch_g)`.
+    buckets: Vec<Vec<(u64, u64, u64)>>
+}
+
+priv fn CopyMap.new() -> CopyMap { CopyMap { lr_at: Map.new(), buckets: [] } }
+
+priv fn CopyMap.put(mut s: CopyMap, lr: u64, h: u64, owner: u64, g: u64) {
+    match s.lr_at.lookup(lr) {
+        .None => { s.lr_at.insert(lr, s.buckets.len()); s.buckets.push([(h, owner, g)]) },
+        .Some(bi) => { s.buckets[bi].push((h, owner, g)) },
+    }
+}
+
+/// Looks up stretch `g` by content hash (unpacking only on an `lr` collision). Returns `(owner, hash)`.
+priv fn CopyMap.check(mut s: CopyMap, segs: Vec<Segment>, all: Tally, g: u64, lr: u64, only_first: bool, owner_if_new: u64, add_new: bool, mut u: Unpacked) -> (Option<u64>, u64) {
+    if lr == 0 { return (.None, 0) }
+    match s.lr_at.lookup(lr) {
+        .None => {
+            if add_new { s.lr_at.insert(lr, s.buckets.len()); s.buckets.push([(0u64, owner_if_new, g)]) }
+            (.None, 0)
+        },
+        .Some(bi) => {
+            let .Some(h) = stretch_sig(segs, all, g, only_first, mut u) else { return (.None, 0) }
+            for j in 0..s.buckets[bi].len() {
+                if s.buckets[bi][j].0 == 0 {
+                    s.buckets[bi][j].0 = stretch_sig(segs, all, s.buckets[bi][j].2, only_first, mut u) ?? 1
+                }
+                if s.buckets[bi][j].0 == h { return (.Some(s.buckets[bi][j].1), h) }
+            }
+            if add_new { s.buckets[bi].push((h, owner_if_new, g)) }
+            (.None, h)
+        },
+    }
+}
+
+/// Whether source `file` contains any text matching pick `p`.
+priv fn has_pick_text(segs: Vec<Segment>, file: u64, p: Pick, mut u: Unpacked) -> bool {
+    let pd = segs[p.seg].doc(p.doc)
+    if pd.len < COPY_MIN || !text_at(segs[p.seg], p.seg, p.doc, mut u) { return false }
+    let hash = std.hash.wyhash(u.text(p.doc), 0)
+    for n in 0..segs.len() {
+        for (from, end) in segs[n].runs_of(file) {
+            for i in from..end {
+                let d = segs[n].doc(i)
+                if d.len == pd.len && d.role == pd.role && text_at(segs[n], n, i, mut u) {
+                    if std.hash.wyhash(u.text(i), 0) == hash { return true }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Whether source `owner_file` already holds the exact matched text of stretch `g`.
+priv fn stretch_in_session(segs: Vec<Segment>, all: Tally, g: u64, owner_file: u64, only_first: bool, mut u: Unpacked) -> bool {
+    if !has_pick_text(segs, owner_file, all.picks[g * PICKS], mut u) { return false }
+    if pair_pick(segs, all, g, only_first) is .Some(p1) { return has_pick_text(segs, owner_file, p1, mut u) }
+    true
+}
+
+/// Whether `a` is a fuller or more recent session than `b` (e.g. a resumed copy that continued further).
+priv fn is_fuller(a: Source, b: Source) -> bool { a.to > b.to || (a.to == b.to && a.lines > b.lines) }
+
+priv fn picks_of(all: Tally, g: u64) -> Vec<Pick> {
+    [all.picks[g * PICKS + x] for x in 0..PICKS if all.picks[g * PICKS + x].score > 0.0]
+}
+
+/// Records `file` as another session with the same text, keeping each session once.
+priv fn add_also(c: Catalog, mut also: Vec<(u64, bool)>, owner_file: u64, file: u64) {
+    if same_session(c.sources[owner_file], c.sources[file]) { return }
+    let present = for (a, _) in also { if same_session(c.sources[a], c.sources[file]) { break true } } else { false }
+    if !present { also.push((file, false)) }
 }
 
 /// Reads the texts of the most promising stretches, for what the index alone doesn't say: whether the
@@ -483,23 +596,51 @@ pub fn search(c: Catalog, segs: Vec<Segment>, mut q: Query) -> Vec<Found>
 priv fn reorder(c: Catalog, segs: Vec<Segment>, all: Tally, q: Query, terms: Terms, which: Map<u64, u64>, heads: Vec<u64>, own: Vec<u64>, mut ranked: Vec<(f64, u64)>)
     needs { std.tasks.Tasks } {
     let whole: Map<str, u64> = Map.new()
-    for k in 0..std.num.min(LOOKED_AT, ranked.len()) {
+    let look = std.num.min(LOOKED_AT, ranked.len())
+    for k in 0..look {
         let g = ranked[k].1
         let key = session_key(c.sources[all.keys[g] >> 32])
         whole.insert(key.clone(), (whole.lookup(key) ?? 0) | own[g])
     }
+    // Exact clones from forked or copied sessions share one `TOGETHER` slot instead of crowding out
+    // distinct stretches; unpack only when `(len, role)` actually collides.
     let best: Vec<Pick> = []
-    for k in 0..std.num.min(TOGETHER, ranked.len()) {
-        for x in 0..PICKS { if all.picks[ranked[k].1 * PICKS + x].score > 0.0 { best.push(Pick { rank: k, ..all.picks[ranked[k].1 * PICKS + x] }) } }
+    let clones: Vec<(u64, u64)> = []
+    let seen = CopyMap.new()
+    let u = Unpacked.new()
+    let unique: u64 = 0
+    let only_first = q.only != 0
+    for k in 0..look {
+        if unique == TOGETHER { break }
+        let g = ranked[k].1
+        let lr = if q.within.len() == 0 { stretch_lr(segs, all, g, only_first) } else { 0 }
+        let (dup, _) = seen.check(segs, all, g, lr, only_first, k, true, mut u)
+        if dup is .Some(rep) {
+            clones.push((k, rep))
+            continue
+        }
+        unique += 1
+        for x in 0..PICKS { if all.picks[g * PICKS + x].score > 0.0 { best.push(Pick { rank: k, ..all.picks[g * PICKS + x] }) } }
     }
     let telling = std.tasks.par_map_dynamic(best, 4) { p => told(segs, p, q, which) }
     let share: Vec<f64> = Vec.filled(ranked.len(), 0.0)
+    let best_near: Vec<u64> = Vec.filled(ranked.len(), 0u64)
+    let best_before: Vec<u64> = Vec.filled(ranked.len(), 0u64)
     let names: Vec<u64> = Vec.filled(ranked.len(), 0u64)
     for k in 0..best.len() {
         let r = best[k].rank
         let w = share_of(telling[k].near, heads[all.keys[ranked[r].1] >> 32], telling[k].before, terms.rare)
-        if w > share[r] { share[r] = w }
+        if w > share[r] {
+            share[r] = w
+            best_near[r] = telling[k].near
+            best_before[r] = telling[k].before
+        }
         if telling[k].names > names[r] { names[r] = telling[k].names }
+    }
+    for (ck, er) in clones {
+        let cf = all.keys[ranked[ck].1] >> 32
+        share[ck] = share_of(best_near[er], heads[cf], best_before[er], terms.rare)
+        names[ck] = names[er]
     }
     for k in 0..ranked.len() {
         ranked[k].0 *= 0.02 + share[k]
@@ -556,34 +697,112 @@ priv fn text_at(s: Segment, n: u64, i: u64, mut u: Unpacked) -> bool {
     try { s.unpack(n, i, mut u)?; true } catch { Damaged {} => false }
 }
 
-/// Groups the stretches by session, best first, as many as were asked for.
-priv fn gather(c: Catalog, all: Tally, ranked: Vec<(f64, u64)>, q: Query) -> Vec<Found> {
+/// Groups the stretches by session, best first, as many as were asked for. Copies of an already
+/// admitted stretch collapse into `also` on the first result, while a forked session with its own
+/// unique matching stretch further down still earns a slot of its own.
+priv fn gather(c: Catalog, segs: Vec<Segment>, all: Tally, ranked: Vec<(f64, u64)>, q: Query) -> Vec<Found> {
     // Every message typed is an answer of its own, however many are from one session.
     let most = if q.only != 0 || q.within.len() > 0 { q.limit } else { STRETCHES }
+    let dedup = q.within.len() == 0
+    let only_first = q.only != 0
     let found: Vec<Found> = []
     let full: u64 = 0
     // The result each source belongs to, once known; one past the last for none.
     let of: Vec<u64> = Vec.filled(c.sources.len(), u64.MAX)
+    // First result a source copied, so later copied stretches from that fork do not sneak in.
+    let copy_of: Vec<u64> = if dedup { Vec.filled(c.sources.len(), u64.MAX) } else { [] }
+    let seen = CopyMap.new()
+    let u = Unpacked.new()
+    let tail_left: u64 = 32
     for (score, g) in ranked {
-        if full == q.limit { break }
-        let file = all.keys[g] >> 32
-        if of[file] == u64.MAX {
-            of[file] = found.len()
-            for k in 0..found.len() { if same_session(c.sources[found[k].file], c.sources[file]) { of[file] = k; break } }
-            if of[file] == found.len() && found.len() < q.limit { found.push(Found { file, score, matches: [], sources: [] }) }
+        if full == q.limit {
+            if !dedup || found.len() == 0 || score < found[found.len() - 1].score * 0.95 || tail_left == 0 { break }
+            tail_left -= 1
         }
+        let file = all.keys[g] >> 32
         let at = of[file]
-        if at >= found.len() || found[at].matches.len() == most { continue }
-        let picks: Vec<Pick> = []
-        for x in 0..PICKS { if all.picks[g * PICKS + x].score > 0.0 { picks.push(all.picks[g * PICKS + x]) } }
-        found[at].matches.push(Match { file, began: all.keys[g] & 4_294_967_295, score, picks })
+        if at == u64.MAX {
+            for k in 0..found.len() {
+                if same_session(c.sources[found[k].file], c.sources[file]) { at = k; of[file] = k; break }
+            }
+        }
+        if at >= found.len() && at != u64.MAX { continue }
+        if at == u64.MAX {
+            if found.len() == q.limit {
+                if !dedup || score < found[found.len() - 1].score * 0.95 {
+                    of[file] = q.limit
+                    continue
+                }
+                let lr = stretch_lr(segs, all, g, only_first)
+                if seen.check(segs, all, g, lr, only_first, 0, false, mut u).0 is .Some(owner) {
+                    add_also(c, mut found[owner].also, found[owner].file, file)
+                }
+                continue
+            }
+            let lr = if dedup { stretch_lr(segs, all, g, only_first) } else { 0 }
+            let known_copy = dedup && copy_of[file] != u64.MAX
+            let (dup, h) = seen.check(segs, all, g, lr, only_first, found.len(), !known_copy, mut u)
+            let dup_owner: Option<u64> = match dup {
+                .Some(owner) => .Some(owner),
+                .None => if known_copy && lr != 0 && stretch_in_session(segs, all, g, found[copy_of[file]].file, only_first, mut u) {
+                    seen.put(lr, h, copy_of[file], g)
+                    .Some(copy_of[file])
+                } else { .None },
+            }
+            if dup_owner is .Some(owner) {
+                let old = found[owner].file
+                if found[owner].matches.len() == 1 && score >= found[owner].score * 0.99 && !same_session(c.sources[old], c.sources[file]) && is_fuller(c.sources[file], c.sources[old]) {
+                    found[owner].file = file
+                    found[owner].matches[0] = Match { file, began: all.keys[g] & 4_294_967_295, score, picks: picks_of(all, g) }
+                    of[old] = u64.MAX
+                    of[file] = owner
+                    copy_of[old] = owner
+                    add_also(c, mut found[owner].also, file, old)
+                } else {
+                    if copy_of[file] == u64.MAX { copy_of[file] = owner }
+                    add_also(c, mut found[owner].also, old, file)
+                }
+                continue
+            }
+            at = found.len()
+            of[file] = at
+            found.push(Found { file, score, matches: [], sources: [], also: [] })
+            if known_copy && lr != 0 { seen.put(lr, h, at, g) }
+        } else {
+            if dedup && (found.len() < q.limit || found[at].matches.len() < most) {
+                let lr = stretch_lr(segs, all, g, only_first)
+                if seen.check(segs, all, g, lr, only_first, at, found.len() < q.limit, mut u).0 is .Some(owner) {
+                    if owner != at { continue }
+                }
+            }
+            if found[at].matches.len() == most { continue }
+        }
+        found[at].matches.push(Match { file, began: all.keys[g] & 4_294_967_295, score, picks: picks_of(all, g) })
         if found[at].matches.len() == most { full += 1 }
+    }
+    // A forked copy that later earned its own slot on a unique stretch no longer belongs in `also`.
+    let lead_files: Vec<u64> = [f.file for f in found]
+    for f in mut found {
+        if f.also.len() == 0 { continue }
+        let kept: Vec<(u64, bool)> = []
+        for (a, tw) in f.also {
+            let own_slot = for lf in lead_files { if same_session(c.sources[a], c.sources[lf]) { break true } } else { false }
+            if !own_slot { kept.push((a, tw)) }
+        }
+        f.also = kept
     }
     for i in 0..c.sources.len() {
         if c.sources[i].dead { continue }
         for f in mut found {
-            if c.sources[i].session != c.sources[f.file].session { continue }
-            if same_session(c.sources[i], c.sources[f.file]) { f.sources.push(i) } else if c.sources[i].session.len() > 0 { f.twin = true }
+            if c.sources[i].session == c.sources[f.file].session {
+                if same_session(c.sources[i], c.sources[f.file]) { f.sources.push(i) } else if c.sources[i].session.len() > 0 { f.twin = true }
+            }
+            for k in 0..f.also.len() {
+                let a = f.also[k].0
+                if c.sources[i].session == c.sources[a].session && c.sources[i].session.len() > 0 && !same_session(c.sources[i], c.sources[a]) {
+                    f.also[k].1 = true
+                }
+            }
         }
     }
     found

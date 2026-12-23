@@ -26,8 +26,14 @@ pub fn when_day(t: u32) -> str needs { std.sys.Clock } {
     if w.len() > 6 { w[0..w.len() - 6].clone() } else { w }
 }
 
+/// Short session id for an `also` copy, prefixed with its account when different or ambiguous.
+pub fn also_id(a: Source, lead_account: str, twin: bool) -> str {
+    let aid = if a.session.len() > 0 { short(a.session, a.agent is .Codex) } else { id_of(a, false) }
+    if twin || a.account != lead_account { "${a.account}/$aid" } else { aid }
+}
+
 /// Compact one-line session heading for search results. Returns whether the session spans multiple days.
-pub fn compact_heading(c: Catalog, sources: Vec<u64>, twin: bool, mut out: std.bytes.Bytes) -> bool needs { std.sys.Clock } {
+pub fn compact_heading(c: Catalog, sources: Vec<u64>, twin: bool, also: Vec<(u64, bool)>, mut out: std.bytes.Bytes) -> bool needs { std.sys.Clock } {
     let s = c.sources[lead(c, sources)].clone()
     let from = s.from
     let to = s.to
@@ -46,6 +52,15 @@ pub fn compact_heading(c: Catalog, sources: Vec<u64>, twin: bool, mut out: std.b
     if multi { out.push_str("$from_d-$last_w") } else { out.push_str(last_w) }
     if sources.len() > 1 { out.push_str(", ${sources.len() - 1} sub") }
     if s.auto { out.push_str(", auto") }
+    if also.len() > 0 {
+        out.push_str(", also ")
+        let shown = std.num.min(3u64, also.len())
+        for k in 0..shown {
+            if k > 0 { out.push_str(", ") }
+            out.push_str(also_id(c.sources[also[k].0], s.account, also[k].1))
+        }
+        if also.len() > shown { out.push_str(" +${also.len() - shown}") }
+    }
     out.push_str(")\n")
     multi
 }

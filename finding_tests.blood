@@ -352,3 +352,46 @@ test "a heading shows the request and not the pictures before it" {
     s.first = "<image tags in the page are broken"
     assert asked_first(s) == s.first
 }
+
+test "copied sessions collapse into also without hiding diverged forks" {
+    provide { Real } { at_home { mut h =>
+        let head = "${said("Check the walrus connection pool settings in production for timeouts.", session: "orig0001")}${said("The walrus connection pool had statement_cache enabled and timed out under load.", role: "assistant", session: "orig0001")}"
+        let shared = "$head${said("Also inspect the walrus retry loop for exponential backoff bounds.", session: "orig0001")}${said("The walrus retry loop caps exponential backoff at thirty seconds.", role: "assistant", session: "orig0001")}${said("And check the walrus circuit breaker thresholds during deploys.", session: "orig0001")}${said("The walrus circuit breaker opens after five consecutive errors.", role: "assistant", session: "orig0001")}"
+        put(h.file("orig"), shared)?
+        for sid in ["copy0002", "copy0003"] { put(h.file(sid), shared.replace("orig0001", sid))? }
+        let fork = "${head.replace("orig0001", "fork0005")}${said("Now check the walrus lighthouse failover plan we added afterward.", session: "fork0005")}${said("The walrus lighthouse failover switches traffic to standby automatically.", role: "assistant", session: "fork0005")}"
+        put(h.file("fork"), fork)?
+        put(h.file("other"), "${said("Remember to update the walrus deployment notes before Friday.", session: "other004")}${said("Updated the walrus deployment notes in the runbook.", role: "assistant", session: "other004")}")?
+        let args: Vec<str> = ["walrus", "connection", "pool", "statement_cache", "lighthouse", "deployment", "--limit", "3"]
+        let hits = h.hits(args)?
+        let sessions: Vec<str> = [x.session.clone() for x in hits]
+        assert hits.len() == 3 && sessions.contains("fork0005") && sessions.contains("other004")
+        let group: Vec<str> = []
+        let also_len: u64 = 0
+        for x in hits {
+            if x.session != "fork0005" && x.session != "other004" {
+                group.push(x.session.clone())
+                for a in x.also { group.push(a.clone()) }
+                also_len = x.also.len()
+            }
+        }
+        group.sort()
+        assert also_len == 2 && group == ["copy0002", "copy0003", "orig0001"]
+        let text = h.run(args)?
+        assert text.contains(", also ") && text.contains("fork0005") && text.contains("other004")
+        // Two sessions with the exact same long user prompt but different agent answers stay separate.
+        let prompt = "Explain why the pelican queue stalled during the nightly warehouse import job."
+        put(h.file("ask1"), "${said(prompt, session: "ask00001")}${said("The pelican queue stalled because the worker pool ran out of file descriptors.", role: "assistant", session: "ask00001")}")?
+        put(h.file("ask2"), "${said(prompt, session: "ask00002")}${said("The pelican queue stalled because the staging database lock waited on vacuum.", role: "assistant", session: "ask00002")}")?
+        let ask_ids: Vec<str> = [x.session.clone() for x in h.hits(["pelican", "queue", "stalled", "warehouse", "import"])?]
+        ask_ids.sort()
+        assert ask_ids == ["ask00001", "ask00002"]
+        // When a resumed copy has the exact same matched text plus later turns, the fuller resumed session leads.
+        let base = "${said("Check the osprey eviction policy in staging before our rollout.", session: "snap0001")}${said("The osprey eviction policy uses LRU with a ten minute TTL in prod.", role: "assistant", session: "snap0001")}"
+        put(h.file("snap"), base)?
+        let resumed = "${base.replace("snap0001", "resum002")}${said("Thanks, deploy that now.", session: "resum002").replace("10:00:00", "10:30:00")}${said("Deployed cleanly.", role: "assistant", session: "resum002").replace("10:00:00", "10:31:00")}"
+        put(h.file("resumed"), resumed)?
+        let osprey = h.hits(["osprey", "eviction", "policy", "rollout"])?
+        assert osprey.len() == 1 && osprey[0].session == "resum002" && osprey[0].also == ["snap0001"]
+    }? }
+}
