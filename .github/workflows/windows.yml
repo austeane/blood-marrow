@@ -77,7 +77,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # A release doesn't wait for Blood on Windows: these tests ran when its commit came to main.
   blood:
+    if: github.ref_type != 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     outputs:
@@ -118,6 +120,7 @@ jobs:
 
   test:
     needs: blood
+    if: github.ref_type != 'tag'
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
