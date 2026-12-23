@@ -189,6 +189,9 @@ priv fn Catalog.stamp(mut c: Catalog, home: str) needs { std.sys.Fs } fails { st
     c.saved = s.modified.ns
 }
 
+/// A number that tells the saved catalog from every other.
+priv fn Catalog.mark(c: Catalog) -> u64 { std.num.max(std.hash.wyhash(std.bytes.of_str("${c.size} ${c.saved}"), 0), 1u64) }
+
 /// Whether the saved catalog is still this one.
 priv fn Catalog.is_current(c: Catalog, home: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     let s = std.sys.Fs.stat("$home/catalog")?
@@ -251,11 +254,10 @@ pub fn set_aside(home: str, to: str) needs { std.sys.Fs } fails { std.sys.IoErro
     for name in ["roots", "ignore", "programs"] {
         if std.sys.Fs.exists("$home/$name")? { let _ = std.sys.Fs.copy_file("$home/$name", "$to/$name")? }
     }
+    let _ = drop_folders(home)?
     // The catalog goes last: as long as it is here, nobody takes the segments for leftovers.
     if std.sys.Fs.exists("$home/$SEGMENTS")? { move_folder("$home/$SEGMENTS", "$to/$SEGMENTS")? }
-    for name in ["barren", "catalog"] {
-        if std.sys.Fs.exists("$home/$name")? { std.sys.Fs.rename("$home/$name", "$to/$name")? }
-    }
+    if std.sys.Fs.exists("$home/catalog")? { std.sys.Fs.rename("$home/catalog", "$to/catalog")? }
 }
 
 /// Moves a folder of files. Each file goes by itself when a stopped run has moved some already, and on
@@ -761,7 +763,7 @@ pub fn unswept(c: Catalog, home: str) -> Vec<str> needs { std.sys.Fs } fails { s
 }
 
 /// The files beside the segments that are written with `write_atomic`.
-const WRITTEN: [str; 4] = ["catalog", "barren", FORGOTTEN, FORGETTING]
+const WRITTEN: [str; 5] = ["catalog", FOLDERS, FORGOTTEN, FORGETTING, BARREN]
 
 /// Whether `name` is that of a file of the index which `write_atomic` had not finished, such as
 /// `.catalog.blood-tmp-7-8`. Another program's unfinished file can lie in the same folder.
@@ -984,8 +986,10 @@ pub enum Effort { Quick, Full, Fresh }
 pub fn refresh(home: str, roots: Vec<Root>, named: Named, now: u64, effort: Effort, copies: Copies, least: u64 = STEP_MIN) -> (Added, Catalog)
     needs { std.sys.Fs, std.sys.Stdio, Bulk, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged } {
     std.sys.Fs.make_dir_all("$home/$SEGMENTS")?
-    let c = Catalog.load(home)?
-    let sum = Added {}
+    // The same places in a copy that is imported.
+    let places: Vec<Root> = [Root { path: copies.place(r.path), ..r.clone() } for r in roots]
+    let (c, found) = all { Catalog.load(home)?, look(home, places, named.forgotten, now.to_i64() * 1_000_000_000, !(effort is .Quick) || copies.is_some()) }
+    let sum = Added { closed: found.walked.closed.clone(), seen: found.count() }
     let whole = effort is .Fresh
     if drop_damaged(mut c, home, !(effort is .Quick) && !copies.is_some())? {
         mark_lost(mut c, home)?
@@ -994,15 +998,16 @@ pub fn refresh(home: str, roots: Vec<Root>, named: Named, now: u64, effort: Effo
     let changed = c.name_accounts(roots) || those_of(c, named.forgotten).contains(true)
     let left = c.kept_out(named.forgotten, mut changed)
     let reread: Vec<u64> = []
+    // What is as it was when the last look was compared with this catalog needs no second comparison.
+    let only: Option<Set<u64>> = if effort is .Quick && !whole && !changed && found.goes_on(c.mark()) { .Some(found.news(roots)) } else { .None }
     let known: Map<str, u64> = Map.new()
     for i in 0..c.sources.len() {
-        if !c.sources[i].dead { known.insert("${c.sources[i].account} ${key_of(c.sources[i].path, c.sources[i].agent)}", i) }
+        if c.sources[i].dead { continue }
+        if only is .Some(o) && !(c.sources[i].agent is .Agy) && (o.len() == 0 || !o.contains(name_key(c.sources[i].path))) { continue }
+        known.insert("${c.sources[i].account} ${key_of(c.sources[i].path, c.sources[i].agent)}", i)
     }
-    let seen: Vec<Seen> = []
-    let barren = if copies.is_some() { Barren.new() } else { Barren.load(home) }
-    walk([Root { path: copies.place(r.path), ..r.clone() } for r in roots], now.to_i64() * 1_000_000_000, mut barren, mut seen, mut sum.closed)
-    if !copies.is_some() { barren.save(home)? }
-    else { for f in mut seen {
+    let seen = found.seen(only)
+    if copies.is_some() { for f in mut seen {
         let r = roots[f.root].path.clone()
         f.path = "$r${f.path[copies.place(r).len()..f.path.len()]}"
     } }
@@ -1051,7 +1056,10 @@ pub fn refresh(home: str, roots: Vec<Root>, named: Named, now: u64, effort: Effo
         }
         work.push((at, if packed { f.size * 8 } else if f.size > had { f.size - had } else { 0 }))
     }
-    if work.len() == 0 && reread.len() == 0 && c.next > 0 && !changed { return (sum, c) }
+    if work.len() == 0 && reread.len() == 0 && c.next > 0 && !changed {
+        if !copies.is_some() { found.save(home, places, named.forgotten, left, c.mark()) }
+        return (sum, c)
+    }
     let how = Reading { named: named.clone(), copies: copies.clone(), typed: Map.new() }
     for x in work { if c.sources[x.0].agent is .Agy { how.typed = typed_in(roots, copies); break } }
     let total: u64 = 0
@@ -1080,6 +1088,12 @@ pub fn refresh(home: str, roots: Vec<Root>, named: Named, now: u64, effort: Effo
     if !(effort is .Quick) || whole || total < least || rewritten.len() > 0 { fold(mut c, home, !(effort is .Quick), rewritten.len() > 0)? }
     c.checked = now
     publish(mut c, home)?
+    if !copies.is_some() {
+        // Reading can have shown that more files belong to forgotten sessions.
+        let back = false
+        let left_now = c.kept_out(named.forgotten, mut back)
+        found.save(home, places, named.forgotten, left_now, c.mark())
+    }
     (sum, c)
 }
 

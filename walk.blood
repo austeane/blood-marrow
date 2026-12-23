@@ -5,40 +5,36 @@ pub struct Seen { path: str, root: u64, size: u64, mtime: i64 }
 
 /// Folders of these names never hold transcripts.
 const SKIP: Vec<str> = ["tool-results", "memory"]
-/// A folder that changed within this many nanoseconds is always looked at again.
+/// A folder that changed within this many nanoseconds is always opened again.
 const SETTLED: i64 = 5_000_000_000
 
-/// Folders with nothing to look for: no transcript, and no folder that could hold one. A folder's
-/// date changes when something is added to it, so it stays barren for as long as its date does.
-pub struct Barren { known: Map<u64, u64>, added: u64 = 0 }
+/// A folder that was opened, and which transcripts in `Walk.out` are right in it. `stamp` tells the folder from
+/// any later state of it. It is 0 when the folder has to be opened again next time.
+pub struct Opened { path: str, root: u64, stamp: u64, from: u64, end: u64 }
 
-priv fn barren_key(path: str, mtime: i64) -> u64 { std.hash.wyhash(std.bytes.of_str(path), mtime.to_u64()) }
-
-pub fn Barren.new() -> Barren { Barren { known: Map.new() } }
-
-pub fn Barren.load(home: str) -> Barren needs { std.sys.Fs } {
-    let b = Barren.new()
-    if (try std.sys.Fs.read("$home/barren")) is .Ok(v) { for k in 0..v.len() / 8 { b.known.insert(read_le(v, k * 8, 8), 1) } }
-    b
+/// A number for the state `s` of a folder. Its date changes when something in it is added, removed or renamed.
+/// Programs can set that date back, but not the one of its last change.
+pub fn stamp_of(s: std.sys.Stat, now: i64, mut buf: std.bytes.Bytes) -> u64 {
+    if now - std.num.max(s.modified.ns, s.changed.ns) <= SETTLED { return 0 }
+    buf.clear()
+    for x in [s.modified.ns.cast_unsigned(), s.changed.ns.cast_unsigned(), s.inode, s.inode_hi, s.dev] { buf.push_u64_le(x) }
+    std.num.max(std.hash.wyhash(buf, 0), 1u64)
 }
 
-pub fn Barren.save(b: Barren, home: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    if b.added == 0 { return }
-    let out = std.bytes.Bytes.new()
-    for k in b.known.keys() { out.push_u64_le(k) }
-    std.sys.Fs.write_atomic("$home/barren", out)?
-}
+/// What tells the folder `path` of root number `root` from every other.
+pub fn folder_key(path: str, root: u64) -> u64 { std.hash.wyhash(std.bytes.of_str(path), root) }
 
-/// A folder still to be listed, under root number `root`; `mtime` is 0 when it is not known.
-struct Folder { path: str, root: u64, mtime: i64 }
+/// A folder still to be opened, under root number `root`.
+pub struct Folder { path: str, root: u64 }
 
-/// What a walk has found and still has to do.
-struct Walk { out: Vec<Seen>, folders: Vec<Folder>, odd: Vec<Folder>, empty: Vec<u64>, closed: Vec<str>, kids: u64 = 0 }
+/// What a walk has found and still has to do. `odd` has transcripts whose size or date the list of their folder
+/// didn't tell. `again` says that the folder at hand has to be opened again next time.
+pub struct Walk { out: Vec<Seen> = [], folders: Vec<Folder> = [], opened: Vec<Opened> = [], odd: Vec<Folder> = [], closed: Vec<str> = [], again: bool = false }
 
-priv fn Walk.folder(mut w: Walk, b: Barren, name: str, path: str, root: u64, mtime: i64) {
-    if SKIP.contains(name) { return }
-    w.kids += 1
-    if b.known.lookup(barren_key(path, mtime)) is .None { w.folders.push(Folder { path: path.clone(), root, mtime }) }
+/// Takes note of the folder `path`, unless it is one of `known`, which are looked at without this.
+priv fn Walk.folder(mut w: Walk, known: Set<u64>, name: str, path: str, root: u64) {
+    if SKIP.contains(name) || (known.len() > 0 && known.contains(folder_key(path, root))) { return }
+    w.folders.push(Folder { path: path.clone(), root })
 }
 
 priv fn is_transcript(name: str) -> bool { name.ends_with(".jsonl") || name.ends_with(".jsonl.zst") }
@@ -67,11 +63,14 @@ priv fn Walk.unnamed(mut w: Walk, f: Folder, name: [u8]) {
     let raw = std.bytes.Bytes.new()
     raw.push_bytes(name)
     let shown = std.bytes.Bytes.into_str_lossy(move raw)
-    if is_transcript(shown) { w.closed.push("${f.path}/$shown, whose name is not UTF-8") }
+    if is_transcript(shown) {
+        w.closed.push("${f.path}/$shown, whose name is not UTF-8")
+        w.again = true
+    }
 }
 
 /// Reads one filled buffer of `count` entries. Entries without every attribute are listed in `odd`.
-priv fn take(d: [u8], count: u64, f: Folder, b: Barren, mut w: Walk) {
+priv fn take(d: [u8], count: u64, f: Folder, known: Set<u64>, mut w: Walk) {
     let at: u64 = 0
     for _ in 0..count {
         let size = read_le(d, at, 4)
@@ -89,65 +88,77 @@ priv fn take(d: [u8], count: u64, f: Folder, b: Barren, mut w: Walk) {
         if name.len() > 0 {
             let path = "${f.path}/$name"
             let mtime = if whole { read_le(d, p + 12, 8).to_i64() * 1_000_000_000 + read_le(d, p + 20, 8).to_i64() } else { 0 }
-            if kind == IS_DIR { w.folder(b, name, path, f.root, mtime) }
+            if kind == IS_DIR { w.folder(known, name, path, f.root) }
             else if is_transcript(name) {
                 if kind == IS_FILE && file & DATA_LENGTH.to_u64() != 0 {
                     w.out.push(Seen { path, root: f.root, size: read_le(d, p + 28, 8), mtime })
-                } else if !whole || kind == IS_FILE { w.odd.push(Folder { path, root: f.root, mtime: 0 }) }
-            } else if !whole { w.kids += 1 }
+                } else if !whole || kind == IS_FILE { w.odd.push(Folder { path, root: f.root }); w.again = true }
+            } else if !whole { w.again = true }
         }
         at += size
     }
 }
 
-priv fn walk_bulk(f: Folder, b: Barren, mut buf: Vec<u8>, mut w: Walk) needs { std.sys.Fs, Bulk } fails { std.sys.IoError, std.os.Errno } {
+/// Opens the folder `f` and gives its stamp from before its files were listed.
+priv fn walk_bulk(f: Folder, known: Set<u64>, now: i64, mut buf: Vec<u8>, mut w: Walk) -> u64 needs { std.sys.Fs, Bulk } fails { std.sys.IoError, std.os.Errno } {
     let raw = std.os.into_raw(std.sys.Fs.open(f.path, .Read)?)
-    defer std.sys.close_quiet(std.os.from_raw(raw))
+    let fd = std.os.from_raw(raw)
+    defer std.sys.close_quiet(move fd)
+    let note = std.bytes.Bytes.new()
+    let stamp = stamp_of(std.sys.Fs.stat_fd(fd)?, now, mut note)
     let want = AttrList { count: 5, common: RETURNED | NAME | KIND | MODIFIED, file: DATA_LENGTH }
     loop {
         let n: i32 = 0
         // Tested right here, so that programs for other systems are built without this macOS call.
         if std.os.target() is .MacOs { n = Bulk.list(raw, mut want, mut buf, 0)? }
         if n <= 0 { break }
-        take(buf, n.to_u64(), f, b, mut w)
+        take(buf, n.to_u64(), f, known, mut w)
     }
+    stamp
 }
 
-priv fn walk_plain(f: Folder, b: Barren, mut w: Walk) needs { std.sys.Fs } fails { std.sys.IoError } {
+/// The same for other systems, one call for each file.
+priv fn walk_plain(f: Folder, known: Set<u64>, now: i64, mut w: Walk) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let note = std.bytes.Bytes.new()
+    let stamp = stamp_of(std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(f.path))?, now, mut note)
     let all = std.sys.Fs.list_lossless(f.path)?
     for name in all.invalid { w.unnamed(f, name) }
     for e in all.entries {
         let p = "${f.path}/${e.name}"
-        if e.kind is .Dir { w.folder(b, e.name, p, f.root, 0) } else if is_transcript(e.name) { w.one(p, f.root) }
+        if e.kind is .Dir { w.folder(known, e.name, p, f.root) } else if is_transcript(e.name) { w.one(p, f.root) }
     }
+    stamp
 }
 
+/// Adds the transcript at `p`, if there is one.
 priv fn Walk.one(mut w: Walk, p: str, root: u64) needs { std.sys.Fs } {
     if (try std.sys.Fs.stat(p)) is .Ok(v) {
         if v.kind is .File { w.out.push(Seen { path: p.clone(), root, size: v.len, mtime: v.modified.ns }) }
     }
 }
 
-/// Lists folders until none is left, or until `enough` are waiting.
-priv fn Walk.go(mut w: Walk, b: Barren, now: i64, enough: u64) needs { std.sys.Fs, Bulk } {
+/// Opens folders until none is left, or until `enough` are waiting.
+priv fn Walk.go(mut w: Walk, known: Set<u64>, now: i64, enough: u64) needs { std.sys.Fs, Bulk } {
     let buf: Vec<u8> = Vec.filled(65_536, 0u8)
     let next: u64 = 0
     while next < w.folders.len() && w.folders.len() - next < enough {
         let f = w.folders[next].clone()
         next += 1
         let (files, deep, odd) = (w.out.len(), w.folders.len(), w.odd.len())
-        w.kids = 0
-        let listed = std.os.macos() && (try { walk_bulk(f, b, mut buf, mut w)?; true } catch { std.sys.IoError { .. } => false, std.os.Errno { .. } => false })
-        if !listed {
+        w.again = false
+        let stamp: Option<u64> = if std.os.macos() { try { .Some(walk_bulk(f, known, now, mut buf, mut w)?) } catch { std.sys.IoError { .. } => .None, std.os.Errno { .. } => .None } } else { .None }
+        if stamp is .None {
             w.out.truncate(files)
             w.folders.truncate(deep)
             w.odd.truncate(odd)
-            try { walk_plain(f, b, mut w)? } catch { std.sys.IoError { kind, .. } => { if !(kind is .NotFound) { w.closed.push(f.path.clone()) } } }
-            continue
+            w.again = false
+            stamp = try { .Some(walk_plain(f, known, now, mut w)?) } catch { std.sys.IoError { kind, .. } => if kind is .NotFound { .None } else {
+                // It is said each time that this one can't be read.
+                w.closed.push(f.path.clone())
+                .Some(0u64)
+            } }
         }
-        if w.kids == 0 && w.out.len() == files && w.odd.len() == odd && f.mtime > 0 && now - f.mtime > SETTLED {
-            w.empty.push(barren_key(f.path, f.mtime))
-        }
+        if stamp is .Some(s) { w.opened.push(Opened { path: f.path, root: f.root, stamp: if w.again { 0 } else { s }, from: files, end: w.out.len() }) }
     }
     let odd = std.mem.take(mut w.odd)
     for p in odd { w.one(p.path, p.root) }
@@ -156,48 +167,41 @@ priv fn Walk.go(mut w: Walk, b: Barren, now: i64, enough: u64) needs { std.sys.F
     w.folders = left
 }
 
-/// Folders one task lists, with everything below them.
+/// Adds what `x` found.
+priv fn Walk.join(mut w: Walk, x: Walk) {
+    let had = w.out.len()
+    for s in x.out { w.out.push(s.clone()) }
+    for o in x.opened { w.opened.push(Opened { from: had + o.from, end: had + o.end, ..o.clone() }) }
+    for p in x.closed { w.closed.push(p.clone()) }
+}
+
+/// Folders one task opens, with everything below them.
 const TASK: u64 = 12
 
-/// Every transcript under `roots`, links not followed. A folder that cannot be read is
-/// skipped and named in `closed`. `now` is in nanoseconds.
-pub fn walk(roots: Vec<Root>, now: i64, mut b: Barren, mut out: Vec<Seen>, mut closed: Vec<str>) needs { std.sys.Fs, Bulk, std.tasks.Tasks } {
-    let w = Walk { out: [], folders: [], odd: [], empty: [], closed: [] }
-    // agy keeps each conversation's transcript at one place in a folder full of other files.
-    let known: Vec<Folder> = []
-    for r in 0..roots.len() {
-        let p = roots[r].path.clone()
-        if !(roots[r].agent is .Agy) {
-            w.folders.push(Folder { path: p, root: r, mtime: 0 })
-            continue
-        }
-        try { for e in std.sys.Fs.list(p)? { known.push(Folder { path: "$p/${e.name}/.system_generated/logs/transcript_full.jsonl", root: r, mtime: 0 }) } }
-        catch { std.sys.IoError { kind, .. } => { if !(kind is .NotFound) { closed.push(p.clone()) } } }
-    }
-    w.go(b, now, 64)
+/// Opens `folders` and all folders below them that are not `known`, and looks at the files `single`, which can be
+/// missing. Links are not followed. A folder that cannot be read is skipped and named in `closed`. `now` is in
+/// nanoseconds.
+pub fn walk(folders: Vec<Folder>, single: Vec<Folder>, known: Set<u64>, now: i64) -> Walk needs { std.sys.Fs, Bulk, std.tasks.Tasks } {
+    let w = Walk { folders: folders.clone() }
+    w.go(known, now, 64)
     let tasks: Vec<(Vec<Folder>, Vec<Folder>)> = []
     for k in 0..w.folders.len() {
         if k % TASK == 0 { tasks.push(([], [])) }
         let last = tasks.len() - 1
         tasks[last].0.push(w.folders[k].clone())
     }
-    for k in 0..known.len() {
+    for k in 0..single.len() {
         if k % (TASK * 8) == 0 { tasks.push(([], [])) }
         let last = tasks.len() - 1
-        tasks[last].1.push(known[k].clone())
+        tasks[last].1.push(single[k].clone())
     }
     // More at once are no faster: they wait for each other in the system, and keep every core busy with it.
     let done = std.tasks.for_n_bounded(tasks.len(), WORKERS) { k =>
-        let x = Walk { out: [], folders: tasks[k].0.clone(), odd: tasks[k].1.clone(), empty: [], closed: [] }
-        x.go(b, now, std.u64.MAX)
+        let x = Walk { folders: tasks[k].0.clone(), odd: tasks[k].1.clone() }
+        x.go(known, now, std.u64.MAX)
         x
     }
-    for p in w.closed { closed.push(p.clone()) }
-    for x in w.out { out.push(x.clone()) }
-    for k in w.empty { b.known.insert(k, 1); b.added += 1 }
-    for d in done {
-        for p in d.closed { closed.push(p.clone()) }
-        for x in d.out { out.push(x.clone()) }
-        for k in d.empty { b.known.insert(k, 1); b.added += 1 }
-    }
+    w.folders = []
+    for d in done { w.join(d) }
+    w
 }

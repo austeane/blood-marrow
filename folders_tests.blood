@@ -1,0 +1,199 @@
+/// Whether a look that opens only changed folders finds the same as one that opens them all.
+namespace marrow
+
+/// Long enough after now that every folder counts as settled.
+fn later() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns + 60_000_000_000 }
+
+/// What `l` found, in the order of the paths.
+fn all_of(l: Look) -> Vec<str> {
+    let out: Vec<str> = ["${s.root} ${s.path} ${s.size} ${s.mtime}" for s in l.seen(.None)]
+    out.sort()
+    out
+}
+
+/// Numbers that look random and are the same each time.
+@derive(Copy)
+struct Dice { x: u64 }
+
+fn Dice.below(mut d: Dice, n: u64) -> u64 {
+    d.x = std.hash.wyhash(std.bytes.of_str("${d.x}"), 7)
+    d.x % n
+}
+
+/// Every folder under `top`, and every file in one.
+fn places(top: str, mut dirs: Vec<str>, mut files: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    dirs.push(top.clone())
+    for e in std.sys.Fs.list(top)? {
+        if e.kind is .Dir { places("$top/${e.name}", mut dirs, mut files)? } else if e.kind is .File { files.push("$top/${e.name}") }
+    }
+}
+
+/// Changes something under `top` in one of the ways that people, agents and archivers do.
+fn change(top: str, mut d: Dice, n: u64) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let (dirs, files): (Vec<str>, Vec<str>) = ([], [])
+    places(top, mut dirs, mut files)?
+    let dir = dirs[d.below(dirs.len())].clone()
+    let what = d.below(12)
+    if what == 0 { std.sys.Fs.make_dir_all("$dir/d$n/subagents")?; put("$dir/d$n/subagents/a$n.jsonl", "a")?; return }
+    if what == 1 { std.sys.Fs.make_dir_all("$dir/e$n")?; return }
+    if what <= 3 || files.len() == 0 { put("$dir/f$n.jsonl", "new")?; return }
+    let file = files[d.below(files.len())].clone()
+    if what <= 5 { put(file, "more $n", .Append)?; return }
+    if what == 6 { std.sys.Fs.remove(file)?; return }
+    if what == 7 { std.sys.Fs.rename(file, "$dir/r$n.jsonl.zst")?; return }
+    if what == 8 { put(file, "x".repeat(std.sys.Fs.stat(file)?.len))?; return }
+    let other = dirs[d.below(dirs.len())].clone()
+    if dir == top || other == dir || other.starts_with("$dir/") { put("$dir/tool-results.jsonl", "$n")?; return }
+    if what == 9 { std.sys.Fs.remove_tree(dir)?; return }
+    if what == 10 { std.sys.Fs.rename(dir, "$other/m$n")?; return }
+    // The folder goes elsewhere, and a link to it stands in its place.
+    std.sys.Fs.make_dir_all("$top-away")?
+    std.sys.Fs.rename(dir, "$top-away/$n")?
+    link("$top-away/$n", dir)?
+}
+
+test "after any change, a look finds what opening every folder finds" {
+    provide { Real } { at_home { mut h =>
+        let top = std.path.parent(h.src)?
+        let roots: Vec<Root> = [Root { account: "me", agent: .Claude, path: top.clone() }, Root { account: "me", agent: .Codex, path: h.src.clone() }]
+        let d = Dice { x: 5 }
+        put(h.file(), "a")?
+        let (opened, all): (u64, u64) = (0, 0)
+        for n in 0..120 {
+            tick()
+            for k in 0..1 + d.below(3) { change(top, mut d, n * 3 + k)? }
+            tick()
+            let l = look(h.path, roots, [], later(), false)
+            let whole = look(h.path, roots, [], later(), true)
+            std.test.assert_msg(all_of(l) == all_of(whole), "change $n")
+            assert l.count() == whole.count()
+            opened += l.walked.opened.len()
+            all += whole.walked.opened.len()
+            // Now and then a run is stopped before it has written down what it saw.
+            if d.below(5) > 0 { l.save(h.path, roots, [], Set.new(), n + 1) }
+        }
+        assert opened * 3 < all
+    }? }
+}
+
+test "only folders in which something was added, removed or renamed are opened again" {
+    provide { Real } { at_home { mut h =>
+        let roots: Vec<Root> = [Root { account: "me", agent: .Claude, path: h.src.clone() }]
+        std.sys.Fs.make_dir_all("${h.src}/s1/subagents")?
+        put("${h.src}/s1/subagents/agent-1.jsonl", "a")?
+        put(h.file(), "a")?
+        tick()
+        look(h.path, roots, [], later(), false).save(h.path, roots, [], Set.new(), 1)
+        let l = look(h.path, roots, [], later(), false)
+        assert l.walked.opened.len() == 0 && l.count() == 2 && l.goes_on(1) && !l.goes_on(2) && l.news(roots).len() == 0
+        add(h.file(), "b")?
+        l = look(h.path, roots, [], later(), false)
+        assert l.walked.opened.len() == 0 && l.news(roots).len() == 1 && l.seen(.Some(l.news(roots))).len() == 1
+        put("${h.src}/s1/subagents/agent-2.jsonl", "a")?
+        l = look(h.path, roots, [], later(), false)
+        assert l.walked.opened.len() == 1 && l.count() == 3
+        // A folder that has just changed can change again within the same tick of the clock of its disk.
+        look(h.path, roots, [], std.sys.Clock.wall().ns, false).save(h.path, roots, [], Set.new(), 1)
+        assert look(h.path, roots, [], later(), false).walked.opened.len() == 3
+        // Once a day all are opened, and also when the file is damaged or the roots are others.
+        look(h.path, roots, [], later(), true).save(h.path, roots, [], Set.new(), 1)
+        assert look(h.path, roots, [], later(), false).walked.opened.len() == 0
+        assert look(h.path, roots, [], later() + DAILY, false).walked.opened.len() == 3
+        assert look(h.path, roots, ["x"], later(), false).walked.opened.len() == 3
+        assert look(h.path, [Root { account: "you", ..roots[0].clone() }], [], later(), false).walked.opened.len() == 3
+        let bytes = std.sys.Fs.read("${h.path}/$FOLDERS")?
+        for at in [0u64, 9, 20, 40, 70, bytes.len() / 2, bytes.len() - 1] {
+            let bad = bytes.clone()
+            bad[at] = bad[at] ^ 1
+            std.sys.Fs.write("${h.path}/$FOLDERS", bad)?
+            let again = look(h.path, roots, [], later(), false)
+            assert again.walked.opened.len() == 3 && again.count() == 3
+        }
+        std.sys.Fs.write("${h.path}/$FOLDERS", bytes.slice(0, bytes.len() / 2))?
+        assert look(h.path, roots, [], later(), false).count() == 3
+    }? }
+}
+
+test "names that belong to a forgotten session are not written down" {
+    provide { Real } { at_home { mut h =>
+        let roots: Vec<Root> = [Root { account: "me", agent: .Claude, path: h.src.clone() }]
+        for p in ["one/5ec4e7aa/subagents/agent-1", "two/deep/walrus", "three/heron", "three/badger/subagents/agent-3", "four/marmot"] {
+            std.sys.Fs.make_dir_all(std.path.parent("${h.src}/$p")?)?
+            put("${h.src}/$p.jsonl", "a")?
+        }
+        // The one in `two` has another name than its session.
+        let gone: Set<u64> = Set.new()
+        for p in ["one/5ec4e7aa/subagents/agent-1", "two/deep/walrus", "three/heron"] { let _ = gone.insert(hashed(key_in(Source { path: "${h.src}/$p.jsonl" }))) }
+        tick()
+        for _ in 0..3 {
+            let l = look(h.path, roots, ["5ec4e7aa"], later(), false)
+            assert l.count() == 5
+            l.save(h.path, roots, ["5ec4e7aa"], gone, 1)
+            let text = std.bytes.Bytes.into_str_lossy(move std.bytes.Bytes.from_vec(std.sys.Fs.read("${h.path}/$FOLDERS")?))
+            for name in ["5ec4e7aa", "one", "agent-1", "two", "deep", "walrus", "heron"] { std.test.assert_msg(!text.contains(name), "$name is written down") }
+            for name in ["four", "marmot", "badger", "agent-3"] { std.test.assert_msg(text.contains(name), "$name is not") }
+        }
+        // What is new next to them is found all the same.
+        put("${h.src}/two/deep/otter.jsonl", "a")?
+        put("${h.src}/one/5ec4e7aa/subagents/agent-2.jsonl", "a")?
+        assert look(h.path, roots, ["5ec4e7aa"], later(), false).count() == 7
+    }? }
+}
+
+test "a folder that can't be read is said each time, and read once it can be" {
+    if std.os.windows() { return }
+    provide { Real } { at_home { mut h =>
+        let roots: Vec<Root> = [Root { account: "me", agent: .Claude, path: h.src.clone() }]
+        std.sys.Fs.make_dir_all("${h.src}/shut")?
+        put("${h.src}/shut/a.jsonl", "a")?
+        tick()
+        look(h.path, roots, [], later(), false).save(h.path, roots, [], Set.new(), 1)
+        allow("000", "${h.src}/shut")?
+        // Whoever runs this may be allowed to read everything.
+        let closed = try { let _ = std.sys.Fs.list("${h.src}/shut")?; false } catch { std.sys.IoError { .. } => true }
+        for _ in 0..3 {
+            let l = look(h.path, roots, [], later(), false)
+            assert !closed || l.walked.closed == ["${h.src}/shut"] && l.count() == 0
+            l.save(h.path, roots, [], Set.new(), 1)
+        }
+        allow("755", "${h.src}/shut")?
+        assert look(h.path, roots, [], later(), false).count() == 1
+    }? }
+}
+
+test "of two copies that are alike, the one in the first root counts, in whatever order they are found" {
+    provide { Real } { at_home { mut h =>
+        let (a, b) = ("${h.src}/a", "${h.src}/b")
+        let roots: Vec<Root> = [Root { account: "me", agent: .Codex, path: a.clone() }, Root { account: "me", agent: .Codex, path: b.clone() }]
+        std.sys.Fs.make_dir_all(a)?
+        std.sys.Fs.make_dir_all(b)?
+        let text = "{\"timestamp\":\"2026-01-01T00:00:00Z\",\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"walrus\"}]}}\n"
+        put("$b/rollout-1.jsonl", text)?
+        for k in 0..4 {
+            if k == 1 { put("$a/rollout-1.jsonl", text)? }
+            if k == 2 { put("$b/rollout-2.jsonl", text)? }
+            let (_, c) = refresh(h.path, roots, Named { ignore: [], programs: [] }, later().cast_unsigned() / 1_000_000_000, .Quick, Copies {})?
+            let live = [s.path.clone() for s in c.sources if !s.dead && s.path.ends_with("rollout-1.jsonl")]
+            assert live == [if k == 0 { "$b/rollout-1.jsonl" } else { "$a/rollout-1.jsonl" }]
+        }
+    }? }
+}
+
+/// Wraps `Fs` so that only the file `folders` can't be written.
+layer NoRoom(): std.sys.Fs needs { std.sys.Fs } {
+    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        if to.to_str_lossy().ends_with(FOLDERS) { fail std.sys.io_of(std.os.ENOSPC, to.to_str_lossy()) }
+        std.sys.Fs.rename_os(from, to)?
+    }
+    ..
+}
+
+test "a search works when the list of folders can't be written" {
+    provide { Real } { at_home { mut h =>
+        for word in ["walrus", "heron", "badger"] {
+            put("${h.src}/$word.jsonl", "{\"type\":\"user\",\"sessionId\":\"$word\",\"timestamp\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"user\",\"content\":\"the $word sings\"}}\n")?
+            assert provide { NoRoom() } { h.run([word.clone()])? }.contains("the $word sings")
+            assert !std.sys.Fs.exists("${h.path}/$FOLDERS")?
+        }
+    }? }
+}

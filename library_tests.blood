@@ -24,7 +24,7 @@ test "only files of the index are its own" {
 
 test "each file of the index is known when a killed run left it unfinished" {
     provide { Real } { at_home { mut h =>
-        for name in ["catalog", "barren", "forgotten", "forgetting", "12w0-3", "7f-0"] {
+        for name in ["catalog", "folders", "barren", "forgotten", "forgetting", "12w0-3", "7f-0"] {
             let folder = "${h.path}/of-$name"
             std.sys.Fs.make_dir_all(folder)?
             let n = Shared.new_atomic<u64>(0)

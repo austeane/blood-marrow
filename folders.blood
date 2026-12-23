@@ -1,0 +1,388 @@
+/// Finds what is new without opening the folders in which nothing has changed.
+///
+/// Opening a folder takes the system about ten times as long as telling the date of one. So the file `folders`
+/// has each folder below the roots, with its date and with the size and date of every transcript in it. The date
+/// of a folder changes when something in it is added, removed or renamed. A look asks for the date of every
+/// folder and for the size and date of every transcript, and opens only the folders whose date is another one.
+/// So it finds the same as opening them all.
+namespace marrow
+
+const FOLDERS: str = "folders"
+/// The first bytes of the file; the last one is the number of its format.
+const FOLDERS_HEAD: u64 = 0x0173_7265_646c_6f66
+/// Nanoseconds after which all folders are opened again, for disks that give a folder no new date.
+const DAILY: i64 = 86_400_000_000_000
+/// Bytes of a row in `dirs`: stamp, end of its path in `paths`, end of its transcripts in `files`, and root.
+const DIR_ROW: u64 = 20
+/// Bytes of a row in `files`: size, date, and end of its name in `names`.
+const FILE_ROW: u64 = 20
+
+/// What the file `folders` holds. `catalog` tells with which catalog all this was compared, and `listed` when all
+/// folders were last opened.
+pub struct Folders { catalog: u64 = 0, listed: i64 = 0, dirs: std.bytes.Bytes, paths: std.bytes.Bytes, files: std.bytes.Bytes, names: std.bytes.Bytes }
+
+priv fn Folders.new() -> Folders {
+    Folders { dirs: std.bytes.Bytes.new(), paths: std.bytes.Bytes.new(), files: std.bytes.Bytes.new(), names: std.bytes.Bytes.new() }
+}
+
+priv fn Folders.count(f: Folders) -> u64 { f.dirs.len() / DIR_ROW }
+
+priv fn u32_at(d: [u8], at: u64) -> u64 { std.bytes.load_u32_le(d, at).to_u64() }
+
+priv fn Folders.stamp(f: Folders, k: u64) -> u64 { std.bytes.load_u64_le(f.dirs.view_of(), k * DIR_ROW) }
+priv fn Folders.root(f: Folders, k: u64) -> u64 { u32_at(f.dirs.view_of(), k * DIR_ROW + 16) }
+
+priv fn Folders.path(f: Folders, k: u64) -> str {
+    let from: u64 = if k == 0 { 0 } else { u32_at(f.dirs.view_of(), k * DIR_ROW - 12) }
+    std.bytes.to_str(f.paths.view_range(from, u32_at(f.dirs.view_of(), k * DIR_ROW + 8))) ?? ""
+}
+
+/// The transcripts of folder `k`: the first, and the one after the last.
+priv fn Folders.files_of(f: Folders, k: u64) -> (u64, u64) {
+    (if k == 0 { 0 } else { u32_at(f.dirs.view_of(), k * DIR_ROW - 8) }, u32_at(f.dirs.view_of(), k * DIR_ROW + 12))
+}
+
+priv fn Folders.size(f: Folders, i: u64) -> u64 { std.bytes.load_u64_le(f.files.view_of(), i * FILE_ROW) }
+priv fn Folders.date(f: Folders, i: u64) -> i64 { std.bytes.load_u64_le(f.files.view_of(), i * FILE_ROW + 8).cast_signed() }
+
+priv fn Folders.name(f: Folders, i: u64) -> str {
+    let from: u64 = if i == 0 { 0 } else { u32_at(f.files.view_of(), i * FILE_ROW - 4) }
+    std.bytes.to_str(f.names.view_range(from, u32_at(f.files.view_of(), i * FILE_ROW + 16))) ?? ""
+}
+
+priv fn Folders.add_file(mut f: Folders, name: str, size: u64, mtime: i64) {
+    f.names.push_str(name)
+    f.files.push_u64_le(size)
+    f.files.push_u64_le(mtime.cast_unsigned())
+    f.files.push_u32_le(f.names.len().to_u32())
+}
+
+/// Adds the folder that has the transcripts added since the last one.
+priv fn Folders.add_dir(mut f: Folders, path: str, root: u64, stamp: u64) {
+    f.paths.push_str(path)
+    f.dirs.push_u64_le(stamp)
+    f.dirs.push_u32_le(f.paths.len().to_u32())
+    f.dirs.push_u32_le((f.files.len() / FILE_ROW).to_u32())
+    f.dirs.push_u32_le(root.to_u32())
+}
+
+/// What all of `folders` depends on besides the disk. With other roots or other forgotten sessions it starts anew.
+priv fn asked_of(roots: Vec<Root>, forgotten: Vec<str>) -> u64 {
+    let o = std.bytes.Bytes.new()
+    for r in roots { o.push_str("${r.account}\n${r.agent.name()}\n${r.path}\n") }
+    for x in forgotten { o.push_str("\n$x") }
+    std.hash.wyhash(o, 0)
+}
+
+/// Reads the file. One that is missing, damaged, of another version or made for something else is as good as none.
+priv fn Folders.load(home: str, asked: u64) -> Folders needs { std.sys.Fs } {
+    let d = std.sys.Fs.read("$home/$FOLDERS") ?? []
+    let n = d.len()
+    if n < 72 || std.bytes.load_u64_le(d, 0) != FOLDERS_HEAD || std.bytes.load_u64_le(d, 8) != asked || std.hash.wyhash(d[0..n - 8], 0) != std.bytes.load_u64_le(d, n - 8) { return Folders.new() }
+    let f = Folders.new()
+    f.catalog = std.bytes.load_u64_le(d, 16)
+    f.listed = std.bytes.load_u64_le(d, 24).cast_signed()
+    let (a, b, c) = (64 + std.bytes.load_u64_le(d, 32), std.bytes.load_u64_le(d, 40), std.bytes.load_u64_le(d, 48))
+    f.dirs.push_bytes(d[64..a])
+    f.paths.push_bytes(d[a..a + b])
+    f.files.push_bytes(d[a + b..a + b + c])
+    f.names.push_bytes(d[a + b + c..n - 8])
+    f
+}
+
+/// Writes the file, and says whether that worked.
+priv fn Folders.save(f: Folders, home: str, asked: u64) -> bool needs { std.sys.Fs } {
+    let o = std.bytes.Bytes.with_capacity(72 + f.dirs.len() + f.paths.len() + f.files.len() + f.names.len())
+    for x in [FOLDERS_HEAD, asked, f.catalog, f.listed.cast_unsigned(), f.dirs.len(), f.paths.len(), f.files.len(), f.names.len()] { o.push_u64_le(x) }
+    o.push_bytes(f.dirs)
+    o.push_bytes(f.paths)
+    o.push_bytes(f.files)
+    o.push_bytes(f.names)
+    o.push_u64_le(std.hash.wyhash(o, 0))
+    try {
+        std.sys.Fs.write_atomic("$home/$FOLDERS", o)?
+        !std.sys.Fs.exists("$home/$BARREN")? || remove_ours("$home/$BARREN")?
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// Earlier versions had this file instead.
+const BARREN: str = "barren"
+
+/// Removes the file, which has names of transcripts in it. The next look opens every folder and makes it again.
+/// False when another program holds it open.
+pub fn drop_folders(home: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let gone = true
+    for name in [FOLDERS, BARREN] { if std.sys.Fs.exists("$home/$name")? && !remove_ours("$home/$name")? { gone = false } }
+    gone
+}
+
+/// How a folder stands: as it was, to be opened, or no longer there.
+const SAME: u8 = 0
+const OPEN: u8 = 1
+const LOST: u8 = 2
+
+/// A transcript of which the size or date is another one: its number in `files`, that of its folder, and what they
+/// are now.
+@derive(Copy)
+struct Moved { at: u64, dir: u64, size: u64, mtime: i64 }
+
+/// What one task saw: how each of its folders stands, and the transcripts that moved.
+struct Checked { states: Vec<u8>, moved: Vec<Moved> }
+
+/// Looks at the folders `from` to `end` of `f` and at their transcripts.
+priv fn check(f: Folders, roots: Vec<Root>, from: u64, end: u64, now: i64) -> Checked needs { std.sys.Fs } {
+    let y = Checked { states: [], moved: [] }
+    let note = std.bytes.Bytes.new()
+    for k in from..end {
+        let path = f.path(k)
+        // A root can be a link.
+        let there = if path == roots[f.root(k)].path { try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) } else { try std.sys.Fs.stat(path) }
+        let state = match there { .Ok(s) => if !(s.kind is .Dir) { LOST } else if f.stamp(k) == 0 || stamp_of(s, now, mut note) != f.stamp(k) { OPEN } else { SAME }, .Err(_) => LOST }
+        if state == SAME {
+            let had = y.moved.len()
+            let (a, b) = f.files_of(k)
+            for i in a..b {
+                let v = try std.sys.Fs.stat("$path/${f.name(i)}")
+                if v is .Ok(s) && s.kind is .File {
+                    if s.len != f.size(i) || s.modified.ns != f.date(i) { y.moved.push(Moved { at: i, dir: k, size: s.len, mtime: s.modified.ns }) }
+                } else {
+                    // Opening the folder tells what is the matter.
+                    state = OPEN
+                    y.moved.truncate(had)
+                    break
+                }
+            }
+        }
+        y.states.push(state)
+    }
+    y
+}
+
+/// What a look at the roots found, compared with the look before.
+pub struct Look { old: Folders, states: Vec<u8>, moved: Vec<Moved>, walked: Walk, asked: u64, now: i64 }
+
+/// The folder that `path` is in.
+priv fn above(path: str) -> str {
+    let i = path.len()
+    while i > 0 && path.byte(i - 1) != '/' { i -= 1 }
+    if i == 0 { "" } else { path[0..i - 1].clone() }
+}
+
+/// Folders and transcripts that one task looks at.
+const LOOK_TASK: u64 = 1000
+
+/// Looks for every transcript under `roots`. `now` is in nanoseconds. With `all`, every folder is opened.
+pub fn look(home: str, roots: Vec<Root>, forgotten: Vec<str>, now: i64, all: bool) -> Look needs { std.sys.Fs, Bulk, std.tasks.Tasks } {
+    let asked = asked_of(roots, forgotten)
+    let old = if all { Folders.new() } else { Folders.load(home, asked) }
+    if now - old.listed > DAILY || now < old.listed { old = Folders.new() }
+    let n = old.count()
+    let cuts: Vec<u64> = [0]
+    let load: u64 = 0
+    for k in 0..n {
+        let (a, b) = old.files_of(k)
+        load += 1 + b - a
+        if load >= LOOK_TASK || k + 1 == n { cuts.push(k + 1); load = 0 }
+    }
+    let done = std.tasks.for_n_bounded(cuts.len() - 1, WORKERS) { t => check(old, roots, cuts[t], cuts[t + 1], now) }
+    let states: Vec<u8> = Vec.with_capacity<u8>(n)
+    let moved: Vec<Moved> = []
+    for d in done {
+        for s in d.states { states.push(s) }
+        for m in d.moved { moved.push(m) }
+    }
+    if states.contains(LOST) { lose(old, roots, mut states) }
+
+    let open: Vec<Folder> = []
+    let known: Set<u64> = Set.new()
+    let there: Vec<bool> = Vec.filled(roots.len(), false)
+    for k in 0..n {
+        if states[k] == LOST { continue }
+        if states[k] == OPEN { open.push(Folder { path: old.path(k), root: old.root(k) }) }
+        if old.path(k) == roots[old.root(k)].path { there[old.root(k)] = true }
+    }
+    let single: Vec<Folder> = []
+    let closed: Vec<str> = []
+    for r in 0..roots.len() {
+        let p = roots[r].path.clone()
+        if !(roots[r].agent is .Agy) {
+            if !there[r] { open.push(Folder { path: p, root: r }) }
+            continue
+        }
+        // agy keeps each conversation's transcript at one place in a folder full of other files.
+        try { for e in std.sys.Fs.list(p)? { single.push(Folder { path: "$p/${e.name}/.system_generated/logs/transcript_full.jsonl", root: r }) } }
+        catch { std.sys.IoError { kind, .. } => { if !(kind is .NotFound) { closed.push(p.clone()) } } }
+    }
+    if open.len() > 0 { for k in 0..n { if states[k] != LOST { let _ = known.insert(folder_key(old.path(k), old.root(k))) } } }
+    let walked = walk(open, single, known, now)
+    for p in closed { walked.closed.push(p.clone()) }
+    Look { old, states, moved: [m for m in moved if states[m.dir] == SAME], walked, asked, now }
+}
+
+/// Of a folder that is gone, all below it is gone as well, also when a link stands there now. The folder it was in
+/// is opened, in case it is there again.
+priv fn lose(old: Folders, roots: Vec<Root>, mut states: Vec<u8>) {
+    let gone: Set<u64> = Set.new()
+    let at: Map<u64, u64> = Map.new()
+    for k in 0..states.len() {
+        let key = folder_key(old.path(k), old.root(k))
+        if states[k] == LOST { let _ = gone.insert(key) } else { at.insert(key, k) }
+    }
+    for k in 0..states.len() {
+        let root = old.root(k)
+        let top = roots[root].path.len()
+        let path = above(old.path(k))
+        if states[k] == LOST {
+            if at.lookup(folder_key(path, root)) is .Some(p) { if states[p] == SAME { states[p] = OPEN } }
+            continue
+        }
+        while path.len() >= top {
+            if gone.contains(folder_key(path, root)) { states[k] = LOST; break }
+            path = above(path)
+        }
+    }
+}
+
+/// How many transcripts there are.
+pub fn Look.count(l: Look) -> u64 {
+    let n = l.walked.out.len()
+    for k in 0..l.states.len() { if l.states[k] == SAME { let (a, b) = l.old.files_of(k); n += b - a } }
+    n
+}
+
+/// A number for the name of the file at `path`. Two files that can stand for one transcript, such as a plain and a
+/// compressed one, have the same.
+pub fn name_key(path: str) -> u64 {
+    let d = std.bytes.of_str(path)
+    let end = if path.ends_with(".zst") { d.len() - 4 } else { d.len() }
+    let from = end
+    while from > 0 && d[from - 1] != '/' { from -= 1 }
+    std.hash.wyhash(d[from..end], 0)
+}
+
+/// The names, as `name_key` gives them, of all transcripts that are new, have moved or are gone since the look
+/// before. Those of agy have one name, and which of them have changed is not known here.
+pub fn Look.news(l: Look, roots: Vec<Root>) -> Set<u64> {
+    let out: Set<u64> = Set.new()
+    for m in l.moved { let _ = out.insert(name_key(l.old.name(m.at))) }
+    for k in 0..l.states.len() {
+        if l.states[k] == SAME { continue }
+        let (a, b) = l.old.files_of(k)
+        for i in a..b { let _ = out.insert(name_key(l.old.name(i))) }
+    }
+    for s in l.walked.out { if !(roots[s.root].agent is .Agy) { let _ = out.insert(name_key(s.path)) } }
+    out
+}
+
+/// Every transcript there is, or only those with one of the names `only` and those of agy.
+pub fn Look.seen(l: Look, only: Option<Set<u64>>) -> Vec<Seen> {
+    let out: Vec<Seen> = []
+    let next: u64 = 0
+    if !(only is .Some(o) && o.len() == 0) {
+        for k in 0..l.states.len() {
+            if l.states[k] != SAME { continue }
+            let (a, b) = l.old.files_of(k)
+            let (dir, root) = (l.old.path(k), l.old.root(k))
+            for i in a..b {
+                let hit = next < l.moved.len() && l.moved[next].at == i
+                if hit { next += 1 }
+                let name = l.old.name(i)
+                if only is .Some(o) && !o.contains(name_key(name)) { continue }
+                out.push(if hit { Seen { path: "$dir/$name", root, size: l.moved[next - 1].size, mtime: l.moved[next - 1].mtime } }
+                    else { Seen { path: "$dir/$name", root, size: l.old.size(i), mtime: l.old.date(i) } })
+            }
+        }
+    }
+    for s in l.walked.out { out.push(s.clone()) }
+    out
+}
+
+/// Whether the look before was compared with the catalog that `catalog` tells of, so that only what has changed
+/// since then can be new to it.
+pub fn Look.goes_on(l: Look, catalog: u64) -> bool { l.old.catalog == catalog }
+
+/// Folders that are not to be named in `folders`, because of forgotten sessions: those with such an id in their
+/// path, and those that such a transcript is in. The folder around one gets no stamp, so that the next look
+/// opens both.
+struct Hidden { dirs: Set<u64>, around: Set<u64> }
+
+priv fn Look.hidden(l: Look, roots: Vec<Root>, ids: Vec<str>, left: Set<u64>) -> Hidden {
+    let y = Hidden { dirs: Set.new(), around: Set.new() }
+    if ids.len() == 0 { return y }
+    let hide: Vec<(str, u64)> = []
+    for m in l.moved {
+        let (path, root) = (l.old.path(m.dir), l.old.root(m.dir))
+        if is_left_out(left, "$path/${l.old.name(m.at)}", roots[root].agent) { hide.push((path, root)) }
+    }
+    // How many folders and transcripts each folder still has that can be named.
+    let holds: Map<u64, u64> = Map.new()
+    for k in 0..l.states.len() {
+        if l.states[k] != SAME { continue }
+        let (a, b) = l.old.files_of(k)
+        count_in(l.old.path(k), l.old.root(k), b - a, mut holds)
+    }
+    for o in l.walked.opened {
+        let bad = for x in ids { if o.path.contains(x) { break true } } else { false }
+        for i in o.from..o.end { if bad { break }; if is_left_out(left, l.walked.out[i].path, roots[o.root].agent) { bad = true } }
+        count_in(o.path, o.root, o.end - o.from, mut holds)
+        if bad { hide.push((o.path.clone(), o.root)) }
+    }
+    while hide.len() > 0 {
+        let (path, root) = hide.pop() catch { std.NotFound {} => break }
+        if !y.dirs.insert(folder_key(path, root)) || path == roots[root].path { continue }
+        let up = folder_key(above(path), root)
+        let _ = y.around.insert(up)
+        let n = (holds.lookup(up) ?? 1) - 1
+        holds.insert(up, n)
+        // One that had nothing else is only there because of that session.
+        if n == 0 { hide.push((above(path), root)) }
+    }
+    y
+}
+
+priv fn count_in(path: str, root: u64, files: u64, mut holds: Map<u64, u64>) {
+    let key = folder_key(path, root)
+    if files > 0 { holds.insert(key, (holds.lookup(key) ?? 0) + files) }
+    let up = folder_key(above(path), root)
+    holds.insert(up, (holds.lookup(up) ?? 0) + 1)
+}
+
+/// Writes down what was seen, for the next look. When that fails, as on a full disk, the next look has more to
+/// do and finds the same. `catalog` tells of the catalog that now has all of it, and
+/// `left` has the files of the forgotten sessions `ids`.
+pub fn Look.save(l: Look, home: str, roots: Vec<Root>, ids: Vec<str>, left: Set<u64>, catalog: u64) needs { std.sys.Fs } {
+    let hidden = l.hidden(roots, ids, left)
+    let before: Set<u64> = Set.new()
+    let news = l.moved.len() > 0 || l.old.catalog != catalog || l.states.contains(LOST)
+    for k in 0..l.states.len() { if l.states[k] == OPEN && l.old.stamp(k) == 0 { let _ = before.insert(folder_key(l.old.path(k), l.old.root(k))) } }
+    let y = Folders.new()
+    y.catalog = catalog
+    y.listed = if l.old.count() == 0 { l.now } else { l.old.listed }
+    let next: u64 = 0
+    for k in 0..l.states.len() {
+        if l.states[k] != SAME { continue }
+        let (path, root) = (l.old.path(k), l.old.root(k))
+        let key = folder_key(path, root)
+        let (a, b) = l.old.files_of(k)
+        let shut = hidden.dirs.contains(key)
+        let stamp = if hidden.around.contains(key) { 0 } else { l.old.stamp(k) }
+        for i in a..b {
+            let hit = next < l.moved.len() && l.moved[next].at == i
+            if !shut && stamp != 0 { y.add_file(l.old.name(i), if hit { l.moved[next].size } else { l.old.size(i) }, if hit { l.moved[next].mtime } else { l.old.date(i) }) }
+            if hit { next += 1 }
+        }
+        if !shut { y.add_dir(path, root, stamp) }
+        if shut || stamp == 0 { news = true }
+    }
+    for o in l.walked.opened {
+        let key = folder_key(o.path, o.root)
+        if hidden.dirs.contains(key) { continue }
+        let stamp = if hidden.around.contains(key) { 0 } else { o.stamp }
+        if stamp != 0 {
+            for i in o.from..o.end { let s = l.walked.out[i].clone(); y.add_file(s.path[o.path.len() + 1..s.path.len()], s.size, s.mtime) }
+        }
+        y.add_dir(o.path, o.root, stamp)
+        if stamp != 0 || !before.contains(key) { news = true }
+    }
+    if news { let _ = y.save(home, l.asked) }
+}

@@ -114,6 +114,7 @@ pub fn finish_forgetting(mut c: Catalog, home: str) -> Remains needs { std.sys.F
     let r = Remains { folders: [] }
     let _ = purge(mut c, home, ids)?
     if put_out(mut c, home)? > 0 { r.stuck = true }
+    if !drop_folders(home)? { r.stuck = true }
     for e in std.sys.Fs.list(home)? {
         // A run that was killed can leave a file half written.
         if is_unfinished(e.name) && !remove_ours("$home/${e.name}")? { r.stuck = true }
