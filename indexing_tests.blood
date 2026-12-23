@@ -628,21 +628,34 @@ test "reading in steps gives the same as reading at once" {
 }
 
 test "what was read before a run was stopped counts, and the next one reads the rest" {
-    provide { Real } { at_home { mut h =>
-        put(h.file("a"), said("the walrus sings", session: "a"))?
-        put(h.file("b"), said("the heron came", session: "b"))?
-        let c = h.step()?
-        // The catalog as it stands after a first step that read only one of them, and a new one found too.
-        let b: u64 = if c.sources[0].session == "b" { 0 } else { 1 }
-        c.sources[b] = Source { path: c.sources[b].path.clone(), account: "me", size: c.sources[b].size, mtime: c.sources[b].mtime }
-        c.parts = [p.clone() for p in c.parts if p.name != c.parts[b].name]
-        save_step(mut c, h.path, [Before { at: b, size: 0, mtime: 0, fault: false }])?
-        let saved = Catalog.load(h.path)?
-        assert saved.unread() == 1 && saved.sources[b].fault && saved.sources[1 - b].said == 1
-        assert h.locked_out(["walrus"])?.err.contains("1 of 2 are not read yet")
-        assert h.finds("walrus")? && h.finds("heron")?
-        assert Catalog.load(h.path)?.unread() == 0
-    }? }
+    // Parts are written newest first and transcripts are found in the order of their folder, which is another one on each system.
+    for names in [["a", "b"], ["b", "a"]] {
+        provide { Real } { at_home { mut h =>
+            for name in names { put(h.file(name), said(if name == "a" { "the walrus sings" } else { "the heron came" }, session: name.clone()))? }
+            let c = h.step()?
+            // The catalog as it stands after a first step that read only one of them, and a new one found too.
+            let b: u64 = if c.sources[0].session == "b" { 0 } else { 1 }
+            let kept: Vec<Part> = []
+            for p in c.parts { if !h.holds(p, b)? { kept.push(p.clone()) } }
+            assert kept.len() == 1
+            c.parts = kept
+            c.sources[b] = Source { path: c.sources[b].path.clone(), account: "me", size: c.sources[b].size, mtime: c.sources[b].mtime }
+            save_step(mut c, h.path, [Before { at: b, size: 0, mtime: 0, fault: false }])?
+            let saved = Catalog.load(h.path)?
+            assert saved.unread() == 1 && saved.sources[b].fault && saved.sources[1 - b].said == 1
+            assert h.locked_out(["walrus"])?.err.contains("1 of 2 are not read yet")
+            assert h.finds("walrus")? && h.finds("heron")?
+            assert Catalog.load(h.path)?.unread() == 0
+        }? }
+    }
+}
+
+/// Whether the part `p` of the index has texts of transcript `at`.
+fn Home.holds(h: Home, p: Part, at: u64) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let s = Segment.open("${h.path}/segments/${p.name}")?
+    let any = s.runs_of(at).len() > 0
+    Segment.close(move s)
+    any
 }
 
 /// What a run gives while another one is reading transcripts.

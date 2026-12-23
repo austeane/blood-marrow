@@ -46,7 +46,7 @@ try {
     $out = (& $marrow stats) -join "`n"
     Check 'stats' ($out.Contains('2 transcripts')) $out
     $out = (& $marrow index --fresh) -join "`n"
-    Check 'index --fresh' ($LASTEXITCODE -eq 0 -and $out.Contains('read 2 files')) $out
+    Check 'index --fresh' ($LASTEXITCODE -eq 0 -and $out.Contains('read 2 new or changed transcripts')) $out
     $out = (cmd /d /c "`"$marrow`" walrus > `"$top\cmd.txt`" & type `"$top\cmd.txt`"") -join "`n"
     Check 'cmd' ([IO.File]::ReadAllText("$top\cmd.txt", $utf8).Contains($cafe)) $out
 
