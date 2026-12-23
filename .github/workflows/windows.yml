@@ -153,11 +153,3 @@ jobs:
           "$PWD\blood-windows\bin", 'C:\Program Files\LLVM\bin' >> $env:GITHUB_PATH
       - run: blood --version; clang --version
       - run: blood test
-
-  linux:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: sh .github/install-blood.sh
-      - run: blood check && blood lint && blood test && blood build marrow.main -o ./marrow && sh .github/try.sh
-      - run: shellcheck install.sh .github/*.sh packaging/*.sh

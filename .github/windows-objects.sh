@@ -11,5 +11,7 @@ blood build "$entry" --emit ir --target x86_64-pc-windows-msvc -o "$ir/ir"
 if grep -q '^native-src: ' "$ir/ir/MANIFEST.txt"; then echo "$entry has C sources, which this script does not compile" >&2; exit 1; fi
 flags=$(sed -n 's/^cflags: //p' "$ir/ir/MANIFEST.txt")
 mkdir -p "$out"
+jobs=${JOBS:-$(getconf _NPROCESSORS_ONLN)}
 # shellcheck disable=SC2086 # the flags are words
-ls "$ir/ir" | sed -n 's/\.ll$//p' | xargs -P "$(echo "${JOBS:-$(getconf _NPROCESSORS_ONLN)}")" -I{} "${BLOOD_CC:-clang}" -c $flags "$ir/ir/{}.ll" -o "$out/{}.obj"
+(cd "$ir/ir" && printf '%s\n' *.ll) | sed 's/\.ll$//' |
+  xargs -P "$jobs" -I{} "${BLOOD_CC:-clang}" -c $flags "$ir/ir/{}.ll" -o "$out/{}.obj"
