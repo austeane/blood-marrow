@@ -291,11 +291,11 @@ fn what_is_missing(c: Catalog, now: u64) -> str {
     "messages from the last ${how_long(if now > c.checked { now - c.checked } else { 0 })} may be missing$older"
 }
 
-/// `seconds` in the largest unit that fits: `3 minutes`, `2 days`, `5 weeks`.
+/// `seconds` in the largest unit that fits, to go after "the last": `minute`, `3 minutes`, `5 weeks`.
 fn how_long(seconds: u64) -> str {
     let (n, unit) = if seconds < 7200 { (std.num.max(seconds / 60, 1u64), "minute") } else if seconds < 172_800 { (seconds / 3600, "hour") }
         else if seconds < 1_209_600 { (seconds / 86_400, "day") } else { (seconds / 604_800, "week") }
-    "$n $unit${if n == 1 { "" } else { "s" }}"
+    if n == 1 { unit } else { "$n ${unit}s" }
 }
 
 /// The catalog as it is after reading what is new. When another run is busy with that, or nothing can be

@@ -93,7 +93,7 @@ test "an index that can't be written is searched as it is" {
         while_closed(h.path) {
             let r = h.ran(["walrus"])?
             assert r.code == 0 && r.out.contains("the walrus sings")
-            assert r.err.contains("so messages from the last 1 minute may be missing")
+            assert r.err.contains("so messages from the last minute may be missing")
             assert h.run(["show", "a"])?.contains("the walrus sings") && h.run(["list", "--since", "1y"])?.contains("the walrus sings")
         }?
         assert h.finds("heron")?
@@ -106,7 +106,7 @@ test "what is missing is said with how old the index is" {
     assert what_is_missing(c, 1_000_000 + 26 * 3600) == "messages from the last 26 hours may be missing"
     assert what_is_missing(c, 1_000_000 + 21 * 86_400) == "messages from the last 3 weeks may be missing"
     c.sources.push(Source { path: "/a", fault: true })
-    assert what_is_missing(c, 1_000_000) == "messages from the last 1 minute may be missing, and 1 of 1 transcripts were never read"
+    assert what_is_missing(c, 1_000_000) == "messages from the last minute may be missing, and 1 of 1 transcripts were never read"
     c.checked = 0
     assert what_is_missing(c, 1_000_000).starts_with("the newest messages may be missing, and 1 of 1")
 }
