@@ -42,9 +42,11 @@ priv fn old_texts(path: str, size: u64, to: Vec<Option<u64>>, mut w: Writer) -> 
     let .Some(s) = move open else { return false }
     defer Segment.close(move s)
     if !s.is_whole() || s.size() != size { return false }
+    let v = s.view()?
+    defer View.close(move v)
     let u = Unpacked.new()
     for i in 0..s.count() {
-        let d = s.doc(i)
+        let d = v.doc(i)
         if to[d.file] is .Some(at) {
             s.unpack(0, i, mut u)?
             w.add(at, d.line, d.at, d.role, d.began, u.text(i))

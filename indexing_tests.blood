@@ -651,10 +651,12 @@ test "what was read before a run was stopped counts, and the next one reads the 
 }
 
 /// Whether the part `p` of the index has texts of transcript `at`.
-fn Home.holds(h: Home, p: Part, at: u64) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+fn Home.holds(h: Home, p: Part, at: u64) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Damaged } {
     let s = Segment.open("${h.path}/segments/${p.name}")?
-    let any = s.runs_of(at).len() > 0
-    Segment.close(move s)
+    defer Segment.close(move s)
+    let v = s.view()?
+    let any = v.runs_of(at).len() > 0
+    View.close(move v)
     any
 }
 

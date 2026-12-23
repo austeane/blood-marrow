@@ -247,40 +247,68 @@ pub fn set_aside(home: str, to: str) needs { std.sys.Fs } fails { std.sys.IoErro
 }
 
 pub fn Catalog.load(home: str) -> Catalog needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    let none = Catalog { parts: [], sources: [] }
-    if !std.sys.Fs.exists("$home/catalog")? { return none }
-    none.stamp(home)?
-    let text = std.sys.Fs.read_text("$home/catalog")?
-    if !text.starts_with("$FORMAT\n") { return none }
-    let c = catalog_in(text)
-    c.size = none.size
-    c.saved = none.saved
+    let c = Catalog { parts: [], sources: [] }
+    if !std.sys.Fs.exists("$home/catalog")? { return c }
+    c.stamp(home)?
+    let fd = std.sys.Fs.open("$home/catalog", .Read)?
+    defer std.sys.close_quiet(move fd)
+    let buf = std.bytes.Bytes.new()
+    let first = true
+    let done = false
+    while !done {
+        let got = std.sys.Fs.read_some(fd, mut buf)?
+        if got == 0 { done = true }
+        let from: u64 = 0
+        loop {
+            let nl = std.bytes.find_byte(buf, from, buf.len(), '\n')
+            if nl == buf.len() && (!done || from == buf.len()) { break }
+            let end = if nl > from && buf.view_of()[nl - 1] == '\r' { nl - 1 } else { nl }
+            let line = std.bytes.to_str(buf.view_range(from, end))?
+            if first {
+                first = false
+                if line != FORMAT { return Catalog { parts: [], sources: [] } }
+            } else {
+                parse_catalog_line(line, mut c)
+            }
+            from = if nl < buf.len() { nl + 1 } else { buf.len() }
+        }
+        buf.consume(from)
+    }
     c
+}
+
+priv fn parse_catalog_line(line: str, mut c: Catalog) {
+    let f = std.text.split_views(line, "\t")
+    if f[0] == "next" {
+        c.next = std.num.parse_u64(f[1]) ?? 0
+        c.checked = std.num.parse_u64(f[2]) ?? 0
+    } else if f[0] == "part" {
+        c.parts.push(Part { name: f[1].to_owned(), count: std.num.parse_u64(f[2]) ?? 0, text: std.num.parse_u64(f[3]) ?? 0, size: std.num.parse_u64(f[4]) ?? 0 })
+    } else if f[0] == "src" && f.len() == 25 {
+        c.sources.push(Source {
+            path: if f[1].contains("\\") { path_in(f[1].to_owned()) } else { f[1].to_owned() }, agent: if f[2] == "x" { .Codex } else if f[2] == "g" { .Agy } else { .Claude }, account: f[3].to_owned(), offset: std.num.parse_u64(f[4]) ?? 0,
+            size: std.num.parse_u64(f[5]) ?? 0, mtime: std.num.parse_i64(f[6]) ?? 0, lines: std.num.parse_u64(f[7]) ?? 0,
+            session: f[8].to_owned(), sub: f[9].to_owned(), cwd: f[10].to_owned(), branch: f[11].to_owned(), title: f[12].to_owned(),
+            first: f[13].to_owned(), from: (std.num.parse_u64(f[14]) ?? 0).to_u32(),
+            to: (std.num.parse_u64(f[15]) ?? 0).to_u32(), asks: std.num.parse_u64(f[16]) ?? 0,
+            said: std.num.parse_u64(f[17]) ?? 0, dead: f[18] == "1", auto: f[19] == "1",
+            began: std.num.parse_u64(f[20]) ?? 0, held: std.num.parse_u64(f[21]) ?? 0,
+            print: std.num.parse_u64(f[22]) ?? 0, waiting: f[23].to_owned(), fault: f[24] == "1"
+        })
+    }
 }
 
 /// Reads the text of a catalog, whose first line is its format.
 pub fn catalog_in(text: str) -> Catalog {
     let c = Catalog { parts: [], sources: [] }
-    let lines = text.lines()
-    for k in 1..lines.len() {
-        let f = lines[k].split("\t")
-        if f[0] == "next" {
-            c.next = std.num.parse_u64(f[1]) ?? 0
-            c.checked = std.num.parse_u64(f[2]) ?? 0
-        } else if f[0] == "part" {
-            c.parts.push(Part { name: f[1].clone(), count: std.num.parse_u64(f[2]) ?? 0, text: std.num.parse_u64(f[3]) ?? 0, size: std.num.parse_u64(f[4]) ?? 0 })
-        } else if f[0] == "src" && f.len() == 25 {
-            c.sources.push(Source {
-                path: path_in(f[1]), agent: if f[2] == "x" { .Codex } else if f[2] == "g" { .Agy } else { .Claude }, account: f[3].clone(), offset: std.num.parse_u64(f[4]) ?? 0,
-                size: std.num.parse_u64(f[5]) ?? 0, mtime: std.num.parse_i64(f[6]) ?? 0, lines: std.num.parse_u64(f[7]) ?? 0,
-                session: f[8].clone(), sub: f[9].clone(), cwd: f[10].clone(), branch: f[11].clone(), title: f[12].clone(),
-                first: f[13].clone(), from: (std.num.parse_u64(f[14]) ?? 0).to_u32(),
-                to: (std.num.parse_u64(f[15]) ?? 0).to_u32(), asks: std.num.parse_u64(f[16]) ?? 0,
-                said: std.num.parse_u64(f[17]) ?? 0, dead: f[18] == "1", auto: f[19] == "1",
-                began: std.num.parse_u64(f[20]) ?? 0, held: std.num.parse_u64(f[21]) ?? 0,
-                print: std.num.parse_u64(f[22]) ?? 0, waiting: f[23].clone(), fault: f[24] == "1"
-            })
-        }
+    let n = text.len()
+    let nl0 = std.text.find_byte_in(text, 0, n, '\n')
+    let pos = if nl0 < n { nl0 + 1 } else { n }
+    while pos < n {
+        let nl = std.text.find_byte_in(text, pos, n, '\n')
+        let end = if nl > pos && text.byte(nl - 1) == '\r' { nl - 1 } else { nl }
+        parse_catalog_line(text[pos..end], mut c)
+        pos = if nl < n { nl + 1 } else { n }
     }
     c
 }
@@ -499,8 +527,8 @@ priv fn mark_lost(mut c: Catalog, home: str) needs { std.sys.Fs } fails { std.sy
     let counts: Vec<u64> = Vec.filled(c.sources.len(), 0)
     for p in c.parts {
         let s = Segment.open("$home/$SEGMENTS/${p.name}")?
-        s.tally(mut counts)
-        Segment.close(move s)
+        defer Segment.close(move s)
+        s.tally(mut counts)?
     }
     for i in 0..counts.len() { if !c.sources[i].dead && counts[i] < c.sources[i].said { c.sources[i].fault = true } }
 }
@@ -520,8 +548,8 @@ priv fn fold(mut c: Catalog, home: str, again: bool, replaced: bool) needs { std
         let take = kinds[k] >= 8 && (k < 3 || (k == 3 && again))
         if any_dead {
             let s = Segment.open("$home/$SEGMENTS/${p.name}")?
-            let n = s.stale(dead)
-            Segment.close(move s)
+            defer Segment.close(move s)
+            let n = s.stale(dead)?
             if n == p.count { continue }
             if n * 4 > p.count { take = true }
         }
@@ -537,10 +565,12 @@ priv fn fold(mut c: Catalog, home: str, again: bool, replaced: bool) needs { std
     for k in 0..old.len() {
         let s = Segment.open("$home/$SEGMENTS/${old[k]}")?
         defer Segment.close(move s)
+        let v = s.view()?
+        defer View.close(move v)
         for i in 0..s.count() {
-            let d = s.doc(i)
+            let d = v.doc(i)
             if dead[d.file] { continue }
-            s.unpack(k, i, mut u)?
+            v.unpack(s, k, i, mut u)?
             w.add(d.file, d.line, d.at, d.role, d.began, u.text(i))
             if w.text >= SEGMENT_TEXT { cut(mut w, mut fresh, home, tag)? }
         }

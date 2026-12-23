@@ -1,0 +1,268 @@
+/// Tests on-demand segment mapping, pread unpacking, concurrency across merges/rebuilds,
+/// damaged/truncated/missing segment handling, and high segment counts.
+namespace marrow
+
+/// Wraps `Fs` so every `read_at` returns at most `cap` bytes per call, forcing partial-read loops.
+layer ShortRead(cap: u64): std.sys.Fs needs { std.sys.Fs } {
+    fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        std.sys.Fs.read_at(fd, at, std.num.min(len, cap), mut into)?
+    }
+    ..
+}
+
+/// Wraps `Fs` so `read_at` stops with EOF (0 bytes) once `at >= limit`.
+layer ShortEof(limit: u64): std.sys.Fs needs { std.sys.Fs } {
+    fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        if at >= limit { return 0 }
+        std.sys.Fs.read_at(fd, at, std.num.min(len, limit - at), mut into)?
+    }
+    ..
+}
+
+/// Builds `count` separate single-session segments (`s0`..`s{count-1}`) with distinct timestamps so
+/// ranking order is strictly deterministic across merges and `--fresh` rebuilds.
+fn seed_segments(h: Home, count: u64) needs { Outside, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
+    for n in 0..count {
+        let sid = "s$n"
+        let day = "2026-11-${10 + n}"
+        let body = "${said("check the walrus token$n in staging", session: sid.clone())}${said("the walrus token$n passed cleanly", role: "assistant", session: sid.clone())}".replace("2026-12-01", day)
+        put(h.file(sid), body)?
+        let _ = h.run(["index"])?
+    }
+}
+
+test "mid-search merges and fresh rebuilds keep snapshot consistent" {
+    provide { Real } { at_home { mut h =>
+        seed_segments(h, 10)?
+        let undisturbed_hits = h.hits(["walrus", "--limit", "10"])?
+        assert undisturbed_hits.len() == 10
+        let undisturbed_show = h.run(["show", "s3", "1"])?
+        // Open a snapshot, then trigger both segment folding and a full --fresh replacement before searching.
+        let segs: Vec<Segment> = []
+        defer close_all(move segs)
+        let c = open_index(h.path, .None, mut segs)?
+        let before_segs = segs.len()
+        assert before_segs >= 2
+        for k in 0..8 {
+            put(h.file("extra$k"), said("walrus intruder$k added later", session: "extra$k"))?
+            let _ = h.run(["index"])?
+        }
+        let _ = h.run(["index", "--fresh"])?
+        assert h.segments()?.len() == 1
+        // Ranking must still see all 10 original sessions and none of the later intruders.
+        let q = Query.new()
+        q.ask("walrus")
+        q.limit = 10
+        let found = search(c, segs, mut q)?
+        let ids: Vec<str> = [c.sources[f.file].session.clone() for f in found]
+        ids.sort()
+        let want: Vec<str> = [x.session.clone() for x in undisturbed_hits]
+        want.sort()
+        assert ids == want
+        // Replace the index AGAIN between ranking and reading the text of the ranked hits.
+        put(h.file("extra_after"), said("walrus after_rank", session: "extra_after"))?
+        let _ = h.run(["index", "--fresh"])?
+        let cache = ViewCache.new()
+        defer ViewCache.close(move cache)
+        let u = Unpacked.new()
+        for f in found {
+            let hit = as_hit(c, segs, mut cache, f, q, mut u)?
+            let expected = for x in undisturbed_hits { if x.session == hit.session { break x.passages[0].text.clone() } } else { "" }
+            assert hit.passages[0].text == expected
+        }
+        // `show` snapshot over the same opened segments stays intact too.
+        let at_s3: u64 = for i in 0..c.sources.len() { if c.sources[i].session == "s3" { break i } } else { 0 }
+        let all = texts_of(segs, at_s3)?
+        assert all.len() == 2
+        cache.unpack(segs, all[0].0, all[0].1, mut u)?
+        assert undisturbed_show.contains(std.bytes.to_str(u.text(all[0].1))?)
+    }? }
+}
+
+fn Home.search_while_merging(h: Home, want_find: str, want_quote: str, want_show_line: str, want_show: str, want_raw: str) -> Vec<str> needs { Outside } {
+    std.tasks.for_n_bounded(2, 2) { worker =>
+        if worker == 0 {
+            let err = ""
+            for r in 0..12 {
+                let msg = try {
+                    put(h.file("bg$r"), said("heron unrelated round$r", session: "bg$r"))?
+                    let res = h.ran(if r % 4 == 3 { ["index", "--fresh"] } else { ["index"] })?
+                    if res.code == 0 { "" } else { "writer r=$r code=${res.code} err=${res.err}" }
+                } catch { std.sys.IoError { kind, path } => "writer io ${kind.message()} $path", std.Malformed { at } => "writer malformed $at" }
+                if msg.len() > 0 { err = msg; break }
+            }
+            err
+        } else {
+            let err = ""
+            for iter in 0..16 {
+                let msg = try {
+                    let r1 = h.ran(["walrus", "staging", "passed", "--limit", "10"])?
+                    let rq = h.ran(["\"walrus token3\""])?
+                    let r2 = h.ran(["show", "s3", "1"])?
+                    let r3 = h.ran(["show", "s3"])?
+                    let r4 = h.ran(["raw", "s3", "1"])?
+                    if r1.code != 0 || r1.out != want_find { "r1 iter=$iter code=${r1.code} err=${r1.err}" }
+                    else if rq.code != 0 || rq.out != want_quote { "rq iter=$iter code=${rq.code} err=${rq.err}" }
+                    else if r2.code != 0 || r2.out != want_show_line { "r2 iter=$iter code=${r2.code} err=${r2.err}" }
+                    else if r3.code != 0 || r3.out != want_show { "r3 iter=$iter code=${r3.code} err=${r3.err}" }
+                    else if r4.code != 0 || r4.out != want_raw { "r4 iter=$iter code=${r4.code} err=${r4.err}" }
+                    else { "" }
+                } catch { std.Malformed { at } => "reader malformed $at" }
+                if msg.len() > 0 { err = msg; break }
+            }
+            err
+        }
+    }
+}
+
+test "search, show and raw match undisturbed output while another worker refreshes and merges" {
+    provide { Real } { at_home { mut h =>
+        seed_segments(h, 6)?
+        let want_find = h.run(["walrus", "staging", "passed", "--limit", "10"])?
+        let want_quote = h.run(["\"walrus token3\""])?
+        let want_show_line = h.run(["show", "s3", "1"])?
+        let want_show = h.run(["show", "s3"])?
+        let want_raw = h.run(["raw", "s3", "1"])?
+        let errs = h.search_while_merging(want_find, want_quote, want_show_line, want_show, want_raw)
+        std.test.assert_msg(errs[0].len() == 0 && errs[1].len() == 0, "w0=${errs[0]} | w1=${errs[1]}")
+    }? }
+}
+
+test "missing or cut off segment files give a clear error and never crash" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), "${said("the walrus sings a long ballad ${"echo ".repeat(40)}")}${said("the walrus finished cleanly", role: "assistant")}")?
+        let _ = h.run(["index"])?
+        let files = h.segments()?
+        assert files.len() == 1
+        let seg_path = files[0].clone()
+        let whole = std.sys.Fs.read(seg_path)?
+        // Missing segment fails cleanly with IoError.
+        let missing_err = try { let s = Segment.open("${h.path}/segments/no-such-seg")?; Segment.close(move s); false }
+            catch { std.sys.IoError { .. } => true, std.Malformed { .. } => false }
+        assert missing_err
+        // Truncated segment at various lengths fails cleanly with Malformed on open.
+        for cut in [0u64, 10, 63, 64, whole.len() / 2, whole.len() - 1] {
+            let tmp = "${h.path}/cut-$cut"
+            std.sys.Fs.write(tmp, whole.slice(0, cut))?
+            let malformed = try { let s = Segment.open(tmp)?; Segment.close(move s); false }
+                catch { std.Malformed { .. } => true, std.sys.IoError { .. } => false }
+            assert malformed
+        }
+        // Truncating an already-open segment in place fails cleanly with Damaged on view, search, texts_of and unpack.
+        let segs: Vec<Segment> = []
+        defer close_all(move segs)
+        let c = open_index(h.path, .None, mut segs)?
+        let wfd = std.sys.Fs.open(seg_path, .ReadWrite)?
+        defer std.sys.close_quiet(move wfd)
+        std.sys.Fs.truncate(wfd, whole.len() / 2)?
+        let view_damaged = try { let v = segs[0].view()?; View.close(move v); false } catch { Damaged {} => true }
+        assert view_damaged
+        let q = Query.new()
+        q.ask("walrus")
+        let search_damaged = try { let _ = search(c, segs, mut q)?; false } catch { Damaged {} => true }
+        assert search_damaged
+        let show_damaged = try { let _ = texts_of(segs, 0)?; false } catch { Damaged {} => true }
+        assert show_damaged
+        let u = Unpacked.new()
+        let unpack_damaged = try { segs[0].unpack(0, 0, mut u)?; false } catch { Damaged {} => true }
+        assert unpack_damaged
+        // End-to-end CLI on a read-only home with a cut-off or missing segment gives a clear error.
+        if !std.os.windows() {
+            while_closed(h.path) {
+                let r1 = h.ran(["walrus"])?
+                let r2 = h.ran(["show", "a"])?
+                assert r1.code == 2 && r1.err.contains("a stored file is damaged")
+                assert r2.code == 2 && r2.err.contains("a stored file is damaged")
+            }?
+            std.sys.Fs.remove(seg_path)?
+            while_closed(h.path) {
+                let r1 = h.ran(["walrus"])?
+                let r2 = h.ran(["show", "a"])?
+                assert r1.code == 1 && r1.err.contains("marrow:")
+                assert r2.code == 1 && r2.err.contains("marrow:")
+            }?
+        }
+    }? }
+}
+
+test "short pread succeeds across partial reads and fails cleanly on early EOF" {
+    provide { Real } { at_home { mut h =>
+        let body = "the walrus reads across short pread chunks ${"beacon ".repeat(60)}end_mark"
+        put(h.file(), said(body))?
+        let _ = h.run(["index"])?
+        let seg_path = h.segments()?[0].clone()
+        let seg_len = std.sys.Fs.stat(seg_path)?.len
+        // 7-byte partial preads still open the segment, search it, and unpack the exact text.
+        provide { ShortRead(7) } {
+            let segs: Vec<Segment> = []
+            defer close_all(move segs)
+            let c = open_index(h.path, .None, mut segs)?
+            let q = Query.new()
+            q.ask("walrus beacon")
+            let found = search(c, segs, mut q)?
+            assert found.len() == 1
+            let u = Unpacked.new()
+            segs[0].unpack(0, 0, mut u)?
+            assert std.bytes.to_str(u.text(0))? == body
+        }
+        // Early EOF inside the footer fails cleanly with Malformed.
+        provide { ShortEof(seg_len - 20) } {
+            let bad = try { let s = Segment.open(seg_path)?; Segment.close(move s); false }
+                catch { std.Malformed { .. } => true, std.sys.IoError { .. } => false }
+            assert bad
+        }
+        // Early EOF inside a packed text block fails cleanly with Damaged.
+        let s = Segment.open(seg_path)?
+        defer Segment.close(move s)
+        provide { ShortEof(10) } {
+            let u = Unpacked.new()
+            let bad = try { s.unpack(0, 0, mut u)?; false } catch { Damaged {} => true }
+            assert bad
+        }
+    }? }
+}
+
+test "200 segments open, search, show and close cleanly without leaking descriptors" {
+    provide { Real } { at_home { mut h =>
+        std.sys.Fs.make_dir_all("${h.path}/$SEGMENTS")?
+        let c = Catalog { parts: [], sources: [], next: 1 }
+        for n in 0..200 {
+            let sid = "seg$n"
+            let path = h.file(sid)
+            let line_text = "walrus marker$n unique_item_$n"
+            put(path, said(line_text, session: sid.clone()))?
+            let st = std.sys.Fs.stat(path)?
+            c.sources.push(Source {
+                path, agent: .Claude, account: "me", offset: st.len, size: st.len, mtime: st.modified.ns,
+                lines: 1, session: sid, cwd: "/tmp/demo", first: line_text.clone(), from: 1_796_119_200,
+                to: 1_796_119_200, asks: 1, said: 1, began: 1, held: 1
+            })
+            let w = Writer.new()
+            w.add(n, 1, 1_796_119_200, 'm', 1, std.bytes.of_str(line_text))
+            let name = "0w0-$n"
+            let sz = w.finish("${h.path}/$SEGMENTS/$name")?
+            c.parts.push(Part { name, count: w.count, text: w.text, size: sz })
+        }
+        c.save(h.path)?
+        // Repeat 3 times so any leaked descriptor across 200 segments would accumulate to 600+.
+        for _ in 0..3 {
+            let segs: Vec<Segment> = []
+            defer close_all(move segs)
+            let loaded = open_index(h.path, .None, mut segs)?
+            assert segs.len() == 200
+            for want_n in [0u64, 100, 199] {
+                let q = Query.new()
+                q.ask("\"unique_item_$want_n\"")
+                let found = search(loaded, segs, mut q)?
+                assert found.len() == 1 && loaded.sources[found[0].file].session == "seg$want_n"
+            }
+            let all = texts_of(segs, 150)?
+            assert all.len() == 1
+            let cache = ViewCache.new()
+            defer ViewCache.close(move cache)
+            let u = Unpacked.new()
+            cache.unpack(segs, all[0].0, all[0].1, mut u)?
+            assert std.bytes.to_str(u.text(all[0].1))?.contains("marker150")
+        }
+    }? }
+}

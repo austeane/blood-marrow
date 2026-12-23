@@ -80,22 +80,28 @@ priv fn first_of(copies: Vec<u64>, session: u64) -> u64 {
 
 /// Every search that `q` allows, oldest first. A session that began as a copy of another one counts as
 /// that one, and what a script asked is left out.
-priv fn asked_before(c: Catalog, segs: Vec<Segment>, q: Query) -> Vec<Asked> needs { std.sys.Clock } fails { Damaged } {
+priv fn asked_before(c: Catalog, segs: Vec<Segment>, q: Query) -> Vec<Asked> needs { std.sys.Clock, std.sys.Fs } fails { Damaged } {
     let ok = allowed(c, q)
     let u = Unpacked.new()
     let all: Vec<Asked> = []
     let ids: Map<str, u64> = Map.new()
+    let needle = std.bytes.of_str(SEARCHED)
     for n in 0..segs.len() {
-        for p in segs[n].postings(std.bytes.of_str(SEARCHED)) {
-            let i = p.doc.to_u64()
-            let d = segs[n].doc(i)
-            if !ok[d.file] || c.sources[d.file].auto || d.at < q.since || d.at > q.until { continue }
-            segs[n].unpack(n, i, mut u)?
-            let shift = std.sys.Clock.zone_offset(std.time.Timestamp { ns: d.at.to_i64() * 1_000_000_000 }) ?? 0
-            all.push(Asked {
-                text: std.bytes.to_str(u.text(i)) ?? "", words: [], session: number(mut ids, session_key(c.sources[d.file])),
-                day: (d.at.to_i64() + shift) / 86_400, at: d.at, file: d.file, line: d.line
-            })
+        let v = segs[n].view()?
+        defer View.close(move v)
+        if v.find(needle) is .Some(place) {
+            let it = v.postings_of(place)
+            while v.next_posting(mut it) is .Some(p) {
+                let i = p.0
+                let d = v.doc(i)
+                if !ok[d.file] || c.sources[d.file].auto || d.at < q.since || d.at > q.until { continue }
+                v.unpack(segs[n], n, i, mut u)?
+                let shift = std.sys.Clock.zone_offset(std.time.Timestamp { ns: d.at.to_i64() * 1_000_000_000 }) ?? 0
+                all.push(Asked {
+                    text: std.bytes.to_str(u.text(i)) ?? "", words: [], session: number(mut ids, session_key(c.sources[d.file])),
+                    day: (d.at.to_i64() + shift) / 86_400, at: d.at, file: d.file, line: d.line
+                })
+            }
         }
     }
     all.sort_by { x, y => if x.at < y.at { .Less } else if x.at > y.at { .Greater } else if x.session < y.session { .Less } else if x.session > y.session { .Greater } else { .Equal } }
@@ -123,7 +129,7 @@ priv fn asked_before(c: Catalog, segs: Vec<Segment>, q: Query) -> Vec<Asked> nee
 }
 
 /// Numbers the words of every search and learns how rare each is among all texts of the index.
-priv fn Lexicon.of(mut all: Vec<Asked>, segs: Vec<Segment>) -> Lexicon {
+priv fn Lexicon.of(mut all: Vec<Asked>, segs: Vec<Segment>) -> Lexicon needs { std.sys.Fs, std.tasks.Tasks } fails { Damaged } {
     let x = Lexicon { ids: Map.new(), names: [], sessions: [], rare: [] }
     for a in mut all {
         for w in words_of(a.text) {
@@ -136,7 +142,7 @@ priv fn Lexicon.of(mut all: Vec<Asked>, segs: Vec<Segment>) -> Lexicon {
     // What only one session asked for is no topic, so how rare it is does not matter.
     let q = Query.new()
     for id in 0..x.names.len() { if x.sessions[id].len() > 1 { q.words.push(x.names[id].clone()) } }
-    let rare = terms_of(segs, q).rare
+    let rare = terms_of(segs, q)?.rare
     let k: u64 = 0
     for id in 0..x.names.len() {
         let shared = x.sessions[id].len() > 1
@@ -251,7 +257,7 @@ priv fn as_topic(c: Catalog, all: Vec<Asked>, x: Lexicon, g: Group) -> Topic {
 }
 
 fn again(home: str, move have: Option<Catalog>, a: Again)
-    needs { Machine } fails { std.sys.IoError, std.Malformed, Damaged, marrow.Refused } {
+    needs { Machine, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged, marrow.Refused } {
     if a.limit == 0 { fail Refused { why: "--limit must be at least 1" } }
     let q = Query.new()
     narrow(mut q, a.days, a.since, a.until, a.project, a.account)?
@@ -263,7 +269,7 @@ fn again(home: str, move have: Option<Catalog>, a: Again)
     if a.account is .Some(name) { check_account(c, name)? }
     for g in sessions(c) { tell_apart(mut c, g) }
     let all = asked_before(c, segs, q)?
-    let x = Lexicon.of(mut all, segs)
+    let x = Lexicon.of(mut all, segs)?
     let found: Vec<Group> = []
     if a.words.len() > 0 {
         let words: Vec<u64> = []

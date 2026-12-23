@@ -27,9 +27,9 @@ pub struct Query {
 
 pub fn Query.new() -> Query { Query { words: [], exact: [], names: [] } }
 
-/// One text that matched, and where in the ranking its stretch stands.
+/// One text that matched, with cached metadata so later stages do not re-map segments for len/time/role.
 @derive(Copy)
-pub struct Pick { score: f64, seg: u64, doc: u64, rank: u64 = 0 }
+pub struct Pick { score: f64, seg: u32, doc: u32, at: u32 = 0, len: u32 = 0, role: u8 = 0 }
 
 /// One stretch of a session that matched: from one request to the next.
 pub struct Match { file: u64, began: u64, score: f64, picks: Vec<Pick> }
@@ -143,23 +143,23 @@ pub fn find_fold(d: [u8], p: [u8]) -> u64 {
 
 /// The folder name people would call the project.
 pub fn project_of(cwd: str) -> str {
-    let parts = cwd.split("/")
+    let parts = std.text.split_views(cwd, "/")
     let n = parts.len()
     for i in 0..n {
-        if parts[i] == "worktrees" && i > 1 && parts[i - 1] == ".claude" { return parts[i - 2].clone() }
-        if parts[i] == "worktrees" && i + 2 < n { return parts[n - 1].clone() }
+        if parts[i] == "worktrees" && i > 1 && parts[i - 1] == ".claude" { return parts[i - 2].to_owned() }
+        if parts[i] == "worktrees" && i + 2 < n { return parts[n - 1].to_owned() }
         if i + 1 < n && is_shelf(parts[i]) {
             // `code/acme/repos/api`: a folder of someone's repositories.
-            return if i + 3 < n && parts[i + 2] == "repos" { parts[i + 3].clone() } else { parts[i + 1].clone() }
+            return if i + 3 < n && parts[i + 2] == "repos" { parts[i + 3].to_owned() } else { parts[i + 1].to_owned() }
         }
     }
-    parts[n - 1].clone()
+    parts[n - 1].to_owned()
 }
 
 /// Whether people keep their projects in folders of this name.
 priv fn is_shelf(name: str) -> bool {
     for s in ["dev", "code", "src", "projects", "repos", "work", "workspace", "git", "github", "documents", "developer"] {
-        if lowered(name) == s { return true }
+        if std.text.eq_fold(name, s) { return true }
     }
     false
 }
@@ -198,30 +198,9 @@ priv fn allowed(c: Catalog, q: Query) -> Vec<bool> {
     out
 }
 
-/// Where `w` and its other forms occur; another form counts a little less.
-priv fn places(s: Segment, w: str, forms: Vec<str>) -> Vec<(Posting, f64)> {
-    let out: Vec<(Posting, f64)> = []
-    for p in s.postings(std.bytes.of_str(w)) { out.push((p, 1.0)) }
-    for f in forms { for p in s.postings(std.bytes.of_str(f)) { out.push((p, 0.8)) } }
-    out
-}
-
-priv fn put_pick(mut picks: Vec<Pick>, base: u64, p: Pick) {
-    let k = base + PICKS - 1
-    if p.score <= picks[k].score { return }
-    while k > base && picks[k - 1].score < p.score {
-        picks[k] = picks[k - 1]
-        k -= 1
-    }
-    picks[k] = p
-}
-
-/// More candidate texts than this, and the word a quotation starts with is looked up in every part of
-/// the index before any text is read.
-const FEW: u64 = 200
-
-/// Texts of one block to look through for quoted text.
-struct Check { seg: u64, docs: Vec<u64> }
+/// More candidate texts in one segment than this, and left-open pieces of a quotation are intersected
+/// via the dictionary before unpacking blocks.
+const FEW_SEG: u64 = 16
 
 /// The words of the quotation `e`, without single letters, which are not indexed.
 priv fn pieces(e: str) -> Vec<Piece> {
@@ -236,30 +215,70 @@ priv fn pieces(e: str) -> Vec<Piece> {
     out
 }
 
-/// The documents of `s` that hold each of `parts` in some word, among those the query may use.
-priv fn candidates(s: Segment, parts: Vec<Piece>, q: Query, ok: Vec<bool>) -> Vec<u64> {
-    let count: Vec<u8> = Vec.filled(s.count(), 0u8)
+/// The documents of `v` that hold each of `parts` in some word, among those the query may use.
+priv fn candidates(v: View, parts: Vec<Piece>, q: Query, ok: Vec<bool>) -> Vec<u64> {
+    let count: Vec<u8> = Vec.filled(v.count(), 0u8)
     for k in 0..parts.len() {
-        for place in s.like(parts[k]) {
-            for p in s.postings_at(place) {
-                let i = p.doc.to_u64()
-                if count[i].to_u64() == k { count[i] += 1 }
+        for place in v.like(parts[k]) {
+            let it = v.postings_of(place)
+            while v.next_posting(mut it) is .Some(p) {
+                if count[p.0].to_u64() == k { count[p.0] += 1 }
             }
         }
     }
     let out: Vec<u64> = []
     for i in 0..count.len() {
         if count[i].to_u64() != parts.len() { continue }
-        let d = s.doc(i)
+        let d = v.doc(i)
         if ok[d.file] && d.at >= q.since && d.at <= q.until && (q.only == 0 || d.role == q.only) { out.push(i) }
     }
     out
 }
 
+/// Narrows `docs` in view `v` to those also holding every left-open piece in `open`.
+priv fn filter_open(v: View, docs: Vec<u64>, open: Vec<Piece>) -> Vec<u64> {
+    let mark: Vec<u8> = Vec.filled(v.count(), 0u8)
+    for i in docs { mark[i] = 1 }
+    for k in 0..open.len() {
+        let want = (k + 1).to_u8()
+        for place in v.like(open[k]) {
+            let it = v.postings_of(place)
+            while v.next_posting(mut it) is .Some(p) {
+                if mark[p.0] == want { mark[p.0] = want + 1 }
+            }
+        }
+    }
+    let need = (open.len() + 1).to_u8()
+    [i for i in docs if mark[i] == need]
+}
+
+/// Finds all documents of segment `s` (number `n`) that hold every quoted phrase in `q.exact`,
+/// unmapping its tables immediately so mapped pages do not accumulate across the index.
+priv fn quoted_seg(s: Segment, n: u64, closed: Vec<Piece>, open: Vec<Piece>, sure: bool, q: Query, ok: Vec<bool>) -> Option<Vec<u64>>
+    needs { std.sys.Fs } {
+    let opened: Option<View> = try s.view()
+    let .Some(v) = move opened else { return .None }
+    defer View.close(move v)
+    let docs = if closed.len() > 0 { candidates(v, closed, q, ok) } else { candidates(v, open, q, ok) }
+    if sure || docs.len() == 0 { return .Some(docs) }
+    if closed.len() > 0 && open.len() > 0 && docs.len() > FEW_SEG {
+        docs = filter_open(v, docs, open)
+    }
+    let u = Unpacked.new()
+    let out: Vec<u64> = []
+    for i in docs {
+        let ready = try { v.unpack(s, n, i, mut u)?; true } catch { Damaged {} => false }
+        if !ready { return .None }
+        let all = for e in q.exact { if find_fold(u.text(i), std.bytes.of_str(e)) == u.text(i).len { break false } } else { true }
+        if all { out.push(i) }
+    }
+    .Some(out)
+}
+
 /// For each segment, the texts that hold all quoted text. A quoted single word means that word, or
 /// when nobody ever wrote it, any word it is part of. Longer quotations are found wherever they stand.
 priv fn quoted(segs: Vec<Segment>, q: Query, ok: Vec<bool>) -> Vec<Vec<u64>>
-    needs { std.tasks.Tasks } fails { Damaged } {
+    needs { std.sys.Fs, std.tasks.Tasks } fails { Damaged } {
     let closed: Vec<Piece> = []
     let open: Vec<Piece> = []
     let sure = true
@@ -267,7 +286,13 @@ priv fn quoted(segs: Vec<Segment>, q: Query, ok: Vec<bool>) -> Vec<Vec<u64>>
         let ps = pieces(e)
         let single = ps.len() == 1 && ps[0].left && ps[0].right
         if single {
-            let known = for s in segs { if s.frequency(std.bytes.of_str(ps[0].word)) > 0 { break true } } else { false }
+            let word = std.bytes.of_str(ps[0].word)
+            let known = for s in segs {
+                let v = s.view()?
+                let hit = v.frequency(word) > 0
+                View.close(move v)
+                if hit { break true }
+            } else { false }
             if known {
                 closed.push(Piece { word: ps[0].word.clone(), left: false, right: false })
                 if ps[0].word.len() < e.len() { sure = false }
@@ -277,70 +302,46 @@ priv fn quoted(segs: Vec<Segment>, q: Query, ok: Vec<bool>) -> Vec<Vec<u64>>
         sure = false
         for p in ps { if p.left { open.push(p.clone()) } else { closed.push(p.clone()) } }
     }
-    let each: Vec<u64> = [n for n in 0..segs.len()]
-    let docs = std.tasks.par_map_dynamic(each, 1) { n => candidates(segs[n], closed, q, ok) }
-    if sure { return docs }
-    let total: u64 = 0
-    for d in docs { total += d.len() }
-    if open.len() > 0 && total > FEW {
-        for p in closed { open.push(p.clone()) }
-        docs = std.tasks.par_map_dynamic(each, 1) { n => candidates(segs[n], open, q, ok) }
-    }
-    let checks: Vec<Check> = []
-    for n in 0..segs.len() {
-        let end: u64 = 0
-        for i in docs[n] {
-            if checks.len() == 0 || i >= end || checks[checks.len() - 1].seg != n {
-                end = segs[n].block_end(i)
-                checks.push(Check { seg: n, docs: [] })
-            }
-            let last = checks.len() - 1
-            checks[last].docs.push(i)
-        }
-    }
-    let good: Vec<Vec<u64>> = [[] for _ in segs]
-    let done = std.tasks.par_map_dynamic(checks, 8) { x => holding(segs, q, x) }
+    let done = std.tasks.for_n_bounded(segs.len(), WORKERS) { n => quoted_seg(segs[n], n, closed, open, sure, q, ok) }
+    let good: Vec<Vec<u64>> = []
     for k in 0..done.len() {
         let .Some(v) = done[k].clone() else { fail Damaged {} }
-        for i in v { good[checks[k].seg].push(i) }
+        good.push(v)
     }
     good
 }
 
-/// The texts of `x` that hold all quoted text; `.None` when the block is damaged.
-priv fn holding(segs: Vec<Segment>, q: Query, x: Check) -> Option<Vec<u64>> {
-    let u = Unpacked.new()
-    let out: Vec<u64> = []
-    for i in x.docs {
-        let ready = try { segs[x.seg].unpack(x.seg, i, mut u)?; true } catch { Damaged {} => false }
-        if !ready { return .None }
-        let all = for e in q.exact { if find_fold(u.text(i), std.bytes.of_str(e)) == u.text(i).len { break false } } else { true }
-        if all { out.push(i) }
+priv fn put_pick(mut picks: Vec<Pick>, base: u64, p: Pick) {
+    let k = base + PICKS - 1
+    if p.score <= picks[k].score { return }
+    while k > base && picks[k - 1].score < p.score {
+        picks[k] = picks[k - 1]
+        k -= 1
     }
-    .Some(out)
+    picks[k] = p
 }
 
-/// For each stretch that matched, the best score of each word and the best texts.
-struct Tally { slot: Map<u64, u64>, keys: Vec<u64>, best: Vec<f64>, picks: Vec<Pick> }
+/// For each stretch that matched, which query words it holds (as bits in `own`) and its best texts.
+struct Tally { slot: Map<u64, u64>, keys: Vec<u64>, own: Vec<u64>, picks: Vec<Pick> }
 
-priv fn Tally.new() -> Tally { Tally { slot: Map.new(), keys: [], best: [], picks: [] } }
+priv fn Tally.new() -> Tally { Tally { slot: Map.new(), keys: [], own: [], picks: [] } }
 
 /// The number of the stretch `key`, which gets one when it has none yet.
-priv fn Tally.stretch(mut y: Tally, key: u64, words: u64) -> u64 {
+priv fn Tally.stretch(mut y: Tally, key: u64) -> u64 {
     if y.slot.lookup(key) is .Some(g) { return g }
     let g = y.keys.len()
     y.slot.insert(key, g)
     y.keys.push(key)
-    for _ in 0..words { y.best.push(0.0) }
+    y.own.push(0u64)
     for _ in 0..PICKS { y.picks.push(Pick { score: 0.0, seg: 0, doc: 0 }) }
     g
 }
 
 /// Adds what another segment found. A session read in several goes is spread over several.
-priv fn Tally.join(mut y: Tally, x: Tally, words: u64) {
+priv fn Tally.join(mut y: Tally, x: Tally) {
     for k in 0..x.keys.len() {
-        let g = y.stretch(x.keys[k], words)
-        for t in 0..words { if x.best[k * words + t] > y.best[g * words + t] { y.best[g * words + t] = x.best[k * words + t] } }
+        let g = y.stretch(x.keys[k])
+        y.own[g] |= x.own[k]
         for p in 0..PICKS { put_pick(mut y.picks, g * PICKS, x.picks[k * PICKS + p]) }
     }
 }
@@ -349,31 +350,80 @@ priv fn Tally.join(mut y: Tally, x: Tally, words: u64) {
 /// is, and whether it was quoted.
 struct Terms { forms: Vec<Vec<str>>, rare: Vec<f64>, quoted: Vec<bool> }
 
-priv fn terms_of(segs: Vec<Segment>, q: Query) -> Terms {
+/// Document count and per-(word + form) frequencies from one segment, unmapped immediately.
+priv fn seg_freqs(s: Segment, words: Vec<str>, forms: Vec<Vec<str>>) -> Option<(u64, Vec<u64>)> needs { std.sys.Fs } {
+    let opened: Option<View> = try s.view()
+    let .Some(v) = move opened else { return .None }
+    defer View.close(move v)
+    let out: Vec<u64> = []
+    for t in 0..words.len() {
+        out.push(v.frequency(std.bytes.of_str(words[t])))
+        for f in forms[t] { out.push(v.frequency(std.bytes.of_str(f))) }
+    }
+    .Some((s.count(), out))
+}
+
+fn terms_of(segs: Vec<Segment>, q: Query) -> Terms needs { std.sys.Fs, std.tasks.Tasks } fails { Damaged } {
+    let forms: Vec<Vec<str>> = [forms_of(w) for w in q.words]
+    let parts = std.tasks.for_n_bounded(segs.len(), WORKERS) { n => seg_freqs(segs[n], q.words, forms) }
     let total: u64 = 0
-    for s in segs { total += s.count() }
+    let flat_len: u64 = 0
+    for f in forms { flat_len += 1 + f.len() }
+    let sums: Vec<u64> = Vec.filled(flat_len, 0u64)
+    for k in 0..parts.len() {
+        let .Some(p) = parts[k].clone() else { fail Damaged {} }
+        total += p.0
+        for j in 0..flat_len { sums[j] += p.1[j] }
+    }
     let y = Terms { forms: [], rare: [], quoted: [] }
-    for w in q.words {
+    let at: u64 = 0
+    for t in 0..q.words.len() {
         // As common as the commonest of its forms, since any of them counts as the word.
-        let family = forms_of(w)
+        let own = sums[at]
+        at += 1
         let most: u64 = 0
-        for f in family {
-            let m: u64 = 0
-            for s in segs { m += s.frequency(std.bytes.of_str(f)) }
-            if m > most { most = m }
+        for _ in 0..forms[t].len() {
+            if sums[at] > most { most = sums[at] }
+            at += 1
         }
-        let own: u64 = 0
-        for s in segs { own += s.frequency(std.bytes.of_str(w)) }
         let df = std.num.max(most, own).to_f64()
         y.rare.push(std.f64.ln(1.0 + (total.to_f64() - df + 0.5) / (df + 0.5)))
-        y.forms.push(family)
-        y.quoted.push(for e in q.exact { if words_of(e).contains(w) { break true } } else { false })
+        y.forms.push(forms[t].clone())
+        y.quoted.push(for e in q.exact { if words_of(e).contains(q.words[t]) { break true } } else { false })
     }
     y
 }
 
-/// Scores the texts of segment `s`, number `n`. `good` lists those that hold what was quoted.
-priv fn tally(s: Segment, n: u64, q: Query, ok: Vec<bool>, terms: Terms, good: Vec<u64>) -> Tally {
+/// Scores one term occurrence list in view `v` directly from its varints (zero posting Vec alloc).
+priv fn score_term(v: View, term: [u8], share: f64, bit: u64, q: Query, ok: Vec<bool>, rare: f64, exact: bool, mut acc: Vec<f64>, mut touched: Vec<u32>, mut last_key: u64, mut g: u64, mut y: Tally) {
+    let .Some(place) = v.find(term) else { return }
+    let it = v.postings_of(place)
+    while v.next_posting(mut it) is .Some(p) {
+        let i = p.0
+        let d = v.doc(i)
+        if !ok[d.file] || d.at < q.since || d.at > q.until { continue }
+        let aside = q.only != 0 && d.role != q.only
+        if aside && exact { continue }
+        let tf = p.1.to_f64()
+        let score = share * rare * tf * 2.2 / (tf + 1.2 * (0.25 + 0.75 * d.len.to_f64() / 800.0)) * role_weight(d)
+        if aside { score *= ASIDE } else {
+            if acc[i] == 0.0 { touched.push(i.to_u32()) }
+            acc[i] += score
+        }
+        let key = (d.file << 32) | d.began
+        if key != last_key {
+            last_key = key
+            g = y.stretch(key)
+        }
+        if score > 0.0 { y.own[g] |= bit }
+    }
+}
+
+/// Scores the texts of segment `s` (number `n`), unmapping it immediately so mapped pages stay bounded.
+priv fn tally_seg(s: Segment, n: u64, q: Query, ok: Vec<bool>, terms: Terms, good: Vec<u64>) -> Option<Tally> needs { std.sys.Fs } {
+    let opened: Option<View> = try s.view()
+    let .Some(v) = move opened else { return .None }
+    defer View.close(move v)
     let y = Tally.new()
     let nt = q.words.len()
     let exact = q.exact.len() > 0
@@ -382,54 +432,45 @@ priv fn tally(s: Segment, n: u64, q: Query, ok: Vec<bool>, terms: Terms, good: V
     let last_key: u64 = 18_446_744_073_709_551_615
     let g: u64 = 0
     for t in 0..nt {
-        for (p, share) in places(s, q.words[t], terms.forms[t]) {
-            let i = p.doc.to_u64()
-            let d = s.doc(i)
-            if !ok[d.file] || d.at < q.since || d.at > q.until { continue }
-            let aside = q.only != 0 && d.role != q.only
-            if aside && exact { continue }
-            let tf = p.tf.to_f64()
-            let score = share * terms.rare[t] * tf * 2.2 / (tf + 1.2 * (0.25 + 0.75 * d.len.to_f64() / 800.0)) * role_weight(d)
-            if aside { score *= ASIDE } else {
-                if acc[i] == 0.0 { touched.push(p.doc) }
-                acc[i] += score
-            }
-            let key = (d.file << 32) | d.began
-            if key != last_key {
-                last_key = key
-                g = y.stretch(key, nt)
-            }
-            if score > y.best[g * nt + t] { y.best[g * nt + t] = score }
+        let bit: u64 = 1 << (t & 63)
+        score_term(v, std.bytes.of_str(q.words[t]), 1.0, bit, q, ok, terms.rare[t], exact, mut acc, mut touched, mut last_key, mut g, mut y)
+        for f in terms.forms[t] {
+            score_term(v, std.bytes.of_str(f), 0.8, bit, q, ok, terms.rare[t], exact, mut acc, mut touched, mut last_key, mut g, mut y)
         }
     }
     let holds: Vec<bool> = if exact { Vec.filled(s.count(), false) } else { [] }
     if exact { for i in good {
         holds[i] = true
         // A quotation can begin or end inside a word, which then counts as well.
-        let d = s.doc(i)
-        let at = y.stretch((d.file << 32) | d.began, nt)
+        let d = v.doc(i)
+        let at = y.stretch((d.file << 32) | d.began)
         for t in 0..nt {
-            if !terms.quoted[t] || y.best[at * nt + t] > 0.0 { continue }
-            y.best[at * nt + t] = terms.rare[t] * role_weight(d)
+            let bit: u64 = 1 << (t & 63)
+            if !terms.quoted[t] || (y.own[at] & bit) != 0 { continue }
+            let bonus = terms.rare[t] * role_weight(d)
+            if bonus > 0.0 { y.own[at] |= bit }
             if acc[i] == 0.0 { touched.push(i.to_u32()) }
-            acc[i] += y.best[at * nt + t]
+            acc[i] += bonus
         }
     } }
     for x in touched {
         let i = x.to_u64()
         if exact && !holds[i] { continue }
-        let d = s.doc(i)
-        put_pick(mut y.picks, y.stretch((d.file << 32) | d.began, nt) * PICKS, Pick { score: acc[i], seg: n, doc: i })
+        let d = v.doc(i)
+        put_pick(mut y.picks, y.stretch((d.file << 32) | d.began) * PICKS, Pick { score: acc[i], seg: n.to_u32(), doc: x, at: d.at, len: d.len.to_u32(), role: d.role })
     }
-    y
+    .Some(y)
 }
 
 priv fn by_score(x: (f64, u64), y: (f64, u64)) -> std.Ordering { if x.0 > y.0 { .Less } else if x.0 < y.0 { .Greater } else { .Equal } }
 
+/// Segments tallied per batch before folding into `all`, bounding peak temporary `Tally` heap.
+const TALLY_BATCH: u64 = 12
+
 /// The sessions that best answer `q`, best first. What is ranked is a stretch of work: it scores for
 /// each word it holds anywhere, and again for the one passage that holds most of them together.
 pub fn search(c: Catalog, segs: Vec<Segment>, mut q: Query) -> Vec<Found>
-    needs { std.tasks.Tasks } fails { Damaged } {
+    needs { std.sys.Fs, std.tasks.Tasks } fails { Damaged } {
     let ok = allowed(c, q)
     let good: Vec<Vec<u64>> = []
     if q.exact.len() > 0 {
@@ -437,13 +478,23 @@ pub fn search(c: Catalog, segs: Vec<Segment>, mut q: Query) -> Vec<Found>
         let any = for g in good { if g.len() > 0 { break true } } else { false }
         if !any { return [] }
     }
-    let terms = terms_of(segs, q)
+    let terms = terms_of(segs, q)?
     q.rare = terms.rare.clone()
     let nt = q.words.len()
-    let each: Vec<u64> = [n for n in 0..segs.len()]
-    let parts = std.tasks.par_map_dynamic(each, 1) { n => tally(segs[n], n, q, ok, terms, if q.exact.len() > 0 { good[n].clone() } else { [] }) }
     let all = Tally.new()
-    for p in parts { all.join(p, nt) }
+    let from: u64 = 0
+    while from < segs.len() {
+        let end = std.num.min(from + TALLY_BATCH, segs.len())
+        let parts = std.tasks.for_n_bounded(end - from, WORKERS) { k =>
+            let n = from + k
+            tally_seg(segs[n], n, q, ok, terms, if q.exact.len() > 0 { good[n].clone() } else { [] })
+        }
+        for k in 0..parts.len() {
+            let .Some(p) = parts[k].clone() else { fail Damaged {} }
+            all.join(p)
+        }
+        from = end
+    }
 
     let which = query_words_map(q)
     let heads = heads_of(c, all, which)
@@ -452,17 +503,14 @@ pub fn search(c: Catalog, segs: Vec<Segment>, mut q: Query) -> Vec<Found>
     let near: Vec<u8> = Vec.filled(c.sources.len(), 0u8)
     // Score and number of each stretch, best first: its best text, and how much of the query it covers.
     let ranked: Vec<(f64, u64)> = []
-    let own: Vec<u64> = Vec.filled(all.keys.len(), 0u64)
     for g in 0..all.keys.len() {
         let first = all.picks[g * PICKS]
         if first.score == 0.0 { continue }
-        for t in 0..nt { if all.best[g * nt + t] > 0.0 { own[g] |= 1 << (t & 63) } }
         let file = all.keys[g] >> 32
-        let score = first.score * (0.02 + share_of(own[g], heads[file], 0, terms.rare))
-        let d = segs[first.seg].doc(first.doc)
+        let score = first.score * (0.02 + share_of(all.own[g], heads[file], 0, terms.rare))
         // Long texts hold many words by chance.
-        score /= std.f64.pow(1.0 + d.len.to_f64() / 300.0, 0.15)
-        let days = if q.now > d.at { (q.now - d.at).to_f64() / 86_400.0 } else { 0.0 }
+        score /= std.f64.pow(1.0 + first.len.to_f64() / 300.0, 0.15)
+        let days = if q.now > first.at { (q.now - first.at).to_f64() / 86_400.0 } else { 0.0 }
         score *= 0.85 + 0.15 * std.f64.exp(0.0 - days / 60.0)
         if here.len() > 0 {
             if near[file] == 0 { near[file] = if project_of(c.sources[file].cwd) == here { 2 } else { 1 } }
@@ -474,7 +522,7 @@ pub fn search(c: Catalog, segs: Vec<Segment>, mut q: Query) -> Vec<Found>
         ranked.push((score, g))
     }
     ranked.sort_by { x, y => by_score(x, y) }
-    if nt > 1 { reorder(c, segs, all, q, terms, which, heads, own, mut ranked) }
+    if nt > 1 { reorder(c, segs, all, q, terms, which, heads, mut ranked)? }
     gather(c, segs, all, ranked, q)
 }
 
@@ -483,32 +531,31 @@ const COPY_MIN: u64 = 60
 
 /// Second pick of stretch `g` when its primary is a prompt (`m`/`b`), so different replies to the
 /// same prompt stay distinct while full copied stretches share a signature.
-priv fn pair_pick(segs: Vec<Segment>, all: Tally, g: u64, only_first: bool) -> Option<Pick> {
-    let d0 = segs[all.picks[g * PICKS].seg].doc(all.picks[g * PICKS].doc)
-    if only_first || (d0.role != 'm' && d0.role != 'b') { return .None }
+priv fn pair_pick(all: Tally, g: u64, only_first: bool) -> Option<Pick> {
+    let p0 = all.picks[g * PICKS]
+    if only_first || (p0.role != 'm' && p0.role != 'b') { return .None }
     let p1 = all.picks[g * PICKS + 1]
-    if p1.score > 0.0 && segs[p1.seg].doc(p1.doc).len >= COPY_MIN { .Some(p1) } else { .None }
+    if p1.score > 0.0 && p1.len.to_u64() >= COPY_MIN { .Some(p1) } else { .None }
 }
 
 /// Fast metadata key `(len, role)` for exact-copy pre-filtering (0 if too short).
-priv fn stretch_lr(segs: Vec<Segment>, all: Tally, g: u64, only_first: bool) -> u64 {
-    let d0 = segs[all.picks[g * PICKS].seg].doc(all.picks[g * PICKS].doc)
-    if d0.len < COPY_MIN { return 0 }
-    let key = (d0.len << 3) | (d0.role.to_u64() & 7)
-    if pair_pick(segs, all, g, only_first) is .Some(p1) {
-        let d1 = segs[p1.seg].doc(p1.doc)
-        key ^= (d1.len << 24) ^ ((d1.role.to_u64() & 7) << 21)
+priv fn stretch_lr(all: Tally, g: u64, only_first: bool) -> u64 {
+    let p0 = all.picks[g * PICKS]
+    if p0.len.to_u64() < COPY_MIN { return 0 }
+    let key = (p0.len.to_u64() << 3) | (p0.role.to_u64() & 7)
+    if pair_pick(all, g, only_first) is .Some(p1) {
+        key ^= (p1.len.to_u64() << 24) ^ ((p1.role.to_u64() & 7) << 21)
     }
     key
 }
 
 /// Exact content hash of stretch `g`'s primary text (plus `pair_pick` when present).
-priv fn stretch_sig(segs: Vec<Segment>, all: Tally, g: u64, only_first: bool, mut u: Unpacked) -> Option<u64> {
+priv fn stretch_sig(segs: Vec<Segment>, mut cache: ViewCache, all: Tally, g: u64, only_first: bool, mut u: Unpacked) -> Option<u64> needs { std.sys.Fs } {
     let p0 = all.picks[g * PICKS]
-    if segs[p0.seg].doc(p0.doc).len < COPY_MIN || !text_at(segs[p0.seg], p0.seg, p0.doc, mut u) { return .None }
-    let h = std.hash.wyhash(u.text(p0.doc), 0)
-    if pair_pick(segs, all, g, only_first) is .Some(p1) {
-        if text_at(segs[p1.seg], p1.seg, p1.doc, mut u) { h = std.hash.wyhash(u.text(p1.doc), h) }
+    if p0.len.to_u64() < COPY_MIN || !cached_text(segs, mut cache, p0.seg.to_u64(), p0.doc.to_u64(), mut u) { return .None }
+    let h = std.hash.wyhash(u.text(p0.doc.to_u64()), 0)
+    if pair_pick(all, g, only_first) is .Some(p1) {
+        if cached_text(segs, mut cache, p1.seg.to_u64(), p1.doc.to_u64(), mut u) { h = std.hash.wyhash(u.text(p1.doc.to_u64()), h) }
     }
     .Some(h)
 }
@@ -530,7 +577,7 @@ priv fn CopyMap.put(mut s: CopyMap, lr: u64, h: u64, owner: u64, g: u64) {
 }
 
 /// Looks up stretch `g` by content hash (unpacking only on an `lr` collision). Returns `(owner, hash)`.
-priv fn CopyMap.check(mut s: CopyMap, segs: Vec<Segment>, all: Tally, g: u64, lr: u64, only_first: bool, owner_if_new: u64, add_new: bool, mut u: Unpacked) -> (Option<u64>, u64) {
+priv fn CopyMap.check(mut s: CopyMap, segs: Vec<Segment>, mut cache: ViewCache, all: Tally, g: u64, lr: u64, only_first: bool, owner_if_new: u64, add_new: bool, mut u: Unpacked) -> (Option<u64>, u64) needs { std.sys.Fs } {
     if lr == 0 { return (.None, 0) }
     match s.lr_at.lookup(lr) {
         .None => {
@@ -538,10 +585,10 @@ priv fn CopyMap.check(mut s: CopyMap, segs: Vec<Segment>, all: Tally, g: u64, lr
             (.None, 0)
         },
         .Some(bi) => {
-            let .Some(h) = stretch_sig(segs, all, g, only_first, mut u) else { return (.None, 0) }
+            let .Some(h) = stretch_sig(segs, mut cache, all, g, only_first, mut u) else { return (.None, 0) }
             for j in 0..s.buckets[bi].len() {
                 if s.buckets[bi][j].0 == 0 {
-                    s.buckets[bi][j].0 = stretch_sig(segs, all, s.buckets[bi][j].2, only_first, mut u) ?? 1
+                    s.buckets[bi][j].0 = stretch_sig(segs, mut cache, all, s.buckets[bi][j].2, only_first, mut u) ?? 1
                 }
                 if s.buckets[bi][j].0 == h { return (.Some(s.buckets[bi][j].1), h) }
             }
@@ -551,28 +598,55 @@ priv fn CopyMap.check(mut s: CopyMap, segs: Vec<Segment>, all: Tally, g: u64, lr
     }
 }
 
-/// Whether source `file` contains any text matching pick `p`.
-priv fn has_pick_text(segs: Vec<Segment>, file: u64, p: Pick, mut u: Unpacked) -> bool {
-    let pd = segs[p.seg].doc(p.doc)
-    if pd.len < COPY_MIN || !text_at(segs[p.seg], p.seg, p.doc, mut u) { return false }
-    let hash = std.hash.wyhash(u.text(p.doc), 0)
-    for n in 0..segs.len() {
-        for (from, end) in segs[n].runs_of(file) {
-            for i in from..end {
-                let d = segs[n].doc(i)
-                if d.len == pd.len && d.role == pd.role && text_at(segs[n], n, i, mut u) {
-                    if std.hash.wyhash(u.text(i), 0) == hash { return true }
-                }
-            }
+/// Whether segment `n` holds a doc of `file` whose exact text matches `(len, role, hash)`.
+priv fn seg_has_hash(segs: Vec<Segment>, mut cache: ViewCache, n: u64, file: u64, len: u64, role: u8, hash: u64, mut u: Unpacked) -> bool needs { std.sys.Fs } {
+    let runs: Vec<(u64, u64)> = try { cache.runs_of(segs, n, file)? } catch { Damaged {} => [] }
+    for (from, end) in runs {
+        for i in from..end {
+            let ok_doc = try {
+                let d = cache.doc(segs, n, i)?
+                if d.len == len && d.role == role {
+                    cache.unpack(segs, n, i, mut u)?
+                    std.hash.wyhash(u.text(i), 0) == hash
+                } else { false }
+            } catch { Damaged {} => false }
+            if ok_doc { return true }
         }
     }
     false
 }
 
+/// Lists the segment indices that hold at least one run of `file`, caching the result per `file`.
+priv fn file_segs(segs: Vec<Segment>, file: u64, mut segs_of: Map<u64, Vec<u64>>) -> Vec<u64> needs { std.sys.Fs } {
+    if segs_of.lookup(file) is .Some(v) { return v }
+    let out: Vec<u64> = []
+    for n in 0..segs.len() {
+        let opened: Option<View> = try segs[n].view()
+        let .Some(v) = move opened else { continue }
+        let has = v.runs_of(file).len() > 0
+        View.close(move v)
+        if has { out.push(n) }
+    }
+    segs_of.insert(file, out.clone())
+    out
+}
+
+/// Whether source `file` contains any text matching pick `p`, checking `hint_seg` first before
+/// scanning (and caching) which segments hold `file`.
+priv fn has_pick_text(segs: Vec<Segment>, mut cache: ViewCache, file: u64, hint_seg: u64, mut segs_of: Map<u64, Vec<u64>>, p: Pick, mut u: Unpacked) -> bool needs { std.sys.Fs } {
+    if p.len.to_u64() < COPY_MIN || !cached_text(segs, mut cache, p.seg.to_u64(), p.doc.to_u64(), mut u) { return false }
+    let hash = std.hash.wyhash(u.text(p.doc.to_u64()), 0)
+    if seg_has_hash(segs, mut cache, hint_seg, file, p.len.to_u64(), p.role, hash, mut u) { return true }
+    for n in file_segs(segs, file, mut segs_of) {
+        if n != hint_seg && seg_has_hash(segs, mut cache, n, file, p.len.to_u64(), p.role, hash, mut u) { return true }
+    }
+    false
+}
+
 /// Whether source `owner_file` already holds the exact matched text of stretch `g`.
-priv fn stretch_in_session(segs: Vec<Segment>, all: Tally, g: u64, owner_file: u64, only_first: bool, mut u: Unpacked) -> bool {
-    if !has_pick_text(segs, owner_file, all.picks[g * PICKS], mut u) { return false }
-    if pair_pick(segs, all, g, only_first) is .Some(p1) { return has_pick_text(segs, owner_file, p1, mut u) }
+priv fn stretch_in_session(segs: Vec<Segment>, mut cache: ViewCache, all: Tally, g: u64, owner_file: u64, owner_seg: u64, mut segs_of: Map<u64, Vec<u64>>, only_first: bool, mut u: Unpacked) -> bool needs { std.sys.Fs } {
+    if !has_pick_text(segs, mut cache, owner_file, owner_seg, mut segs_of, all.picks[g * PICKS], mut u) { return false }
+    if pair_pick(all, g, only_first) is .Some(p1) { return has_pick_text(segs, mut cache, owner_file, owner_seg, mut segs_of, p1, mut u) }
     true
 }
 
@@ -590,45 +664,78 @@ priv fn add_also(c: Catalog, mut also: Vec<(u64, bool)>, owner_file: u64, file: 
     if !present { also.push((file, false)) }
 }
 
+/// Evaluates all picks in one segment inside a single map/unmap cycle so mapped pages stay bounded.
+priv fn told_seg(s: Segment, picks: Vec<(u64, Pick)>, q: Query, which: Map<u64, u64>) -> Option<Vec<(u64, Telling)>> needs { std.sys.Fs } {
+    let opened: Option<View> = try s.view()
+    let .Some(v) = move opened else { return .None }
+    defer View.close(move v)
+    let u = Unpacked.new()
+    let out: Vec<(u64, Telling)> = Vec.with_capacity<(u64, Telling)>(picks.len())
+    for (idx, p) in picks { out.push((idx, told(s, v, p, q, which, mut u))) }
+    .Some(out)
+}
+
 /// Reads the texts of the most promising stretches, for what the index alone doesn't say: whether the
 /// words stand together, whether a name appears whole, and what was said just before. A session that
 /// holds the words a stretch lacks counts for it as well.
-priv fn reorder(c: Catalog, segs: Vec<Segment>, all: Tally, q: Query, terms: Terms, which: Map<u64, u64>, heads: Vec<u64>, own: Vec<u64>, mut ranked: Vec<(f64, u64)>)
-    needs { std.tasks.Tasks } {
+priv fn reorder(c: Catalog, segs: Vec<Segment>, all: Tally, q: Query, terms: Terms, which: Map<u64, u64>, heads: Vec<u64>, mut ranked: Vec<(f64, u64)>)
+    needs { std.sys.Fs, std.tasks.Tasks } fails { Damaged } {
     let whole: Map<str, u64> = Map.new()
     let look = std.num.min(LOOKED_AT, ranked.len())
     for k in 0..look {
         let g = ranked[k].1
         let key = session_key(c.sources[all.keys[g] >> 32])
-        whole.insert(key.clone(), (whole.lookup(key) ?? 0) | own[g])
+        whole.insert(key.clone(), (whole.lookup(key) ?? 0) | all.own[g])
     }
     // Exact clones from forked or copied sessions share one `TOGETHER` slot instead of crowding out
     // distinct stretches; unpack only when `(len, role)` actually collides.
-    let best: Vec<Pick> = []
+    let best: Vec<(u64, Pick)> = []
     let clones: Vec<(u64, u64)> = []
     let seen = CopyMap.new()
+    let cache = ViewCache.new()
+    defer ViewCache.close(move cache)
     let u = Unpacked.new()
     let unique: u64 = 0
     let only_first = q.only != 0
     for k in 0..look {
         if unique == TOGETHER { break }
         let g = ranked[k].1
-        let lr = if q.within.len() == 0 { stretch_lr(segs, all, g, only_first) } else { 0 }
-        let (dup, _) = seen.check(segs, all, g, lr, only_first, k, true, mut u)
+        let lr = if q.within.len() == 0 { stretch_lr(all, g, only_first) } else { 0 }
+        let (dup, _) = seen.check(segs, mut cache, all, g, lr, only_first, k, true, mut u)
         if dup is .Some(rep) {
             clones.push((k, rep))
             continue
         }
         unique += 1
-        for x in 0..PICKS { if all.picks[g * PICKS + x].score > 0.0 { best.push(Pick { rank: k, ..all.picks[g * PICKS + x] }) } }
+        for x in 0..PICKS { if all.picks[g * PICKS + x].score > 0.0 { best.push((k, all.picks[g * PICKS + x])) } }
     }
-    let telling = std.tasks.par_map_dynamic(best, 4) { p => told(segs, p, q, which) }
-    let share: Vec<f64> = Vec.filled(ranked.len(), 0.0)
-    let best_near: Vec<u64> = Vec.filled(ranked.len(), 0u64)
-    let best_before: Vec<u64> = Vec.filled(ranked.len(), 0u64)
-    let names: Vec<u64> = Vec.filled(ranked.len(), 0u64)
+    // Group `best` by segment so each worker maps a segment once, reuses one `Unpacked`, and unmaps it.
+    let seg_slot: Map<u64, u64> = Map.new()
+    let seg_ids: Vec<u64> = []
+    let groups: Vec<Vec<(u64, Pick)>> = []
     for k in 0..best.len() {
-        let r = best[k].rank
+        let seg = best[k].1.seg.to_u64()
+        match seg_slot.lookup(seg) {
+            .Some(gi) => { groups[gi].push((k, best[k].1)) },
+            .None => {
+                seg_slot.insert(seg, groups.len())
+                seg_ids.push(seg)
+                groups.push([(k, best[k].1)])
+            },
+        }
+    }
+    let done = std.tasks.for_n_bounded(groups.len(), WORKERS) { gi => told_seg(segs[seg_ids[gi]], groups[gi].clone(), q, which) }
+    let telling: Vec<Telling> = Vec.filled(best.len(), Telling { near: 0, names: 0, before: 0 })
+    for k in 0..done.len() {
+        let .Some(rows) = done[k].clone() else { fail Damaged {} }
+        for (idx, t) in rows { telling[idx] = t }
+    }
+    let share: Vec<f64> = Vec.filled(look, 0.0)
+    let best_near: Vec<u64> = Vec.filled(look, 0u64)
+    let best_before: Vec<u64> = Vec.filled(look, 0u64)
+    let names: Vec<u64> = Vec.filled(look, 0u64)
+    for k in 0..best.len() {
+        let r = best[k].0
         let w = share_of(telling[k].near, heads[all.keys[ranked[r].1] >> 32], telling[k].before, terms.rare)
         if w > share[r] {
             share[r] = w
@@ -643,11 +750,12 @@ priv fn reorder(c: Catalog, segs: Vec<Segment>, all: Tally, q: Query, terms: Ter
         names[ck] = names[er]
     }
     for k in 0..ranked.len() {
-        ranked[k].0 *= 0.02 + share[k]
-        if share[k] == 0.0 { continue }
+        let sh = if k < look { share[k] } else { 0.0 }
+        ranked[k].0 *= 0.02 + sh
+        if sh == 0.0 { continue }
         let g = ranked[k].1
         let file = all.keys[g] >> 32
-        let rest = (whole.lookup(session_key(c.sources[file])) ?? 0) & ((own[g] | heads[file]) ^ u64.MAX)
+        let rest = (whole.lookup(session_key(c.sources[file])) ?? 0) & ((all.own[g] | heads[file]) ^ u64.MAX)
         ranked[k].0 *= std.f64.exp(share_of(rest, 0, 0, terms.rare))
         if q.names.len() > 0 { ranked[k].0 *= 1.0 + 0.5 * names[k].to_f64() / q.names.len().to_f64() }
     }
@@ -673,34 +781,38 @@ priv fn share_of(own: u64, head: u64, before: u64, rare: Vec<f64>) -> f64 {
 struct Telling { near: u64, names: u64, before: u64 }
 
 /// A damaged text holds nothing here; showing it will say so.
-priv fn told(segs: Vec<Segment>, p: Pick, q: Query, which: Map<u64, u64>) -> Telling {
-    let u = Unpacked.new()
+priv fn told(s: Segment, v: View, p: Pick, q: Query, which: Map<u64, u64>, mut u: Unpacked) -> Telling needs { std.sys.Fs } {
     let y = Telling { near: 0, names: 0, before: 0 }
-    if text_at(segs[p.seg], p.seg, p.doc, mut u) {
-        y.near = closest(u.text(p.doc), q, SPAN).1
-        for n in q.names { if find_fold(u.text(p.doc), std.bytes.of_str(n)) < segs[p.seg].doc(p.doc).len { y.names += 1 } }
+    let (seg, doc) = (p.seg.to_u64(), p.doc.to_u64())
+    if text_at(s, v, seg, doc, mut u) {
+        y.near = closest(u.text(doc), q, SPAN).1
+        for n in q.names { if find_fold(u.text(doc), std.bytes.of_str(n)) < v.doc(doc).len { y.names += 1 } }
     }
-    let d = segs[p.seg].doc(p.doc)
-    let i = p.doc
+    let d = v.doc(doc)
+    let i = doc
     while i > 0 {
         i -= 1
-        let e = segs[p.seg].doc(i)
+        let e = v.doc(i)
         if e.file != d.file { break }
         if e.began == d.began || e.role != 'a' { continue }
-        if text_at(segs[p.seg], p.seg, i, mut u) { y.before = held_in(u.text(i), which) }
+        if text_at(s, v, seg, i, mut u) { y.before = held_in(u.text(i), which) }
         break
     }
     y
 }
 
-priv fn text_at(s: Segment, n: u64, i: u64, mut u: Unpacked) -> bool {
-    try { s.unpack(n, i, mut u)?; true } catch { Damaged {} => false }
+priv fn text_at(s: Segment, v: View, n: u64, i: u64, mut u: Unpacked) -> bool needs { std.sys.Fs } {
+    try { v.unpack(s, n, i, mut u)?; true } catch { Damaged {} => false }
+}
+
+priv fn cached_text(segs: Vec<Segment>, mut cache: ViewCache, n: u64, i: u64, mut u: Unpacked) -> bool needs { std.sys.Fs } {
+    try { cache.unpack(segs, n, i, mut u)?; true } catch { Damaged {} => false }
 }
 
 /// Groups the stretches by session, best first, as many as were asked for. Copies of an already
 /// admitted stretch collapse into `also` on the first result, while a forked session with its own
 /// unique matching stretch further down still earns a slot of its own.
-priv fn gather(c: Catalog, segs: Vec<Segment>, all: Tally, ranked: Vec<(f64, u64)>, q: Query) -> Vec<Found> {
+priv fn gather(c: Catalog, segs: Vec<Segment>, all: Tally, ranked: Vec<(f64, u64)>, q: Query) -> Vec<Found> needs { std.sys.Fs } {
     // Every message typed is an answer of its own, however many are from one session.
     let most = if q.only != 0 || q.within.len() > 0 { q.limit } else { STRETCHES }
     let dedup = q.within.len() == 0
@@ -712,6 +824,9 @@ priv fn gather(c: Catalog, segs: Vec<Segment>, all: Tally, ranked: Vec<(f64, u64
     // First result a source copied, so later copied stretches from that fork do not sneak in.
     let copy_of: Vec<u64> = if dedup { Vec.filled(c.sources.len(), u64.MAX) } else { [] }
     let seen = CopyMap.new()
+    let segs_of: Map<u64, Vec<u64>> = Map.new()
+    let cache = ViewCache.new()
+    defer ViewCache.close(move cache)
     let u = Unpacked.new()
     let tail_left: u64 = 32
     for (score, g) in ranked {
@@ -733,18 +848,18 @@ priv fn gather(c: Catalog, segs: Vec<Segment>, all: Tally, ranked: Vec<(f64, u64
                     of[file] = q.limit
                     continue
                 }
-                let lr = stretch_lr(segs, all, g, only_first)
-                if seen.check(segs, all, g, lr, only_first, 0, false, mut u).0 is .Some(owner) {
+                let lr = stretch_lr(all, g, only_first)
+                if seen.check(segs, mut cache, all, g, lr, only_first, 0, false, mut u).0 is .Some(owner) {
                     add_also(c, mut found[owner].also, found[owner].file, file)
                 }
                 continue
             }
-            let lr = if dedup { stretch_lr(segs, all, g, only_first) } else { 0 }
+            let lr = if dedup { stretch_lr(all, g, only_first) } else { 0 }
             let known_copy = dedup && copy_of[file] != u64.MAX
-            let (dup, h) = seen.check(segs, all, g, lr, only_first, found.len(), !known_copy, mut u)
+            let (dup, h) = seen.check(segs, mut cache, all, g, lr, only_first, found.len(), !known_copy, mut u)
             let dup_owner: Option<u64> = match dup {
                 .Some(owner) => .Some(owner),
-                .None => if known_copy && lr != 0 && stretch_in_session(segs, all, g, found[copy_of[file]].file, only_first, mut u) {
+                .None => if known_copy && lr != 0 && stretch_in_session(segs, mut cache, all, g, found[copy_of[file]].file, found[copy_of[file]].matches[0].picks[0].seg.to_u64(), mut segs_of, only_first, mut u) {
                     seen.put(lr, h, copy_of[file], g)
                     .Some(copy_of[file])
                 } else { .None },
@@ -770,8 +885,8 @@ priv fn gather(c: Catalog, segs: Vec<Segment>, all: Tally, ranked: Vec<(f64, u64
             if known_copy && lr != 0 { seen.put(lr, h, at, g) }
         } else {
             if dedup && (found.len() < q.limit || found[at].matches.len() < most) {
-                let lr = stretch_lr(segs, all, g, only_first)
-                if seen.check(segs, all, g, lr, only_first, at, found.len() < q.limit, mut u).0 is .Some(owner) {
+                let lr = stretch_lr(all, g, only_first)
+                if seen.check(segs, mut cache, all, g, lr, only_first, at, found.len() < q.limit, mut u).0 is .Some(owner) {
                     if owner != at { continue }
                 }
             }
@@ -842,18 +957,29 @@ priv fn heads_of(c: Catalog, all: Tally, which: Map<u64, u64>) -> Vec<u64> {
     for i in 0..c.sources.len() {
         if !c.sources[i].dead && c.sources[i].sub.len() == 0 && c.sources[i].session.len() > 0 { mains.insert(c.sources[i].session.clone(), i) }
     }
+    let buf = std.bytes.Bytes.new()
     for key in all.keys {
         let i = key >> 32
         if seen[i] { continue }
         seen[i] = true
-        heads[i] = head_of(c.sources[i], which)
-        if c.sources[i].sub.len() > 0 && mains.lookup(c.sources[i].session) is .Some(m) { heads[i] |= head_of(c.sources[m], which) }
+        heads[i] = head_of(c.sources[i], which, mut buf)
+        if c.sources[i].sub.len() > 0 && mains.lookup(c.sources[i].session) is .Some(m) {
+            if !seen[m] {
+                seen[m] = true
+                heads[m] = head_of(c.sources[m], which, mut buf)
+            }
+            heads[i] |= heads[m]
+        }
     }
     heads
 }
 
-priv fn head_of(s: Source, which: Map<u64, u64>) -> u64 {
-    held_in(std.bytes.of_str(s.title), which) | held_in(std.bytes.of_str(s.first), which) | held_in(std.bytes.of_str(project_of(s.cwd)), which)
+priv fn head_of(s: Source, which: Map<u64, u64>, mut buf: std.bytes.Bytes) -> u64 {
+    buf.clear()
+    if s.title.len() > 0 { buf.push_str(s.title); buf.push_byte(' ') }
+    if s.first.len() > 0 { buf.push_str(s.first); buf.push_byte(' ') }
+    buf.push_str(project_of(s.cwd))
+    held_in(buf.view_of(), which)
 }
 
 /// Where the words of `q`, or other forms of them, stand in `d`, each up to 20 times: place, word.
