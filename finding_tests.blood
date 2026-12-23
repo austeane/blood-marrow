@@ -323,6 +323,19 @@ test "a transcript that is called like another session is told apart from it" {
     }? }
 }
 
+test "a line that several transcripts of a session have says so" {
+    provide { Real } { at_home { mut h =>
+        let (one, two) = ("11110000-1111-4111-8111-000000000001", "22220000-1111-4111-8111-000000000002")
+        put(h.file(one), "${said("count the walrus", session: one.clone())}${said("and the seal", session: one.clone())}${said("and the crab", session: one.clone())}")?
+        put(h.file(two), "${said("now the heron", session: one.clone())}${said("and the plover", session: one.clone())}")?
+        let r = h.run(["show", "11110000", "2"])?
+        assert r.contains("2 you: and the seal") && r.contains("Other transcripts of this session have a line 2 too: marrow show 22220000 2 (")
+        assert !h.run(["show", "11110000", "3"])?.contains("Other transcripts") && !h.run(["show", "22220000", "2"])?.contains("Other transcripts")
+        let raw = h.ran(["raw", "11110000", "2"])?
+        assert raw.err.contains("marrow raw 22220000 2 (") && !raw.out.contains("Other transcripts")
+    }? }
+}
+
 test "an id that fits several sessions lists them" {
     provide { Real } { at_home { mut h =>
         for (id, text) in [("abcd1111", "count the walrus"), ("abcd2222", "feed the heron")] { put(h.file(id), said(text, session: id.clone()))? }

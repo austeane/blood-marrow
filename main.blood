@@ -230,7 +230,7 @@ priv fn update(home: str, effort: Effort, copies: Copies) -> Option<(Added, Cata
             let left = c.unread()
             std.sys.Stdio.eprintln(if left > 0 {
                 "marrow: another run is making the index, the newest transcripts first. $left of ${c.sources.len()} are not read yet, so older sessions may be missing"
-            } else { "marrow: another run is reading new transcripts, so the newest messages may be missing" })
+            } else { "marrow: another run is reading new transcripts, so ${what_is_missing(c, seconds_now())}" })
             return .None
         }
     }
@@ -283,6 +283,21 @@ priv fn another(home: str, f: Foreign) -> str {
     "the index in $home was made by ${if f.newer { "a newer version of marrow. Update this one, or run" } else { "another version of marrow. Run" }} `marrow index --fresh`: it puts that index into ${f.aside} and makes a new one from the transcripts. $gone"
 }
 
+/// What a search leaves out when it takes the index as it is.
+fn what_is_missing(c: Catalog, now: u64) -> str {
+    let left = c.unread()
+    let older = if left > 0 { ", and $left of ${c.sources.len()} transcripts were never read" } else { "" }
+    if c.checked == 0 { return "the newest messages may be missing$older" }
+    "messages from the last ${how_long(if now > c.checked { now - c.checked } else { 0 })} may be missing$older"
+}
+
+/// `seconds` in the largest unit that fits: `3 minutes`, `2 days`, `5 weeks`.
+fn how_long(seconds: u64) -> str {
+    let (n, unit) = if seconds < 7200 { (std.num.max(seconds / 60, 1u64), "minute") } else if seconds < 172_800 { (seconds / 3600, "hour") }
+        else if seconds < 1_209_600 { (seconds / 86_400, "day") } else { (seconds / 604_800, "week") }
+    "$n $unit${if n == 1 { "" } else { "s" }}"
+}
+
 /// The catalog as it is after reading what is new. When another run is busy with that, or nothing can be
 /// written, there is none, and the index is used as it is.
 priv fn current(home: str) -> Option<Catalog>
@@ -295,8 +310,9 @@ priv fn current(home: str) -> Option<Catalog>
                 let how = if shut { ". If this runs in a sandbox, run `marrow index` once outside it, or let it write in $home" } else { "" }
                 fail Refused { why: "cannot make the index: ${kind.message()}: $path$how" }
             }
+            let c = Catalog.load(home)?
             let how = if shut { ". Outside a sandbox they are included" } else { "" }
-            std.sys.Stdio.eprintln("marrow: cannot write in $home (${kind.message()}), so the newest messages may be missing$how")
+            std.sys.Stdio.eprintln("marrow: cannot write in $home (${kind.message()}), so ${what_is_missing(c, seconds_now())}$how")
             return .None
         },
         _ => ?
@@ -856,6 +872,13 @@ priv fn with_line(c: Catalog, at: u64, line: u64, others: Vec<u64>, command: str
     fail Refused { why: "$none. Other transcripts of that session have one: ${std.text.join(which, ", ")}${if others.len() > 5 { " and ${others.len() - 5} more" } else { "" }}" }
 }
 
+/// The other main transcripts of the session `g` that have a line `line` too, as commands that open it.
+priv fn also_in(c: Catalog, others: Vec<u64>, line: u64, command: str) -> str needs { std.sys.Clock } {
+    if others.len() == 0 { return "" }
+    let which: Vec<str> = [("marrow $command ${id_of(c.sources[others[k]], false)} $line (${when_day(c.sources[others[k]].from)})") for k in 0..std.num.min(others.len(), 3u64)]
+    "Other transcripts of this session have a line $line too: ${std.text.join(which, ", ")}${if others.len() > 3 { " and ${others.len() - 3} more" } else { "" }}"
+}
+
 /// Every stored text of source `at`, in the order of its lines: segment, document.
 pub fn texts_of(segs: Vec<Segment>, at: u64) -> Vec<(u64, u64)> {
     let found: Vec<(u64, u64, u64)> = []
@@ -889,6 +912,10 @@ priv fn show(home: str, move have: Option<Catalog>, s: Show)
     let c = open_index(home, move have, mut segs)?
     let (g, at) = locate(mut c, s.what[0])?
     let (line, focus) = parse_show(s.what)?
+    let note = ""
+    if line > 0 && line <= c.sources[at].lines && c.sources[at].sub.len() == 0 && !c.sources[at].part {
+        note = also_in(c, [i for i in g if c.sources[i].part && c.sources[i].lines >= line && (for x in texts_of(segs, i) { if segs[x.0].doc(x.1).line == line { break true } } else { false })], line, "show")
+    }
     if line > c.sources[at].lines {
         let others: Vec<u64> = [i for i in g if c.sources[i].lines >= line && (for x in texts_of(segs, i) { if segs[x.0].doc(x.1).line == line { break true } } else { false })]
         at = with_line(c, at, line, others, "show")?
@@ -898,6 +925,7 @@ priv fn show(home: str, move have: Option<Catalog>, s: Show)
     heading(c, if whole { g } else { [at] }, false, mut out)
     out.push_str("   ${c.sources[at].path}\n")
     if whole && line == 0 { put_parts(c, g, mut out) }
+    if note.len() > 0 { out.push_str("   $note\n") }
     out.push_byte('\n')
     let u = Unpacked.new()
     let all = texts_of(segs, at)
@@ -1119,6 +1147,10 @@ priv fn raw(home: str, move have: Option<Catalog>, r: Raw)
     let c = (move have) ?? Catalog.load(home)?
     let (g, at) = locate(mut c, r.what[0])?
     if line > c.sources[at].lines { at = with_line(c, at, line, [i for i in g if c.sources[i].lines >= line], "raw")? }
+    else if c.sources[at].sub.len() == 0 && !c.sources[at].part {
+        let note = also_in(c, [i for i in g if c.sources[i].part && c.sources[i].lines >= line], line, "raw")
+        if note.len() > 0 { std.sys.Stdio.eprintln("marrow: $note") }
+    }
     let s = c.sources[at].clone()
     if !std.sys.Fs.exists(s.path)? { fail Refused { why: "the transcript is no longer at ${s.path}; use marrow show" } }
     let out = std.bytes.Bytes.new()
