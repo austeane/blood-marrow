@@ -1,0 +1,287 @@
+/// Whether searches, `show`, `list` and `raw` answer with the right texts.
+namespace marrow
+
+test "dates far back are fine" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("the walrus sings"))?
+        for (flag, when) in [("--days", "99999"), ("--since", "4999m"), ("--since", "1970-01-01"), ("--days", "18446744073709551615")] {
+            assert h.hits(["walrus", flag.clone(), when.clone()])?.len() > 0
+        }
+        let _ = h.run(["list", "--days", "99999"])?
+    }? }
+}
+
+test "nothing later than the last day asked for" {
+    provide { Real } { at_home { mut h =>
+        let later = said("the heron came", role: "assistant").replace("2026-12-01", "2026-12-05")
+        put(h.file(), "${said("the walrus sings")}$later")?
+        assert h.run(["walrus"])?.contains("heron")
+        assert !h.run(["walrus", "--until", "2026-12-02"])?.contains("heron")
+    }? }
+}
+
+test "only my words" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), "${said("the walrus sings")}${said("the walrus answer", role: "assistant")}")?
+        assert !h.run(["walrus", "--mine"])?.contains("answer")
+    }? }
+}
+
+test "every typed message counts" {
+    provide { Real } { at_home { mut h =>
+        let numbers: Vec<str> = [(if k < 10 { "number0$k" } else { "number$k" }) for k in 0..12]
+        for n in numbers { add(h.file(), said("walrus $n"))? }
+        add(h.file(), said("walrus number03"))?
+        let out = h.run(["walrus", "--mine"])?
+        for n in numbers { assert out.count(n) == 1 }
+    }? }
+}
+
+test "only commands" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), "${said("the walrus")}${called("c1", "feed --walrus 3")}${gave("c1", "walrus fed")}")?
+        let out = h.run(["walrus", "--commands"])?
+        assert out.contains("feed --walrus 3") && !out.contains("fed") && !out.contains("the walrus")
+    }? }
+}
+
+test "underscores and quotes" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), "${said("set retry_policy_max to nine in the badger file")}${said("nothing about it")}")?
+        assert h.finds("retry policy")? && h.finds("retry_policy_max")?
+        assert h.finds("\"retry_policy_max to nine\"")? && h.finds("\"olicy_max to nin\"")?
+        assert !h.finds("\"nine to retry_policy_max\"")?
+        put(h.file("whole"), said("create the walrus phase now", session: "whole"))?
+        put(h.file("cut"), said("create the walrus phase2 now", session: "cut"))?
+        assert h.hits(["\"create the walrus phase\""])?.len() == 2
+    }? }
+}
+
+test "quotations match inside words" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("retry_policy_max and nothing else"))?
+        for k in 0..45 { put(h.file("w$k"), said("create the walrus phase", session: "w$k"))? }
+        put(h.file("cut"), said("precreate the walrus phase2", session: "cut"))?
+        assert h.finds("\"olicy_max\"")? && h.finds("\"olic\"")? && !h.finds("\"olicy max\"")?
+        let found: Set<str> = Set.new()
+        for x in h.hits(["\"create the walrus phase\"", "--limit", "60"])? { found.insert(x.session.clone()) }
+        assert found.len() == 46 && found.contains("cut")
+        assert !h.finds("\"the walrus create\"")?
+    }? }
+}
+
+test "a quoted word means that word" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("the art of it"))?
+        put(h.file("b"), said("a new start", session: "b"))?
+        let found = h.hits(["\"art\""])?
+        assert found.len() == 1 && found[0].session == "a"
+    }? }
+}
+
+test "long words are found" {
+    provide { Real } { at_home { mut h =>
+        let digest = "9c56cc51b374c3ba189210d5b6d4bf57790d351c96c47c02190ecf1e430635ab"
+        put(h.file(), "${said("the walrus is $digest")}${said("nothing here")}")?
+        assert h.finds(digest)? && h.finds("\"$digest\"")?
+        assert !h.finds("${digest[..30]}${"0".repeat(34)}")?
+    }? }
+}
+
+test "a passage shows the form that matched" {
+    provide { Real } { at_home { mut h =>
+        let hay = "hay ".repeat(400)
+        put(h.file(), said("${hay}the walrus was failing $hay"))?
+        assert h.hits(["failed"])?[0].passages[0].text.contains("failing")
+    }? }
+}
+
+test "a limit of nothing is refused" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("the walrus"))?
+        let _ = h.refused(["walrus-x", "--limit", "0"])?
+    }? }
+}
+
+test "the session that asks and its helpers are left out" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("abc"), said("the walrus", session: "abc"))?
+        let helper = said("the heron", session: "abc")
+        put(h.file("agent-x"), "{\"agentId\": \"x\", ${helper[1..]}")?
+        h.env = [("CLAUDE_CODE_SESSION_ID", "abc")]
+        for word in ["walrus", "heron"] {
+            assert !h.finds(word)?
+            assert h.hits([word.clone(), "--own"])?.len() == 1
+        }
+    }? }
+}
+
+test "searching inside one session" {
+    provide { Real } { at_home { mut h =>
+        for k in 0..20 { add(h.file(), "${said("walrus number$k")}${said("heron $k", role: "assistant")}")? }
+        put(h.file("b"), said("walrus elsewhere", session: "b"))?
+        let out = h.run(["walrus", "--session", "a", "--limit", "15"])?
+        assert out.count("number") >= 15 && !out.contains("elsewhere")
+        h.refused(["walrus", "--session", "this"])?
+        h.refused(["walrus", "--session", "nosuch"])?
+        h.env = [("CLAUDE_CODE_SESSION_ID", "b")]
+        let own = h.run(["walrus", "--session", "this"])?
+        assert own.contains("elsewhere") && !own.contains("number")
+    }? }
+}
+
+test "the same id in two accounts" {
+    provide { Real } { at_home { mut h =>
+        let other = "${h.path}/other/-tmp-demo"
+        std.sys.Fs.make_dir_all(other)?
+        h.roots([("me", "claude", std.path.parent(h.src)?), ("work", "claude", std.path.parent(other)?)])?
+        put(h.file(), said("the walrus sings", session: "sharedid"))?
+        put("$other/a.jsonl", said("the walrus dances", session: "sharedid"))?
+        let ids: Vec<str> = [x.id.clone() for x in h.hits(["walrus"])?]
+        ids.sort()
+        assert ids == ["me/sharedid", "work/sharedid"]
+        assert h.run(["show", "work/sharedid", "1"])?.contains("dances")
+        assert h.run(["show", "me/sharedid"])?.contains("sings")
+        assert h.refused(["show", "sharedid"])?.contains("work/sharedid")
+        assert h.run(["list", "--since", "2026-11-01"])?.contains("me/sharedid")
+    }? }
+}
+
+test "the list takes dates and an account" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("old"), said("the walrus sings", session: "0ld00000").replace(STAMP, "2026-10-01T10:00:00Z"))?
+        put(h.file("new"), said("the badger sings", session: "new00000"))?
+        let before = h.run(["list", "--until", "2026-10-02"])?
+        assert before.contains("walrus") && !before.contains("badger")
+        let after = h.run(["list", "--since", "2026-10-02"])?
+        assert after.contains("badger") && !after.contains("walrus")
+        assert h.run(["list", "--since", "2026-10-02", "--account", "me"])?.contains("badger")
+        assert h.refused(["list", "--account", "other"])?.contains("there are: me")
+    }? }
+}
+
+test "the original line is never one of another session" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("the walrus", session: "first"))?
+        h.run(["index"])?
+        tick()
+        put(h.file(), said("the badger", session: "other"))?
+        assert !h.refused(["raw", "first", "1"])?.contains("badger")
+        assert h.run(["raw", "other", "1"])?.contains("badger")
+    }? }
+}
+
+test "the outline of a long session stays short" {
+    provide { Real } { at_home { mut h =>
+        let text = ""
+        for k in 0..400 {
+            text.push(said("request$k ${"walrus ".repeat(200)}"))
+            text.push(said("answer$k ${"heron ".repeat(200)}", role: "assistant"))
+        }
+        put(h.file(), text)?
+        let out = h.run(["show", "a"])?
+        assert out.len() < 18_000
+        for part in ["request0 ", "request399", "answer399", "more; find them"] { assert out.contains(part) }
+        put(h.file("b"), said("request ${"walrus ".repeat(60)}end", session: "b"))?
+        assert h.run(["show", "b"])?.contains("walrus end")
+    }? }
+}
+
+test "a filter that leaves nothing is dropped" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("the walrus sings at noon"))?
+        let anywhere = h.run(["walrus", "noon", "--project", "zoo"])?
+        assert anywhere.starts_with("Nothing in folders named zoo. From all projects:\n1. ") && anywhere.contains("walrus sings")
+        let any_day = h.run(["walrus", "noon", "--until", "2026-01-01", "--mine"])?
+        assert any_day.starts_with("Nothing in those days. From all time:\n") && any_day.contains("walrus sings")
+        assert !h.run(["walrus", "noon", "--project", "demo"])?.contains("From all")
+        assert h.run(["badger", "--project", "zoo", "--days", "3"])?.starts_with("Nothing found.")
+        // Scripts get what they asked for.
+        assert h.hits(["walrus", "--project", "zoo"])?.len() == 0
+    }? }
+}
+
+test "the list of one project goes back to its start" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("the walrus sings").replace("2026-12-01", "2025-03-01"))?
+        assert !h.run(["list"])?.contains("walrus") && h.run(["list", "--project", "demo"])?.contains("walrus")
+    }? }
+}
+
+test "it is said when there are no transcripts at all" {
+    provide { Real } { at_home { mut h =>
+        for word in ["walrus", "list"] {
+            let why = h.refused([word.clone()])?
+            assert why.contains(std.path.parent(h.src)?) && why.contains("${h.path}/roots")
+        }
+        put(h.file(), said("the walrus sings"))?
+        assert h.run(["badger"])?.contains("Nothing found")
+    }? }
+}
+
+test "an argument of several words is exact text" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("a"), said("the disk has no space left"))?
+        put(h.file("b"), said("the disk has space, no walrus left", session: "b"))?
+        assert h.hits(["disk", "no space left"])?.len() == 1 && h.hits(["disk no space left"])?.len() == 2
+        assert h.run(["disk", "no space right"])?.contains("exactly")
+    }? }
+}
+
+test "the year is shown when it is another" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("the walrus sings").replace("2026-12-01", "2019-12-01"))?
+        assert h.run(["walrus"])?.contains("1 Dec 2019") && h.run(["list", "--since", "2019-01-01"])?.contains("1 Dec 2019")
+        put(h.file("b"), said("the heron sings").replace(STAMP, now_stamp()))?
+        assert !h.run(["heron"])?.contains(" ${local(std.sys.Clock.wall().ns)[..4]}")
+    }? }
+}
+
+test "a date too late to store" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("the walrus sings").replace("2026-12-01", "2200-12-01"))?
+        assert h.run(["walrus"])?.contains("undated")
+    }? }
+}
+
+test "days in words" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("the walrus sings").replace(STAMP, now_stamp()))?
+        assert h.hits(["walrus", "--since", "yesterday"])?.len() > 0 && h.hits(["walrus", "--until", "today"])?.len() > 0
+        assert h.hits(["walrus", "--until", "3w"])?.len() == 0
+        assert h.refused(["walrus", "--since", "soon"])?.contains("yesterday")
+    }? }
+}
+
+test "lines that are not there" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("the walrus sings"))?
+        assert h.refused(["show", "a", "9"])?.contains("has 1 lines")
+        assert h.refused(["show", "a", "two"])?.contains("not a line number") && h.refused(["raw", "a", "0"])?.contains("not a line number")
+        assert h.refused(["show", "nosuch"])?.contains("marrow list")
+        assert h.refused(["list", "--limit", "0"])?.contains("at least 1")
+    }? }
+}
+
+test "an empty list says how to go on" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("the walrus sings").replace("2026-12-01", "2020-12-01"))?
+        assert h.run(["list"])?.contains("--since 3m") && h.run(["list", "--since", "2021-01-01"])?.contains("other dates")
+    }? }
+}
+
+test "one of two accounts has no name" {
+    provide { Real } { at_home { mut h =>
+        let other = "${h.path}/other/-tmp-demo"
+        std.sys.Fs.make_dir_all(other)?
+        h.roots([("", "claude", std.path.parent(h.src)?), ("work", "claude", std.path.parent(other)?)])?
+        put(h.file(), said("the walrus sings", session: "sharedid"))?
+        put("$other/a.jsonl", said("the walrus dances", session: "sharedid"))?
+        let ids: Vec<str> = [x.id.clone() for x in h.hits(["walrus"])?]
+        ids.sort()
+        assert ids == ["/sharedid", "work/sharedid"]
+        assert h.run(["show", "/sharedid"])?.contains("sings") && h.run(["show", "work/sharedid"])?.contains("dances")
+        assert h.hits(["walrus", "--account", "work"])?.len() == 1
+        assert h.refused(["walrus", "--account", ""])?.contains("there are: work")
+    }? }
+}

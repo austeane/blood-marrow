@@ -1,5 +1,8 @@
 namespace marrow
 
+/// What the commands use of the machine.
+bundle Machine = { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock }
+
 /// Prints `s`. Transcripts can hold control codes, which a terminal would obey, so those are left out.
 priv fn say(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
     let out = std.bytes.Bytes.new()
@@ -176,7 +179,7 @@ priv fn name_failed(sum: Added, c: Catalog) needs { std.sys.Fs, std.sys.Stdio } 
 /// Reads new transcripts. When another run is already doing so, a quick refresh leaves it at that and
 /// the others wait.
 priv fn update(home: str, effort: Effort, copies: Copies) -> Option<(Added, Catalog)>
-    needs { std.sys.Host, std.os.Libc, Bulk, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged, marrow.Refused } {
+    needs { Machine, std.os.Libc, Bulk, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged, marrow.Refused } {
     make_home(home)?
     let lock = std.sys.Fs.open("$home/lock", .ReadWriteCreate)?
     defer std.sys.close_quiet(move lock)
@@ -210,7 +213,7 @@ priv fn update(home: str, effort: Effort, copies: Copies) -> Option<(Added, Cata
 
 /// Makes a new index out of an older one, or goes on with that when it was stopped halfway.
 priv fn upgrade(home: str)
-    needs { std.sys.Host, std.os.Libc, Bulk, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged, marrow.Refused } {
+    needs { Machine, std.os.Libc, Bulk, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged, marrow.Refused } {
     // A mistake in the settings comes up before anything is moved.
     let roots = load_roots(home)?
     let named = names_given(home)?
@@ -242,7 +245,7 @@ priv fn another(home: str, f: Foreign) -> str {
 
 /// The catalog as it is after reading what is new, unless another run is busy with that.
 priv fn current(home: str) -> Option<Catalog>
-    needs { std.sys.Host, std.os.Libc, Bulk, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged, marrow.Refused } {
+    needs { Machine, std.os.Libc, Bulk, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged, marrow.Refused } {
     match update(home, .Quick, Copies {})? { .Some(r) => .Some(r.1), .None => .None }
 }
 
@@ -324,7 +327,7 @@ priv fn close_all(move segs: Vec<Segment>) {
 priv fn own_session() -> str needs { std.sys.Env } { std.sys.Env.var("CLAUDE_CODE_SESSION_ID") ?? (std.sys.Env.var("CODEX_THREAD_ID") ?? "") }
 
 priv fn find(home: str, move have: Option<Catalog>, f: Find)
-    needs { std.sys.Host, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged, marrow.Refused } {
+    needs { Machine, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged, marrow.Refused } {
     let q = Query.new()
     if f.mine && f.commands { fail Refused { why: "--mine and --commands leave nothing together; use one" } }
     q.only = if f.mine { 'm' } else if f.commands { 'c' } else { 0 }
@@ -702,7 +705,7 @@ pub fn texts_of(segs: Vec<Segment>, at: u64) -> Vec<(u64, u64)> {
 }
 
 priv fn show(home: str, move have: Option<Catalog>, s: Show)
-    needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, Damaged, marrow.Refused } {
+    needs { Machine } fails { std.sys.IoError, std.Malformed, Damaged, marrow.Refused } {
     if s.what.len() == 0 { fail Refused { why: "say which session, by its id" } }
     let segs: Vec<Segment> = []
     defer close_all(move segs)
@@ -778,7 +781,7 @@ priv fn outline(s: Source, segs: Vec<Segment>, all: Vec<(u64, u64)>, mut u: Unpa
 /// Prints one line of the transcript itself. `have` is the catalog after a look at what changed, so a
 /// transcript that was replaced by another is not taken for the one that was indexed.
 priv fn raw(home: str, move have: Option<Catalog>, r: Raw)
-    needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, Damaged, marrow.Refused } {
+    needs { Machine } fails { std.sys.IoError, std.Malformed, Damaged, marrow.Refused } {
     let line = line_in(r.what)?
     let c = (move have) ?? Catalog.load(home)?
     let (_, at) = locate(c, r.what[0])?
@@ -838,7 +841,7 @@ priv fn until_when(d: str) -> u32 needs { std.sys.Clock } fails { marrow.Refused
     in_range(day_start(d)?.to_i64() + (if d.len() > 10 { 0 } else { 86_399 }))
 }
 
-priv fn list(home: str, c: Catalog, l: Listing) needs { std.sys.Host } fails { std.Malformed, std.sys.IoError, marrow.Refused } {
+priv fn list(home: str, c: Catalog, l: Listing) needs { Machine } fails { std.Malformed, std.sys.IoError, marrow.Refused } {
     if l.limit == 0 { fail Refused { why: "--limit must be at least 1" } }
     if c.sources.len() == 0 { fail no_transcripts(home)? }
     if l.account is .Some(a) { check_account(c, a)? }
@@ -871,7 +874,7 @@ priv fn list(home: str, c: Catalog, l: Listing) needs { std.sys.Host } fails { s
     say(out.to_str() ?? "")?
 }
 
-priv fn stats(home: str) needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
+priv fn stats(home: str) needs { Machine } fails { std.sys.IoError, std.Malformed } {
     let c = Catalog.load(home)?
     let texts: u64 = 0
     let bytes: u64 = 0
@@ -881,10 +884,10 @@ priv fn stats(home: str) needs { std.sys.Host } fails { std.sys.IoError, std.Mal
     say("${sessions(c).len()} sessions in ${c.sources.len() - gone} transcripts, $texts texts, ${bytes / 1_000_000} MB before packing, ${c.parts.len()} segments\n")?
 }
 
-priv fn run()
-    needs { std.sys.Host, std.os.Libc, Bulk, std.tasks.Tasks }
+/// Does what `args` ask.
+priv fn answer(args: Vec<str>)
+    needs { Machine, std.os.Libc, Bulk, std.tasks.Tasks }
     fails { std.sys.IoError, std.Malformed, Damaged, marrow.Refused, cli.Usage } {
-    let args = std.os.args()
     let home = marrow_home()
     if args.len() == 0 || args[0] == "help" { say(HELP)?; return }
     if args[0] == "--version" || args[0] == "-V" { say("marrow $VERSION\n")?; return }
@@ -924,14 +927,17 @@ priv fn run()
     find(home, current(home)?, f)?
 }
 
-pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, Bulk, std.tasks.PoolTasks } {
-        try { run()?; 0u8 } catch {
-            marrow.Refused { why } => { std.sys.Stdio.eprintln("marrow: $why"); 1u8 },
-            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("marrow: cannot read or write $path"); 1u8 },
-            std.Malformed { .. } => { std.sys.Stdio.eprintln("marrow: a stored file is damaged; run marrow index --fresh"); 2u8 },
-            cli.Usage { message, usage, code, kind } => cli.report(cli.Usage { message, usage, code, kind }),
-            Damaged {} => { std.sys.Stdio.eprintln("marrow: a stored text is damaged; run marrow index --fresh"); 2u8 },
-        }
+/// Does what `args` ask and says what went wrong. Gives the exit status.
+pub fn run(args: Vec<str>) -> u8 needs { Machine, std.os.Libc, Bulk, std.tasks.Tasks } {
+    try { answer(args)?; 0u8 } catch {
+        marrow.Refused { why } => { std.sys.Stdio.eprintln("marrow: $why"); 1u8 },
+        std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("marrow: cannot read or write $path"); 1u8 },
+        std.Malformed { .. } => { std.sys.Stdio.eprintln("marrow: a stored file is damaged; run marrow index --fresh"); 2u8 },
+        cli.Usage { message, usage, code, kind } => cli.report(cli.Usage { message, usage, code, kind }),
+        Damaged {} => { std.sys.Stdio.eprintln("marrow: a stored text is damaged; run marrow index --fresh"); 2u8 },
     }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, Bulk, std.tasks.PoolTasks } { run(std.os.args()) }
 }

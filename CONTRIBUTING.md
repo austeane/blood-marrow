@@ -13,10 +13,9 @@ You need [Blood](https://github.com/anomalyco/blood) 0.0.19 and Clang 16 or late
 ```bash
 blood check && blood lint && blood test
 blood build marrow.main -o ./marrow
-python3 tests/indexing.py          # runs ./marrow on made-up transcripts
 ```
 
-The tests make their own home folder and never read yours. To try your build by hand without touching your real index, set `MARROW_HOME` to an empty folder.
+The tests run the whole program on made-up transcripts. They make their own home folder and never read yours. To try your build by hand without touching your real index, set `MARROW_HOME` to an empty folder.
 
 ## Where things are
 

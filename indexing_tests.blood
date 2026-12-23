@@ -1,0 +1,593 @@
+/// Whether everything the agents write is in the index once, and nothing there is lost or out of date.
+namespace marrow
+
+test "unrelated folders survive" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("the walrus"))?
+        for name in ["sentinel", "s1", "store"] { std.sys.Fs.make_dir_all("${h.path}/$name")? }
+        h.run(["index"])?
+        add(h.file(), said("another line"))?
+        h.run(["index"])?
+        for name in ["sentinel", "s1", "store"] { assert std.sys.Fs.exists("${h.path}/$name")? }
+    }? }
+}
+
+test "a rewrite of the same length is read again" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("the walrus sings"))?
+        assert h.finds("walrus")?
+        tick()
+        put(h.file(), said("the badger sings"))?
+        assert h.finds("badger")? && !h.finds("walrus")?
+    }? }
+}
+
+test "a longer rewrite is read again" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("the walrus sings"))?
+        assert h.finds("walrus")?
+        put(h.file(), "${said("the badger sings")}${said("and the heron dances")}")?
+        assert h.finds("badger")? && h.finds("heron")? && !h.finds("walrus")?
+    }? }
+}
+
+test "a shorter rewrite is read again" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), "${said("the walrus sings")}${said("and the heron dances")}")?
+        assert h.finds("walrus")?
+        put(h.file(), said("the badger"))?
+        assert h.finds("badger")? && !h.finds("walrus")? && !h.finds("heron")?
+    }? }
+}
+
+test "a half written rewrite keeps the old text" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("the walrus sings"))?
+        h.run(["index"])?
+        put(h.file(), "{\"type\":\"user\",")?
+        h.run(["index"])?
+        assert h.finds("walrus")?
+        put(h.file(), said("the badger"))?
+        h.run(["index"])?
+        assert h.finds("badger")? && !h.finds("walrus")?
+    }? }
+}
+
+test "a change in the middle of a long file is noticed" {
+    provide { Real } { at_home { mut h =>
+        let (left, right) = (said("left ".repeat(1100)), said("right ".repeat(1100)))
+        put(h.file(), "$left${said("the walrus")}$right")?
+        assert h.finds("walrus")?
+        tick()
+        put(h.file(), "$left${said("the badger")}$right")?
+        assert h.finds("badger")? && !h.finds("walrus")?
+    }? }
+}
+
+test "only new lines are read after an append" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("the walrus sings"))?
+        h.run(["index"])?
+        add(h.file(), said("the badger sings"))?
+        assert h.run(["index"])?.starts_with("read 1 files, 1 lines (0 unreadable), kept 1 texts")
+        assert h.finds("badger")? && h.finds("walrus")?
+    }? }
+}
+
+test "an unfinished line waits" {
+    provide { Real } { at_home { mut h =>
+        let line = said("the badger sings")
+        put(h.file(), "${said("the walrus sings")}${line[..60]}")?
+        assert h.finds("walrus")? && !h.finds("badger")?
+        add(h.file(), line[60..])?
+        assert h.hits(["badger"])?.len() == 1
+    }? }
+}
+
+test "lines stay in order after many small runs" {
+    provide { Real } { at_home { mut h =>
+        let steps: Vec<str> = [(if n < 10 { "step0$n" } else { "step$n" }) for n in 0..14]
+        for s in steps {
+            add(h.file(), said("walrus $s"))?
+            h.run(["index"])?
+        }
+        let text = h.run(["show", "a", "--around", "1000"])?
+        let last: u64 = 0
+        for s in steps {
+            let at = text.find(s)?
+            assert at > last
+            last = at
+        }
+        for s in steps { assert h.finds(s)? }
+    }? }
+}
+
+test "a plain and a packed copy count once" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("the walrus sings"))?
+        pack(h.file())?
+        put(h.file(), said("the walrus sings"))?
+        assert h.run(["index"])?.starts_with("read 1 files")
+        assert h.run(["show", "a"])?.count("you: the walrus sings") == 1
+        std.sys.Fs.remove(h.file())?
+        assert h.finds("walrus")?
+        assert h.run(["show", "a"])?.count("you: the walrus sings") == 1
+    }? }
+}
+
+test "a packed file that grew is read once" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("the walrus sings"))?
+        pack(h.file())?
+        assert h.finds("walrus")?
+        put(h.file(), "${said("the walrus sings")}${said("the badger sings")}")?
+        pack(h.file())?
+        assert h.finds("badger")?
+        assert h.run(["show", "a"])?.count("you: the walrus sings") == 1
+    }? }
+}
+
+test "a packed file that was cut off is reported" {
+    provide { Real } { at_home { mut h =>
+        let text = ""
+        for n in 0..400 { text.push(said("walrus number $n")) }
+        put(h.file(), text)?
+        pack(h.file())?
+        let whole = std.sys.Fs.read("${h.file()}.zst")?
+        std.sys.Fs.write("${h.file()}.zst", whole.slice(0, whole.len() - 3))?
+        assert h.run(["index"])?.contains(" 1 files failed")
+        std.sys.Fs.write("${h.file()}.zst", whole)?
+        h.run(["index"])?
+        assert h.run(["show", "a", "--around", "1000"])?.count("walrus number 399") == 1
+    }? }
+}
+
+test "a rewrite that cannot be read keeps the old text" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("the walrus sings"))?
+        pack(h.file())?
+        assert h.finds("walrus")?
+        put(h.file(), said("the badger sings").repeat(300))?
+        pack(h.file())?
+        let whole = std.sys.Fs.read("${h.file()}.zst")?
+        std.sys.Fs.write("${h.file()}.zst", whole.slice(0, 9))?
+        assert h.finds("walrus")?
+    }? }
+}
+
+test "files of the same name in two accounts are both read" {
+    provide { Real } { at_home { mut h =>
+        let other = h.src.replace("/src/", "/src2/")
+        std.sys.Fs.make_dir_all(other)?
+        h.roots([("me", "claude", std.path.parent(h.src)?), ("work", "claude", std.path.parent(other)?)])?
+        put(h.file(), said("the walrus sings"))?
+        put("$other/a.jsonl", said("the badger sings"))?
+        assert h.finds("walrus")? && h.finds("badger")?
+    }? }
+}
+
+test "searches while others read new files never fail" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("base"), said("the walrus sings", session: "base"))?
+        h.run(["index"])?
+        assert !h.adds_and_searches().contains(false)
+        h.run(["index"])?
+        for n in [100u64, 250, 399] {
+            let found = h.hits(["\"walrus $n\""])?
+            assert found.len() == 1 && found[0].session == "n$n"
+        }
+    }? }
+}
+
+/// Adds 300 transcripts, many at once, and says of each whether a search right after it went well.
+/// Every search has its own files, locks and output, as if it were a separate run.
+fn Home.adds_and_searches(h: Home) -> Vec<bool> needs { Outside } {
+    let each: Vec<u64> = [n for n in 100..400]
+    std.tasks.par_map_dynamic(each, 1) { n =>
+        try {
+            put(h.file("n$n"), said("walrus $n", session: "n$n"))?
+            let r = h.ran(["walrus", "--json"])?
+            r.code == 0 && r.out.starts_with("[{")
+        } catch { std.sys.IoError { .. } => false, std.Malformed { .. } => false }
+    }
+}
+
+test "a damaged segment is repaired and the rest kept" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("gone"), said("the walrus sings", session: "gone"))?
+        h.run(["index"])?
+        std.sys.Fs.remove(h.file("gone"))?
+        let kept = h.segments()?
+        put(h.file("here"), said("the badger sings", session: "here"))?
+        h.run(["index"])?
+        let new = h.segments()?.filter { p => !kept.contains(p) }
+        assert new.len() == 1
+        let whole = std.sys.Fs.read(new[0])?
+        std.sys.Fs.write(new[0], whole.slice(0, 40))?
+        assert h.finds("badger")? && h.finds("walrus")?
+        let all = h.segments()?
+        std.sys.Fs.remove(all[all.len() - 1])?
+        assert h.finds("badger")?
+        assert h.run(["show", "here"])?.count("you: the badger sings") == 1
+    }? }
+}
+
+test "any changed byte in the index is noticed" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("the walrus sings"))?
+        h.run(["index"])?
+        for from_end in [1u64, 20, 70, 0] {
+            let all = h.segments()?
+            assert all.len() == 1
+            let d = std.sys.Fs.read(all[0])?
+            // The last round changes a byte near the start.
+            let at = if from_end > 0 { d.len() - from_end } else { 3 }
+            d[at] = d[at] ^ 1
+            std.sys.Fs.write(all[0], d)?
+            h.run(["index"])?
+            assert h.finds("walrus")?
+        }
+    }? }
+}
+
+test "reading everything again keeps the text of deleted files" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("gone"), said("the walrus sings", session: "gone"))?
+        put(h.file("here"), said("the badger sings", session: "here"))?
+        h.run(["index"])?
+        std.sys.Fs.remove(h.file("gone"))?
+        h.run(["index", "--fresh"])?
+        assert h.run(["show", "gone"])?.count("you: the walrus sings") == 1
+        assert h.run(["show", "here"])?.count("you: the badger sings") == 1
+    }? }
+}
+
+test "reading everything again leaves no old copies" {
+    provide { Real } { at_home { mut h =>
+        let text = ""
+        for n in 0..3000 { text.push(said("walrus $n ${n * 7919} ${n * 104_729}")) }
+        put(h.file(), text)?
+        h.run(["index"])?
+        let size = bytes_in(h.segments()?)?
+        for _ in 0..3 { h.run(["index", "--fresh"])? }
+        assert bytes_in(h.segments()?)? * 10 < size * 12
+    }? }
+}
+
+fn bytes_in(files: Vec<str>) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let sum: u64 = 0
+    for f in files { sum += std.sys.Fs.stat(f)?.len }
+    sum
+}
+
+test "an index of another version is left alone" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("the walrus sings"))?
+        h.run(["index"])?
+        let catalog = "${h.path}/catalog"
+        let text = std.sys.Fs.read_text(catalog)?
+        let kept = h.segments()?
+        put(catalog, "marrow 999\n${text[text.find("\n")? + 1..]}")?
+        let why = h.refused(["walrus"])?
+        assert why.contains("newer version") && why.contains("marrow index --fresh")
+        assert h.segments()? == kept
+        put(catalog, text)?
+        assert h.finds("walrus")?
+    }? }
+}
+
+/// Makes the Claude folder one inside the home folder, as it is outside tests.
+fn Home.move_in(mut h: Home) needs { std.sys.Fs } fails { std.sys.IoError } {
+    h.src = "${h.path}/src/-tmp-demo"
+    std.sys.Fs.make_dir_all(h.src)?
+    h.roots([("me", "claude", "${h.path}/src")])?
+}
+
+@derive(Copy)
+struct Copied { at: i64 = 1_700_000_000, packed: bool = false }
+
+/// Puts a copy of a transcript, last changed at second `at`, where an unpacked archive would have it.
+fn Home.archive(h: Home, name: str, text: str, how: Copied = Copied {}) -> str
+    needs { std.sys.Fs } fails { std.sys.IoError, std.compress.zstd.EncodeError } {
+    let folder = "${h.path}/unpacked/src/-tmp-demo"
+    std.sys.Fs.make_dir_all(folder)?
+    let path = "$folder/$name.jsonl"
+    put(path, text)?
+    if how.packed {
+        pack(path)?
+        path.push(".zst")
+    }
+    date(path, how.at)?
+    "${h.path}/unpacked"
+}
+
+fn date(path: str, at: i64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let t = std.sys.FileTime.At { value: std.time.Timestamp { ns: at * 1_000_000_000 } }
+    std.sys.Fs.set_times(path, t, t)?
+}
+
+test "an import adds only what is missing" {
+    provide { Real } { at_home { mut h =>
+        h.move_in()?
+        put(h.file("here"), said("the walrus sings", session: "here"))?
+        h.run(["index"])?
+        h.archive("here", said("the walrus sings", session: "here"))?
+        let copies = h.archive("old", said("the badger sings", session: "old"), packed: true)?
+        assert h.run(["import", copies.clone()])?.contains("2 transcripts, 1 of them new")
+        assert h.run(["import", copies])?.contains("2 transcripts, 0 of them new")
+        assert h.hits(["badger"])?[0].path == "${h.file("old")}.zst"
+        assert h.run(["show", "here"])?.count("you: the walrus sings") == 1
+        assert h.run(["show", "old"])?.count("you: the badger sings") == 1
+        put(h.file("old"), "${said("the badger sings", session: "old")}${said("a heron too", session: "old")}")?
+        assert h.finds("heron")?
+        assert h.run(["show", "old"])?.count("you: the badger sings") == 1
+    }? }
+}
+
+test "an import takes the newer state of a deleted file" {
+    provide { Real } { at_home { mut h =>
+        h.move_in()?
+        let one = said("the badger sings", session: "old")
+        let both = "$one${said("a heron too", session: "old")}"
+        assert h.run(["import", h.archive("old", one, at: 1000)?])?.contains("1 of them new")
+        assert h.run(["import", h.archive("old", both, at: 2000)?])?.contains("1 of them new")
+        assert h.run(["import", h.archive("old", one, at: 1500)?])?.contains("0 of them new")
+        let out = h.run(["show", "old"])?
+        assert out.count("you: the badger sings") == 1 && out.count("you: a heron too") == 1
+    }? }
+}
+
+test "an import brings back text that a damaged segment lost" {
+    provide { Real } { at_home { mut h =>
+        h.move_in()?
+        put(h.file("here"), said("the walrus sings", session: "here"))?
+        h.run(["index"])?
+        let copies = h.archive("old", said("the badger sings", session: "old"))?
+        h.run(["import", copies.clone()])?
+        for p in h.segments()? { std.sys.Fs.remove(p)? }
+        assert h.finds("walrus")? && !h.finds("badger")?
+        h.run(["import", copies])?
+        assert h.finds("badger")?
+        assert h.run(["show", "old"])?.count("you: the badger sings") == 1
+    }? }
+}
+
+test "every transcript is listed as a file" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("a"), said("the walrus sings"))?
+        put(h.file("b"), said("the badger sings", session: "b"))?
+        let paths: Vec<str> = []
+        for line in h.run(["files"])?.lines() {
+            let r = std.json.decode<FileRow>(line)?
+            let s = std.sys.Fs.stat(r.path)?
+            assert r.complete && r.size == s.len && r.modified == s.modified.ns
+            paths.push(r.path)
+        }
+        paths.sort()
+        assert paths == [h.file("a"), h.file("b")]
+    }? }
+}
+
+test "a new folder inside a quiet one is noticed" {
+    provide { Real } { at_home { mut h =>
+        let quiet = "${h.src}/quiet"
+        std.sys.Fs.make_dir_all(quiet)?
+        put(h.file(), said("the walrus sings"))?
+        date(quiet, 1)?
+        h.run(["index"])?
+        h.run(["index"])?
+        std.sys.Fs.make_dir_all("$quiet/subagents")?
+        put("$quiet/subagents/agent-x.jsonl", said("the badger sings"))?
+        assert h.finds("badger")?
+    }? }
+}
+
+test "a folder that cannot be read is reported" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("the walrus sings"))?
+        std.sys.Fs.make_dir_all("${h.src}/shut")?
+        put("${h.src}/shut/x.jsonl", said("the badger sings"))?
+        assert h.finds("badger")?
+        allow("0", "${h.src}/shut")?
+        let r = h.ran(["badger"])?
+        allow("700", "${h.src}/shut")?
+        assert r.err.contains("could not read ${h.src}/shut,") && r.out.contains("badger")
+    }? }
+}
+
+/// Sets who may open the file or folder at `path`.
+fn allow(mode: str, path: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let _ = std.sys.Process.run(std.sys.Command { args: [mode.clone(), path.clone()], ..std.sys.command("/bin/chmod") })?
+}
+
+test "many folders are all read" {
+    provide { Real } { at_home { mut h =>
+        for n in 0..150 {
+            let folder = "${h.src}/p$n"
+            std.sys.Fs.make_dir_all("$folder/subagents")?
+            put("$folder/s$n.jsonl", said("walrus number$n", session: "s$n"))?
+            put("$folder/subagents/agent-$n.jsonl", said("badger number$n", session: "s$n"))?
+        }
+        assert h.run(["index"])?.contains(" 300 files")
+        add("${h.src}/p77/subagents/agent-77.jsonl", said("late heron", session: "s77"))?
+        assert h.run(["index"])?.contains(" 1 files")
+        assert h.finds("heron")?
+    }? }
+}
+
+test "an index of another version is set aside when asked" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("a"), said("the walrus sings"))?
+        put(h.file("b"), said("the badger sings", session: "b"))?
+        h.run(["index"])?
+        let catalog = "${h.path}/catalog"
+        let text = std.sys.Fs.read_text(catalog)?
+        let kept = names_in("${h.path}/segments")?
+        std.sys.Fs.remove(h.file("b"))?
+        put(catalog, "marrow 3\n${text[text.find("\n")? + 1..]}")?
+        assert h.refused(["walrus"])?.contains("1 of its transcripts are gone")
+        h.run(["index", "--fresh"])?
+        assert h.finds("walrus")? && !h.finds("badger")?
+        let old = "${h.path}/old-3"
+        assert names_in("$old/segments")? == kept
+        assert std.sys.Fs.exists("$old/roots")? && std.sys.Fs.exists("${h.path}/roots")?
+        // The version that made it can still search it there.
+        put("$old/catalog", text)?
+        h.env = [("MARROW_HOME", old)]
+        assert h.hits(["badger"])?.len() == 1
+    }? }
+}
+
+fn names_in(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = [e.name.clone() for e in std.sys.Fs.list(folder)?]
+    out.sort()
+    out
+}
+
+// This has to hold in every later version, whichever way that stores its own index.
+test "an index of format 6 can be searched" {
+    provide { Real } { at_home { mut h =>
+        put_format_6(h.path)?
+        put(h.file(), said("the walrus sings"))?
+        assert h.hits(["walrus"])?.len() == 2
+        let old = h.hits(["marmot"])?
+        assert old.len() == 1 && old[0].session == "6a6a6a6a-1"
+        assert h.run(["show", "6a6a6a6a", "1"])?.contains("marmot sleeps") && h.run(["marmot", "--mine"])?.contains("marmot")
+        assert h.run(["walrus", "badger", "--session", "6a6a6a6a"])?.contains("badger digs")
+    }? }
+}
+
+test "an older index is carried over" {
+    provide { Real } { at_home { mut h =>
+        for (name, id) in [("a", "aaaaaaaa"), ("b", "bbbbbbbb"), ("c", "cccccccc")] {
+            put(h.file(name), said("the walrus sings number$name", session: id.clone()))?
+        }
+        h.run(["index"])?
+        put_format_6("${h.path}/upgrading-2")?
+        std.sys.Fs.make_dir_all("${h.path}/upgrading-1")?
+        for name in ["segments", "catalog"] { std.sys.Fs.rename("${h.path}/$name", "${h.path}/upgrading-1/$name")? }
+        std.sys.Fs.remove(h.file("b"))?
+        allow("0", h.file("c"))?
+        put(h.file("a"), said("the heron came", session: "aaaaaaaa"))?
+        let r = h.ran(["walrus", "--json"])?
+        assert r.err.contains("new way") && r.err.contains("of 2 transcripts")
+        let ids: Vec<str> = [x.session.clone() for x in std.json.decode<Vec<Hit>>(r.out)?]
+        ids.sort()
+        assert ids == ["6a6a6a6a-1", "bbbbbbbb", "cccccccc"]
+        assert !names_in(h.path)?.any { n => n.starts_with("upgrading") || n.starts_with("old") }
+        assert h.ran(["walrus"])?.err == ""
+        assert h.hits(["heron"])?.len() == 1 && h.run(["files"])?.lines().len() == 5
+        allow("600", h.file("c"))?
+        assert h.run(["index"])?.starts_with("read 1 files")
+        h.run(["index", "--fresh"])?
+        assert h.hits(["walrus"])?.len() == 3 && h.hits(["numberc"])?.len() == 1
+    }? }
+}
+
+test "a damaged older index is kept" {
+    provide { Real } { at_home { mut h =>
+        put_format_6("${h.path}/upgrading-1")?
+        put(h.file(), said("the walrus sings"))?
+        let part = "${h.path}/upgrading-1/segments/0w0-0"
+        let d = std.sys.Fs.read(part)?
+        d[9] = d[9] ^ 1
+        std.sys.Fs.write(part, d)?
+        assert h.hits(["walrus"])?.len() == 1
+        assert std.sys.Fs.exists("${h.path}/old-6/catalog")? && h.hits(["walrus"])?.len() == 1
+    }? }
+}
+
+test "a mistake in the roots file leaves an older index where it is" {
+    provide { Real } { at_home { mut h =>
+        put_format_6("${h.path}/upgrading-1")?
+        h.roots([("me", "cursor", h.src.clone())])?
+        h.refused(["walrus"])?
+        assert std.sys.Fs.exists("${h.path}/upgrading-1/catalog")?
+    }? }
+}
+
+test "a search while the first index is being made says to try again" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("the walrus sings"))?
+        assert h.run_locked_out(["walrus"])?.contains("try again")
+        assert h.finds("walrus")?
+    }? }
+}
+
+/// What marrow says to `args` while another run is reading transcripts.
+fn Home.run_locked_out(h: Home, args: Vec<str>) -> str needs { Outside, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
+    let lock = std.sys.Fs.open("${h.path}/lock", .ReadWriteCreate)?
+    defer std.sys.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .Exclusive)?
+    h.refused(args)?
+}
+
+test "mistakes in the roots file stop the command" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("the walrus sings"))?
+        h.roots([("me", "claude", h.src.clone()), ("me", "cursor", h.src.clone())])?
+        assert h.refused(["walrus"])?.contains("roots, line 2")
+    }? }
+}
+
+test "files with odd names are read once" {
+    provide { Real } { at_home { mut h =>
+        for (name, id) in [("a\nb", "aaaaaaaa"), ("c\td", "cccccccc"), ("e\\nf", "eeeeeeee")] {
+            put(h.file(name), said("the walrus sings", session: id.clone()))?
+        }
+        h.run(["index"])?
+        assert h.run(["index"])?.contains(" 0 files") && h.hits(["walrus"])?.len() == 3
+        assert h.run(["raw", "aaaaaaaa", "1"])?.contains("walrus")
+    }? }
+}
+
+test "a file name that is not text is reported" {
+    // The file systems of a Mac refuse such names.
+    if std.os.macos() { return }
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("the walrus sings"))?
+        let path = std.bytes.Bytes.new()
+        path.push_str("${h.src}/x")
+        path.push_byte(0xff)
+        path.push_str(".jsonl")
+        std.sys.Fs.write_atomic_os(std.path.OsPath.from_bytes(path), said("the badger sings"))?
+        let r = h.ran(["walrus"])?
+        assert r.err.contains("not UTF-8") && r.out.contains("walrus")
+    }? }
+}
+
+test "files that cannot be read are named" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("the walrus sings"))?
+        std.sys.Fs.write("${h.file("b")}.zst", [0x28, 0xb5, 0x2f, 0xfd, 1, 2, 3])?
+        assert h.ran(["index"])?.err.contains("b.jsonl.zst: it is damaged")
+    }? }
+}
+
+test "naming an account later keeps its transcripts" {
+    provide { Real } { at_home { mut h =>
+        let folder = std.path.parent(h.src)?
+        h.roots([("", "claude", folder.clone())])?
+        put(h.file(), said("the walrus sings"))?
+        put(h.file("b"), said("the badger sings", session: "b"))?
+        assert h.refused(["walrus", "--account", "me"])?.contains("no account has a name yet")
+        std.sys.Fs.remove(h.file("b"))?
+        h.roots([("me", "claude", folder)])?
+        assert h.run(["index"])?.contains(" 0 files")
+        for word in ["walrus", "badger"] { assert h.hits([word.clone(), "--account", "me"])?.len() == 1 }
+    }? }
+}
+
+test "a second folder by way of a link is the same one" {
+    provide { Real } { at_home { mut h =>
+        std.sys.Fs.remove("${h.path}/roots")?
+        for folder in [".claude/projects/x", "other", "own/projects/x"] { std.sys.Fs.make_dir_all("${h.path}/$folder")? }
+        std.os.symlink("${h.path}/.claude/projects", "${h.path}/other/projects")?
+        put("${h.path}/.claude/projects/x/a.jsonl", said("the walrus sings"))?
+        put("${h.path}/own/projects/x/b.jsonl", said("the badger sings", session: "b"))?
+        for (folder, count) in [("other", 1u64), ("own/", 2)] {
+            h.env = [("CLAUDE_CONFIG_DIR", "${h.path}/$folder")]
+            assert h.run(["files"])?.lines().len() == count
+        }
+    }? }
+}

@@ -36,7 +36,7 @@ jobs:
         run: |
           [ -n "$BLOOD_CPU" ] || unset BLOOD_CPU
           blood build marrow.main ${TARGET:+--target "$TARGET"} -o ./marrow
-      - run: python3 tests/indexing.py
+      - run: sh .github/try.sh
       - name: Pack
         env:
           NAME: ${{ matrix.name }}
