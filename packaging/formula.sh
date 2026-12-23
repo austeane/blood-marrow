@@ -25,8 +25,10 @@ class BloodMarrow < Formula
   on_macos do
     depends_on arch: :arm64
     depends_on macos: :sequoia
-    url "$at-macos-arm64.tar.gz"
-    sha256 "$mac"
+    on_arm do
+      url "$at-macos-arm64.tar.gz"
+      sha256 "$mac"
+    end
   end
 
   on_linux do
