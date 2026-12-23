@@ -3,14 +3,24 @@
 set -eu
 version=$1 repo=$2 sums=$3
 sum() { grep " marrow-$version-$1.tar.gz\$" "$sums" | cut -d' ' -f1 | grep -E '^[0-9a-f]{64}$'; }
+bottle() { grep " blood-marrow-$version.$1.bottle.tar.gz\$" "$sums" | cut -d' ' -f1 | grep -E '^[0-9a-f]{64}$'; }
 mac=$(sum macos-arm64) x64=$(sum linux-x86_64) arm=$(sum linux-arm64)
-at=https://github.com/$repo/releases/download/v$version/marrow-$version
+mac_bottle=$(bottle arm64_sequoia) x64_bottle=$(bottle x86_64_linux) arm_bottle=$(bottle arm64_linux)
+releases=https://github.com/$repo/releases/download/v$version
+at=$releases/marrow-$version
 cat <<EOF
 class BloodMarrow < Formula
   desc "Search your past coding-agent sessions, made for agents to use"
   homepage "https://github.com/$repo"
   version "$version"
   license "MIT"
+
+  bottle do
+    root_url "$releases"
+    sha256 cellar: :any_skip_relocation, arm64_sequoia: "$mac_bottle"
+    sha256 cellar: :any_skip_relocation, arm64_linux:   "$arm_bottle"
+    sha256 cellar: :any_skip_relocation, x86_64_linux:  "$x64_bottle"
+  end
 
   on_macos do
     depends_on arch: :arm64
