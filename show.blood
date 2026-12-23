@@ -41,7 +41,7 @@ pub fn compact_heading(c: Catalog, sources: Vec<u64>, twin: bool, mut out: std.b
     let multi = from > 0 && to > from && !last_w.starts_with(from_d)
     out.push_str("${if twin { "${s.account}/" } else { "" }}${short(s.session, s.agent is .Codex)} ")
     let title = title_of(c, sources)
-    if title.len() > 0 { out.push_str(title) } else { put_flat(std.bytes.of_str(s.first), 80, mut out) }
+    if title.len() > 0 { out.push_str(title) } else { put_flat(std.bytes.of_str(asked_first(s)), 80, mut out) }
     out.push_str(" (${project_of(s.cwd)}, ${agent_name(s)}, ")
     if multi { out.push_str("$from_d-$last_w") } else { out.push_str(last_w) }
     if sources.len() > 1 { out.push_str(", ${sources.len() - 1} sub") }
@@ -70,6 +70,18 @@ pub fn title_of(c: Catalog, sources: Vec<u64>) -> str {
     if own.len() > 0 { return own }
     for i in sources { if c.sources[i].part && c.sources[i].title.len() > 0 { return c.sources[i].title.clone() } }
     ""
+}
+
+/// The first request of a session, without the pictures that Codex puts before it.
+pub fn asked_first(s: Source) -> str {
+    let from: u64 = 0
+    while s.first[from..s.first.len()].starts_with("<image ") {
+        let end = s.first.find_from("</image>", from) ?? s.first.len()
+        if end == s.first.len() { break }
+        from = end + 8
+        while from < s.first.len() && s.first.byte(from) == ' ' { from += 1 }
+    }
+    if from < s.first.len() { s.first[from..s.first.len()].clone() } else { s.first.clone() }
 }
 
 /// The id in the name of the file that holds `s`. The files of agy all have one name.
@@ -132,7 +144,7 @@ pub fn heading(c: Catalog, sources: Vec<u64>, twin: bool, mut out: std.bytes.Byt
     }
     out.push_str("${if twin { "${s.account}/" } else { "" }}${short(s.session, s.agent is .Codex)}  ")
     let title = title_of(c, sources)
-    if title.len() > 0 { out.push_str(title) } else { put_flat(std.bytes.of_str(s.first), 90, mut out) }
+    if title.len() > 0 { out.push_str(title) } else { put_flat(std.bytes.of_str(asked_first(s)), 90, mut out) }
     out.push_str("\n   ${project_of(s.cwd)} · ${agent_name(s)} · ${when(from)}")
     if to > from && when_day(to) == when_day(from) { let w = when(to); out.push_str(" to ${w[w.len() - 5..w.len()]}") }
     else if to > from { out.push_str(" to ${when(to)}") }

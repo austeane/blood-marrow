@@ -330,3 +330,12 @@ test "an id that fits several sessions lists them" {
         assert why.contains("\n  me/abcd1111  count the walrus\n") && why.contains("\n  me/abcd2222  feed the heron\n")
     }? }
 }
+
+test "a heading shows the request and not the pictures before it" {
+    let s = Source { path: "/a", first: "<image name=[Image #1] path=\"/tmp/a.png\"> </image> <image name=[Image #2] path=\"/tmp/b.png\"> </image> count the walrus" }
+    assert asked_first(s) == "count the walrus"
+    s.first = "<image name=[Image #1] path=\"/tmp/a.png\"> </image>"
+    assert asked_first(s) == s.first
+    s.first = "<image tags in the page are broken"
+    assert asked_first(s) == s.first
+}

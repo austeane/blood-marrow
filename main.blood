@@ -828,7 +828,7 @@ priv fn locate(mut c: Catalog, id: str) -> (Vec<u64>, u64) fails { marrow.Refuse
         for k in 0..std.num.min(all.len(), 5u64) {
             let s = c.sources[lead(c, all[k])].clone()
             let name = std.bytes.Bytes.new()
-            put_flat(std.bytes.of_str(if s.title.len() > 0 { s.title } else { s.first }), 60, mut name)
+            put_flat(std.bytes.of_str(if s.title.len() > 0 { s.title } else { asked_first(s) }), 60, mut name)
             which = "$which\n  ${if s.account.len() > 0 { "${s.account}/" } else { "" }}${s.session}  ${name.to_str() ?? ""}"
         }
         fail Refused { why: "${all.len()} sessions have an id with $id. Write more of the one you mean:$which${if all.len() > 5 { "\n  ..." } else { "" }}" }
