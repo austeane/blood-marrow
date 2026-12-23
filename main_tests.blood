@@ -8,9 +8,9 @@ test "an argument with a space in it is exact text, unless it is the only one" {
 
 test "a roots file is read line by line" {
     let top = if std.os.windows() { "C:" } else { "" }
-    let r = roots_in("# mine\n\nhome\tclaude\t~/a/\n\tcodex\t$top/b\n", "roots", "/home/sam")?
+    let r = roots_in("# mine\n\nhome\tclaude\t~/a/\n\tcodex\t$top/b\n", "roots", "$top/home/sam")?
     assert r.len() == 2
-    assert r[0].account == "home" && r[0].path == "/home/sam/a"
+    assert r[0].account == "home" && r[0].path == "$top/home/sam/a"
     assert r[1].account == "" && r[1].path == "$top/b" && r[1].agent is .Codex
 }
 

@@ -50,6 +50,21 @@ try {
     $out = (cmd /d /c "`"$marrow`" walrus > `"$top\cmd.txt`" & type `"$top\cmd.txt`"") -join "`n"
     Check 'cmd' ([IO.File]::ReadAllText("$top\cmd.txt", $utf8).Contains($cafe)) $out
 
+    # In a window of its own with the old code page of DOS, reading back what stands on the screen.
+    $script = @"
+`$null = chcp 437
+& '$marrow' walrus sings
+`$ui = `$Host.UI.RawUI
+`$all = New-Object System.Management.Automation.Host.Rectangle 0, 0, (`$ui.BufferSize.Width - 1), `$ui.CursorPosition.Y
+`$cells = `$ui.GetBufferContents(`$all)
+`$text = -join (`$cells | ForEach-Object { `$_.Character })
+[IO.File]::WriteAllText('$top\screen.txt', `$text)
+"@
+    [IO.File]::WriteAllText("$top\screen.ps1", $script, (New-Object System.Text.UTF8Encoding $true))
+    Start-Process powershell.exe '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$top\screen.ps1`"" -WindowStyle Hidden -Wait
+    $out = if (Test-Path "$top\screen.txt") { [IO.File]::ReadAllText("$top\screen.txt") } else { 'nothing came back' }
+    Check 'a console shows letters outside ASCII' ($out.Contains("caf$([char]0xe9)") -and $out.Contains([string][char]0x732b)) $out
+
     # While an agent has its transcript open for writing.
     $open = [IO.File]::Open("$me\.claude\projects\C--Users-sam-code-shop\a.jsonl", 'Append', 'Write', 'ReadWrite')
     $bytes = $utf8.GetBytes((Line 'aaaaaaaa-1' 'C:\Users\sam\code\shop' 'giraffes hum') + "`n")
