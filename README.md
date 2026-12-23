@@ -68,6 +68,7 @@ marrow webhook retry policy payment failed backoff   # find sessions; 6 to 12 wo
 marrow page wording headings tone --mine             # only what you typed
 marrow docker volumes prune disk full --commands     # only commands and other tool calls
 marrow show 1f0c9a52                                 # each request in a session and its answer
+marrow show 1f0c9a52 cookie login                    # the same, with what fits these words first
 marrow list --project shop --since 3w                # recent sessions
 ```
 

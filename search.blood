@@ -817,3 +817,35 @@ pub fn passage(d: [u8], q: Query, width: u64) -> str {
     put_window(d, from, width, true, mut out)
     out.to_str() ?? ""
 }
+
+/// Appends a long text keeping its head, the region around the best match for `q`, and its tail.
+pub fn put_focused(d: [u8], q: Query, head: u64, mid_w: u64, tail: u64, mut out: std.bytes.Bytes) {
+    if d.len() <= head + mid_w + tail + 64 { out.push_bytes(d); return }
+    let at = d.len()
+    for e in q.exact { let p = find_fold(d, std.bytes.of_str(e)); if p < at { at = p } }
+    if at == d.len() {
+        let (spots, weights) = display_spots(d, q)
+        let (pos, _) = best_window(spots, weights, mid_w * 3 / 4, 0, 0)
+        if pos < d.len() { at = pos }
+    }
+    if at >= d.len() { put_ends(d, head + mid_w / 2, tail, mut out); return }
+    let mid_lo = clear_cut(d, opening(d, at, mid_w / 5), false)
+    let mid_hi = clear_cut(d, std.num.min(d.len(), mid_lo + mid_w), false)
+    if mid_lo <= head + 64 { put_ends(d, std.num.max(head, mid_hi), tail, mut out); return }
+    if mid_hi + tail + 64 >= d.len() { put_ends(d, head, std.num.max(tail, d.len() - mid_lo), mut out); return }
+    out.push_bytes(d[0..clear_cut(d, head, false)])
+    out.push_str("\n[... skipped to match ...]\n")
+    out.push_bytes(d[mid_lo..mid_hi])
+    out.push_str("\n[... ${d.len()} bytes]\n")
+    out.push_bytes(d[clear_cut(d, d.len() - tail, true)..d.len()])
+}
+
+/// How strongly a single text matches `q` (for surfacing relevant turns inside `marrow show ID WORDS...`).
+pub fn focus_score(d: [u8], q: Query, which: Map<u64, u64>) -> f64 {
+    let mask = held_in(d, which)
+    let score: f64 = 0.0
+    for t in 0..q.words.len() { if mask & (1 << (t & 63)) != 0 { score += 0.5 + 0.15 * std.num.min(10u64, q.words[t].len()).to_f64() } }
+    for e in q.exact { if find_fold(d, std.bytes.of_str(e)) < d.len() { score += 3.0 } }
+    for n in q.names { if find_fold(d, std.bytes.of_str(n)) < d.len() { score += 1.5 } }
+    score
+}

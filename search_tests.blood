@@ -61,3 +61,13 @@ test "the words a title holds are found in any form" {
     assert held_in("Webhook retrying", which) == 3
     assert held_in("a Backoff", which) == 4 && held_in("nothing", which) == 0
 }
+
+test "a focused long text keeps head, match in the middle, and tail" {
+    let q = Query.new()
+    q.ask("needle beacon")
+    let big = "HEAD_MARK ${"filler ".repeat(400)}\nTHE_NEEDLE_BEACON_ANSWER\n${"filler ".repeat(400)}TAIL_MARK"
+    let out = std.bytes.Bytes.new()
+    put_focused(std.bytes.of_str(big), q, 200, 400, 200, mut out)
+    let s = out.to_str()?
+    assert s.contains("HEAD_MARK") && s.contains("THE_NEEDLE_BEACON_ANSWER") && s.contains("TAIL_MARK") && s.len() < 1200
+}
