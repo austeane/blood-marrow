@@ -423,21 +423,6 @@ pub fn merge_group(parts: Vec<Part>, dead: Vec<bool>, home: str, name: str, para
     let done_segs = std.mem.replace(mut segs, [])
     close_segs(move done_segs)
 
-    let docs = out_store.len()
-    out_store.push_bytes(out_docs)
-    let runs = out_store.len()
-    out_store.push_bytes(out_runs)
-    let at_dict = out_store.len()
-    out_store.push_bytes(out_dict)
-    let at_sparse = out_store.len()
-    out_store.push_bytes(out_sparse)
-    let blocks = out_store.len()
-    out_store.push_bytes(out_blocks)
-    let at_post = out_store.len()
-    out_store.push_bytes(out_post)
-    for x in [docs, runs, at_dict, at_sparse, blocks, at_post] { out_store.push_u64_le(x) }
-    out_store.push_u64_le(std.hash.wyhash(out_store, 0))
-    out_store.push_u64_le(out_store.len() + 8)
-    std.sys.Fs.write_atomic("$home/$SEGMENTS/$name", out_store)?
-    .Some(Part { name: name.clone(), count: out_count, text: out_text, size: out_store.len() })
+    let size = write_segment("$home/$SEGMENTS/$name", mut out_store, out_docs, out_runs, out_dict, out_sparse, out_blocks, out_post)?
+    .Some(Part { name: name.clone(), count: out_count, text: out_text, size })
 }

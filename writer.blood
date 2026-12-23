@@ -258,22 +258,29 @@ pub fn Writer.finish(mut w: Writer, path: str) -> u64 needs { std.sys.Fs } fails
         put_varint(mut dict, (starts[t + 1] - starts[t]).to_u64())
         put_varint(mut dict, post.len() - from)
     }
-    // The packed texts are already at the front of the file; the tables follow.
-    let docs = w.store.len()
-    w.store.push_bytes(w.docs)
-    let runs = w.store.len()
-    w.store.push_bytes(w.runs)
-    let at_dict = w.store.len()
-    w.store.push_bytes(dict)
-    let at_sparse = w.store.len()
-    w.store.push_bytes(sparse)
-    let blocks = w.store.len()
-    w.store.push_bytes(w.blocks)
-    let at_post = w.store.len()
-    w.store.push_bytes(post)
-    for x in [docs, runs, at_dict, at_sparse, blocks, at_post] { w.store.push_u64_le(x) }
-    w.store.push_u64_le(std.hash.wyhash(w.store, 0))
-    w.store.push_u64_le(w.store.len() + 8)
-    std.sys.Fs.write_atomic(path, w.store)?
-    w.store.len()
+    write_segment(path, mut w.store, w.docs, w.runs, dict, sparse, w.blocks, post)?
+}
+
+/// Writes a segment to `path` and gives its size: `store`, which has the packed texts, then the tables in the
+/// order of these arguments, and the footer.
+fn write_segment(path: str, mut store: std.bytes.Bytes, docs: [u8], runs: [u8], dict: [u8], sparse: [u8], blocks: [u8], post: [u8]) -> u64
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let foot = std.bytes.Bytes.with_capacity(FOOTER)
+    foot.push_u64_le(store.len())
+    store.push_bytes(docs)
+    foot.push_u64_le(store.len())
+    store.push_bytes(runs)
+    foot.push_u64_le(store.len())
+    store.push_bytes(dict)
+    foot.push_u64_le(store.len())
+    store.push_bytes(sparse)
+    foot.push_u64_le(store.len())
+    store.push_bytes(blocks)
+    foot.push_u64_le(store.len())
+    store.push_bytes(post)
+    store.push_bytes(foot)
+    store.push_u64_le(std.hash.wyhash(store, 0))
+    store.push_u64_le(store.len() + 8)
+    std.sys.Fs.write_atomic(path, store)?
+    store.len()
 }
