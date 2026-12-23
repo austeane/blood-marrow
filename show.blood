@@ -100,7 +100,7 @@ pub fn asked_first(s: Source) -> str {
 }
 
 /// The id in the name of the file that holds `s`. The files of agy all have one name.
-priv fn file_id(s: Source) -> str {
+pub fn file_id(s: Source) -> str {
     if s.agent is .Agy { return s.session.clone() }
     let from: u64 = 0
     for i in 0..s.path.len() { if s.path.byte(i) == '/' { from = i + 1 } }
@@ -163,7 +163,9 @@ pub fn heading(c: Catalog, sources: Vec<u64>, twin: bool, mut out: std.bytes.Byt
     out.push_str("\n   ${project_of(s.cwd)} · ${agent_name(s)} · ${when(from)}")
     if to > from && when_day(to) == when_day(from) { let w = when(to); out.push_str(" to ${w[w.len() - 5..w.len()]}") }
     else if to > from { out.push_str(" to ${when(to)}") }
-    if sources.len() > 1 { out.push_str(" · ${sources.len() - 1} subagents") }
+    // Another main transcript of the session is none.
+    let subs = [i for i in sources if c.sources[i].sub.len() > 0].len() - (if s.sub.len() > 0 { 1 } else { 0 })
+    if subs > 0 { out.push_str(" · $subs subagent${if subs == 1 { "" } else { "s" }}") }
     if s.auto { out.push_str(" · scripted") }
     out.push_byte('\n')
 }

@@ -132,7 +132,7 @@ It does not copy whole transcripts:
 | Thinking, images, and text the program added by itself | no |
 | Searches of past sessions | only the words searched for, which only `marrow again` and `marrow show` print |
 
-The text stays in the index when the transcript is deleted later. Claude Code deletes transcripts after 30 days unless you change that, so Marrow may hold the only copy.
+The text stays in the index when the transcript is deleted later. Claude Code deletes transcripts after 30 days unless you change that, so Marrow may hold the only copy. If something should not be there, such as a password you pasted, `marrow forget ID` takes that whole session out of the index and keeps it out.
 
 ## Privacy
 

@@ -189,6 +189,7 @@ Look after it
   marrow import DIR       read copies of transcripts, such as an unpacked backup
   marrow stats            what is stored
   marrow files            every transcript as a line of JSON, for scripts
+  marrow forget ID...     take a session out of the index for good. Without --yes it only shows what would go
   marrow --version
 
 Each search first reads what is new. `marrow help COMMAND` says more about one.
@@ -244,6 +245,11 @@ priv fn update(home: str, effort: Effort, copies: Copies) -> Option<(Added, Cata
     }
     upgrade(home)?
     let r = refresh(home, load_roots(home)?, names_given(home)?, seconds_now(), effort, copies)?
+    if is_forgetting(home)? {
+        let c = r.1.clone()
+        let _ = finish_forgetting(mut c, home)?
+        r = (r.0.clone(), c)
+    }
     let shut = r.0.closed.clone()
     if shut.len() > 0 {
         std.sys.Stdio.eprintln("marrow: could not read ${shut[0]}${if shut.len() > 1 { " and ${shut.len() - 1} more" } else { "" }}, so sessions there may be missing")
@@ -324,7 +330,7 @@ priv fn current(home: str) -> Option<Catalog>
 priv fn names_given(home: str) -> Named needs { std.sys.Fs } fails { std.sys.IoError, marrow.Refused } {
     let ignore = lines_in("$home/ignore")?
     ignore.push("marrow")
-    Named { ignore, programs: lines_in("$home/programs")? }
+    Named { ignore, programs: lines_in("$home/programs")?, forgotten: lines_in("$home/$FORGOTTEN")? }
 }
 
 /// The text of a file that the person wrote. Editors and shells on Windows can put a mark before it, or
@@ -842,6 +848,18 @@ priv fn as_hit(c: Catalog, segs: Vec<Segment>, mut cache: ViewCache, hit: Found,
     }
 }
 
+/// Names the sessions that `id` can stand for.
+priv fn several(c: Catalog, all: Vec<Vec<u64>>, id: str) -> marrow.Refused {
+    let which = ""
+    for k in 0..std.num.min(all.len(), 5u64) {
+        let s = c.sources[lead(c, all[k])].clone()
+        let name = std.bytes.Bytes.new()
+        put_flat(std.bytes.of_str(if s.title.len() > 0 { s.title } else { asked_first(s) }), 60, mut name)
+        which = "$which\n  ${if s.account.len() > 0 { "${s.account}/" } else { "" }}${s.session}  ${name.to_str() ?? ""}"
+    }
+    Refused { why: "${all.len()} sessions have an id with $id. Write more of the one you mean:$which${if all.len() > 5 { "\n  ..." } else { "" }}" }
+}
+
 /// The one session `id` names, and the transcript within it.
 priv fn locate(mut c: Catalog, id: str) -> (Vec<u64>, u64) fails { marrow.Refused } {
     let all = named(c, id)
@@ -855,14 +873,7 @@ priv fn locate(mut c: Catalog, id: str) -> (Vec<u64>, u64) fails { marrow.Refuse
         if own.len() == 1 { all = own }
     }
     if all.len() > 1 {
-        let which = ""
-        for k in 0..std.num.min(all.len(), 5u64) {
-            let s = c.sources[lead(c, all[k])].clone()
-            let name = std.bytes.Bytes.new()
-            put_flat(std.bytes.of_str(if s.title.len() > 0 { s.title } else { asked_first(s) }), 60, mut name)
-            which = "$which\n  ${if s.account.len() > 0 { "${s.account}/" } else { "" }}${s.session}  ${name.to_str() ?? ""}"
-        }
-        fail Refused { why: "${all.len()} sessions have an id with $id. Write more of the one you mean:$which${if all.len() > 5 { "\n  ..." } else { "" }}" }
+        fail several(c, all, id)
     }
     let g = all[0].clone()
     tell_apart(mut c, g)
@@ -1172,6 +1183,92 @@ priv fn outline(s: Source, segs: Vec<Segment>, mut cache: ViewCache, all: Vec<(u
     if skipped > 0 { out.push_str("[... $skipped more; find them with marrow WORDS --session ${id_of(s, false)}]\n\n") }
 }
 
+/// The whole id of the one session that `id` stands for. Unlike the others, this command never guesses.
+priv fn one_session(c: Catalog, id: str) -> str fails { marrow.Refused } {
+    let parts = id.split("/")
+    let bare = parts[parts.len() - 1].clone()
+    let found: Vec<Vec<u64>> = named(c, id)
+    let ids: Vec<str> = []
+    for g in found { let x = whole_id(c.sources[g[0]]); if !ids.contains(x) { ids.push(x) } }
+    if ids.contains(bare) { return bare }
+    if ids.len() == 0 { fail Refused { why: "no session has the id $id. Nothing was forgotten. marrow list shows recent sessions, marrow WORDS finds others" } }
+    if ids.len() > 1 { fail several(c, found, id) }
+    if !fits(ids[0], bare) { fail Refused { why: "$id is only a part of the session ${ids[0]}, and marrow forgets whole sessions: marrow forget ${ids[0]}" } }
+    ids[0].clone()
+}
+
+/// Shows what is stored of the sessions in `f`, or takes it out.
+priv fn forget(home: str, move have: Option<Catalog>, f: Forget)
+    needs { Machine, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged, marrow.Refused } {
+    if f.what.len() == 0 { fail Refused { why: "say which sessions, by the ids at the start of the results: marrow forget ID" } }
+    let c = (move have) ?? Catalog.load(home)?
+    let before = forgotten_in(home)?
+    let ids: Vec<str> = []
+    let out = std.bytes.Bytes.new()
+    for x in f.what {
+        if named(c, x).len() == 0 && (for b in before { if fits(b, x) { break true } } else { false }) {
+            out.push_str("$x is already forgotten\n")
+            continue
+        }
+        let id = one_session(c, x)?
+        if !ids.contains(id) { ids.push(id) }
+    }
+    let any_gone = false
+    let left: Vec<str> = []
+    let stored: Vec<(str, u64, u64)> = []
+    for id in ids {
+        let g: Vec<u64> = [i for i in 0..c.sources.len() if !c.sources[i].dead && whole_id(c.sources[i]) == id]
+        let (texts, subs, gone): (u64, u64, u64) = (0, 0, 0)
+        for i in g {
+            let s = c.sources[i].clone()
+            texts += s.said
+            if s.sub.len() > 0 { subs += 1 }
+            if std.sys.Fs.exists(s.path)? { left.push(s.path.clone()) } else { gone += 1 }
+        }
+        stored.push((id.clone(), texts, subs))
+        if f.yes { continue }
+        heading(c, g, false, mut out)
+        out.push_str("   $id\n   ${counted(texts, "text")}. ")
+        out.push_str(if gone == 0 { "The transcript still exists" } else if gone == g.len() { "The transcript is gone, so this may be the only copy" } else { "$gone of its ${g.len()} transcripts are gone, so this may be the only copy of those" })
+        out.push_str("\n\n")
+        if gone > 0 { any_gone = true }
+    }
+    if !f.yes {
+        if ids.len() > 0 {
+            out.push_str("Nothing has been removed yet. This takes everything above out of the index for good${if any_gone { ", and what has no transcript can't be brought back" } else { "" }}:\n  marrow forget ${std.text.join(ids, " ")} --yes\n")
+        }
+        say(out.to_str() ?? "")?
+        return
+    }
+    let lock = std.sys.Fs.open("$home/lock", .ReadWriteCreate) catch {
+        std.sys.IoError { kind, .. } => fail Refused { why: "cannot write in $home (${kind.message()}), so nothing was forgotten. If this runs in a sandbox, run it outside" }
+    }
+    defer std.sys.close_quiet(move lock)
+    let free = try { std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?; true } catch { std.sys.IoError { .. } => false }
+    if !free {
+        std.sys.Stdio.eprintln("marrow: another run is reading transcripts; waiting for it")
+        std.sys.Fs.lock(lock, .Exclusive)?
+    }
+    if !(kind_at(home)? is .Own) { fail Refused { why: "another version of marrow has just changed the index. Nothing was forgotten; try again" } }
+    write_forgotten(home, ids)?
+    let now = Catalog.load(home)?
+    let r = finish_forgetting(mut now, home)?
+    for (id, texts, subs) in stored {
+        out.push_str("$id: ${counted(texts, "text")}${if subs > 0 { ", with those of ${counted(subs, "subagent")}," } else { "" }} ${if r.stuck { "will go" } else if texts == 1 { "is gone" } else { "are gone" }} from the index, and marrow won't read the session again\n")
+    }
+    if r.stuck { out.push_str("Not all of it is gone yet: another program, such as a search, still has files in $home open. The next marrow command removes them\n") }
+    for d in r.folders { out.push_str("$d can still hold the text. This version of marrow can't clean it; delete the folder if you don't need it\n") }
+    if left.len() > 0 {
+        out.push_str("Marrow never deletes a transcript, so the text is still in:\n")
+        for k in 0..std.num.min(left.len(), 10u64) { out.push_str("  ${left[k]}\n") }
+        if left.len() > 10 { out.push_str("  and ${left.len() - 10} more\n") }
+    }
+    if ids.len() > 0 { out.push_str("Another session can have repeated some of it. To check, search for a few of its words\n") }
+    say(out.to_str() ?? "")?
+}
+
+priv fn counted(n: u64, what: str) -> str { "$n $what${if n == 1 { "" } else { "s" }}" }
+
 /// Prints one line of the transcript itself. `have` is the catalog after a look at what changed, so a
 /// transcript that was replaced by another is not taken for the one that was indexed.
 priv fn raw(home: str, move have: Option<Catalog>, r: Raw)
@@ -1204,6 +1301,14 @@ pub struct Index {
 @cli.Command(name: "marrow import")
 pub struct Import {
     @cli.Command(positional: true, help: "A folder laid out like your home folder, holding .claude/projects, .codex/sessions and so on") folder: str,
+}
+
+/// `marrow forget ID...`: take sessions out of the index for good.
+@derive(cli.Command)
+@cli.Command(name: "marrow forget", about: "`marrow forget ID...`: take whole sessions out of the index for good, with their subagents, and don't read them again. Transcripts are not touched. Without --yes it only shows what would go. To undo it, remove the id from ~/.marrow/forgotten and run marrow index: that reads the transcript again, if it still exists")
+pub struct Forget {
+    @cli.Command(positional: true, value_name: "ID", help: "The ids of the sessions") what: Vec<str>,
+    @cli.Command(help: "Do it") yes: bool,
 }
 
 /// One transcript, as `marrow files` prints it.
@@ -1293,13 +1398,14 @@ priv fn contents(c: Catalog) -> str {
 priv fn stats(home: str) needs { Machine } fails { std.sys.IoError, std.Malformed } {
     let c = Catalog.load(home)?
     let left = c.unread()
-    say("${contents(c)}, in $home\n${if left > 0 { "$left transcripts are not read yet; the next command goes on with them\n" } else { "" }}")?
+    let gone = forgotten_in(home)?.len()
+    say("${contents(c)}, in $home\n${if gone > 0 { "$gone ${if gone == 1 { "session is" } else { "sessions are" }} forgotten; the ids are in $home/$FORGOTTEN\n" } else { "" }}${if left > 0 { "$left transcripts are not read yet; the next command goes on with them\n" } else { "" }}")?
 }
 
 fn args_after(args: Vec<str>) -> Vec<str> { [(args[k].clone()) for k in 1..args.len()] }
 
 /// The commands, all but `setup`, which `is_setup` knows.
-const COMMANDS: [str; 8] = ["show", "list", "raw", "index", "import", "files", "stats", "again"]
+const COMMANDS: [str; 9] = ["show", "list", "raw", "index", "import", "files", "stats", "again", "forget"]
 
 /// Whether `args` begin with the name of a command but are words to search for, such as `list view scrolls
 /// too far` or `show more button missing`.
@@ -1308,8 +1414,8 @@ fn is_search(args: Vec<str>) -> bool {
     let c = args[0].clone()
     if c == "list" || c == "files" || c == "index" || c == "stats" || c == "import" || c == "help" { return true }
     // An id has a digit in it, or nothing but the letters of a hexadecimal number.
-    (c == "show" || c == "raw") && !(for b in std.bytes.of_str(lowered(args[1])) { if b < 'a' || b > 'z' { break true } } else { false }) &&
-        (for b in std.bytes.of_str(lowered(args[1])) { if b > 'f' { break true } } else { false }) && (std.num.parse_u64(args[2]) ?? 0) == 0
+    (c == "show" || c == "raw" || c == "forget") && !(for b in std.bytes.of_str(lowered(args[1])) { if b < 'a' || b > 'z' { break true } } else { false }) &&
+        (for b in std.bytes.of_str(lowered(args[1])) { if b > 'f' { break true } } else { false }) && (c == "forget" || (std.num.parse_u64(args[2]) ?? 0) == 0)
 }
 
 /// `rest` for a command that takes no words.
@@ -1376,6 +1482,7 @@ priv fn answer(typed: Vec<str>)
     if args[0] == "show" { let s = cli.parse<marrow.Show>(rest)?; show(home, current(home)?, s)?; return }
     if args[0] == "raw" { let r = cli.parse<marrow.Raw>(rest)?; raw(home, current(home)?, r)?; return }
     if args[0] == "list" { let l = cli.parse<marrow.Listing>(no_words("list", rest)?)?; list(home, current(home)? ?? Catalog.load(home)?, l)?; return }
+    if args[0] == "forget" { let f = cli.parse<marrow.Forget>(rest)?; forget(home, current(home)?, f)?; return }
     if args[0] == "again" { let a = cli.parse<marrow.Again>(rest)?; again(home, current(home)?, a)?; return }
     if args[0] == "stats" {
         let _ = cli.parse<marrow.Stats>(no_words("stats", rest)?)?

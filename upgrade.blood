@@ -56,11 +56,11 @@ priv fn old_texts(path: str, size: u64, to: Vec<Option<u64>>, mut w: Writer) -> 
 }
 
 /// What names a transcript in any index, whatever its account is called there.
-priv fn key_in(s: Source) -> str { "${s.agent.name()} ${key_of(s.path, s.agent)}" }
+pub fn key_in(s: Source) -> str { "${s.agent.name()} ${key_of(s.path, s.agent)}" }
 
 /// Copies from the older index in `dir` what `c` lacks: transcripts that are gone, and those that can
 /// no longer be read as far as before.
-pub fn carry(mut c: Catalog, home: str, dir: str) -> Carried needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Damaged } {
+pub fn carry(mut c: Catalog, home: str, dir: str) -> Carried needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged } {
     let sum = Carried {}
     let old = old_catalog(dir)?
     let have: Map<str, u64> = Map.new()

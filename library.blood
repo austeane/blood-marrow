@@ -82,6 +82,10 @@ const PRINT_ENDS: u64 = 4096
 @derive(Copy)
 struct Rewritten {}
 
+/// The transcript belongs to a session that is forgotten.
+@derive(Copy)
+struct Forgotten {}
+
 /// A share of the changed transcripts for one worker, and what it made of them.
 struct Share { tag: str, at: Vec<u64>, sources: Vec<Source> }
 
@@ -219,7 +223,7 @@ pub fn foreign_index(home: str, dir: str) -> Foreign needs { std.sys.Fs } fails 
         if l.starts_with("src\t") { let _ = paths.insert(path_in(l.split("\t")[1])) }
     }
     let gone: u64 = 0
-    for p in paths.items_view() { if !std.sys.Fs.exists(p)? { gone += 1 } }
+    for p in paths.items_view() { if p.len() > 0 && !std.sys.Fs.exists(p)? { gone += 1 } }
     let aside = "$home/old-$format"
     let n: u64 = 2
     // One without a catalog is from a run that was stopped halfway.
@@ -261,6 +265,7 @@ pub fn Catalog.load(home: str) -> Catalog needs { std.sys.Fs } fails { std.sys.I
     let c = Catalog { parts: [], sources: [] }
     if !std.sys.Fs.exists("$home/catalog")? { return c }
     c.stamp(home)?
+    let ids = forgotten_in(home)?
     let fd = std.sys.Fs.open("$home/catalog", .Read)?
     defer std.sys.close_quiet(move fd)
     let buf = std.bytes.Bytes.new()
@@ -284,6 +289,10 @@ pub fn Catalog.load(home: str) -> Catalog needs { std.sys.Fs } fails { std.sys.I
             from = if nl < buf.len() { nl + 1 } else { buf.len() }
         }
         buf.consume(from)
+    }
+    if ids.len() > 0 {
+        let gone = those_of(c, ids)
+        for i in 0..gone.len() { if gone[i] { c.sources[i].dead = true } }
     }
     c
 }
@@ -324,9 +333,9 @@ pub fn catalog_in(text: str) -> Catalog {
     c
 }
 
-pub fn Catalog.save(mut c: Catalog, home: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn Catalog.save(mut c: Catalog, home: str, format: str = FORMAT) needs { std.sys.Fs } fails { std.sys.IoError } {
     let o = std.bytes.Bytes.new()
-    o.push_str("$FORMAT\nnext\t${c.next}\t${c.checked}\n")
+    o.push_str("$format\nnext\t${c.next}\t${c.checked}\n")
     for p in c.parts { o.push_str("part\t${p.name}\t${p.count}\t${p.text}\t${p.size}\n") }
     for s in c.sources {
         o.push_str("src\t")
@@ -353,7 +362,7 @@ pub fn Catalog.save(mut c: Catalog, home: str) needs { std.sys.Fs } fails { std.
 }
 
 /// What names a transcript when it is compressed or, for Codex, moved to the archive folder.
-priv fn key_of(path: str, agent: Agent) -> str {
+pub fn key_of(path: str, agent: Agent) -> str {
     let end = if path.ends_with(".zst") { path.len() - 4 } else { path.len() }
     let from: u64 = 0
     if agent is .Codex {
@@ -413,7 +422,7 @@ priv fn Ends.print(e: Ends) -> u64 { std.hash.wyhash(e.tail, std.hash.wyhash(e.h
 /// Reads what is new in `src`, known as `i`. Only whole lines count, so a line still being written
 /// waits. After a failure `src` still says exactly what was read.
 priv fn read_source(mut src: Source, i: u64, mut w: Writer, mut parts: Vec<Part>, home: str, tag: str, how: Reading, mut sum: Added)
-    needs { std.sys.Fs } fails { std.sys.IoError, Damaged, Rewritten } {
+    needs { std.sys.Fs } fails { std.sys.IoError, Damaged, Rewritten, Forgotten } {
     let packed = src.path.ends_with(".zst")
     let fd = std.sys.Fs.open(how.copies.place(src.path), .Read)?
     defer std.sys.close_quiet(move fd)
@@ -467,6 +476,8 @@ priv fn read_source(mut src: Source, i: u64, mut w: Writer, mut parts: Vec<Part>
             let ok = !dropping && (try { read_line(plain.view_range(from, nl), how.typed, mut src, mut said)?; true } catch { std.json.Bad { .. } => false })
             dropping = false
             if !ok { sum.bad += 1 }
+            // Whoever it belongs to is known before its first text, as a rule. If not, `publish` takes the texts out.
+            if src.said == 0 && src.session.len() > 0 && how.named.forgotten.contains(src.session) { fail Forgotten {} }
             let start: u64 = 0
             if ok {
                 // A line without a time is taken to be as late as the latest before it.
@@ -510,6 +521,10 @@ priv fn read_share(s: Share, home: str, how: Reading) -> Done needs { std.sys.Fs
         src.fault = false
         try { read_source(mut src, d.at[k], mut w, mut d.parts, home, s.tag, how, mut d.sum)? } catch {
             Rewritten {} => { d.rewritten.push(d.at[k]) },
+            Forgotten {} => {
+                d.sources[k] = src.left_out()
+                continue
+            },
             // When the index can't take any more, nothing is wrong with the transcript.
             std.sys.IoError { kind, path } => if path.starts_with("$home/$SEGMENTS/") { d.fault = path.clone(); d.kind = kind } else { src.fault = true },
             Damaged {} => { src.fault = true },
@@ -611,6 +626,13 @@ priv fn fold(mut c: Catalog, home: str, again: bool, replaced: bool)
         if take { old.push(move p); old_stale.push(st) } else { kept.push(move p) }
     }
     c.parts = kept
+    rewrite(mut c, home, old, old_stale, dead)?
+}
+
+/// Joins the segments `old` into as few as they fill, without the texts of `dead` sources, and adds those to
+/// `c`. `old_stale` says how many such texts each has.
+pub fn rewrite(mut c: Catalog, home: str, old: Vec<Part>, old_stale: Vec<u64>, dead: Vec<bool>)
+    needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged } {
     if old.len() == 0 { return }
 
     // Partition into output groups of at most SEGMENT_TEXT and MAX_MERGE_WAY segments each.
@@ -675,23 +697,41 @@ priv fn is_number(s: str) -> bool {
     s.len() > 0
 }
 
-/// Makes the new catalog count, then removes segments it no longer names. A search holds the same
-/// lock while it opens segments, so none disappears between its reading the catalog and opening them.
-priv fn publish(mut c: Catalog, home: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+/// Saves `c`, which makes its segments count, and removes those that no longer do. Nothing of a forgotten
+/// session gets into it.
+pub fn publish(mut c: Catalog, home: str) needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged } {
+    let _ = purge(mut c, home, forgotten_in(home)?)?
+    let _ = put_out(mut c, home)?
+}
+
+/// Saves `c` as it is and removes the files that no longer count. Returns how many of those stay for now.
+/// A search holds the same lock while it opens segments, so none disappears between its reading the catalog
+/// and opening them.
+pub fn put_out(mut c: Catalog, home: str, format: str = FORMAT) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
     let lock = std.sys.Fs.open("$home/opening", .ReadWriteCreate)?
     defer std.sys.close_quiet(move lock)
     std.sys.Fs.lock(lock, .Exclusive)?
-    c.save(home)?
-    for e in std.sys.Fs.list("$home/$SEGMENTS")? {
-        let used = false
-        for p in c.parts { if p.name == e.name { used = true } }
-        if used || !is_own(e.name) { continue }
-        try { std.sys.Fs.remove("$home/$SEGMENTS/${e.name}")? } catch { std.sys.IoError { kind, path } => {
-            // On Windows another program, such as a virus scanner, can keep a file from being removed. The
-            // next change removes it then.
-            if !std.os.windows() { fail std.sys.IoError { kind, path } }
-        } }
-    }
+    c.save(home, format)?
+    let stay: u64 = 0
+    for name in unswept(c, home)? { if !remove_ours("$home/$SEGMENTS/$name")? { stay += 1 } }
+    stay
+}
+
+/// The files among the segments that `c` doesn't name: replaced ones, and what a killed run was writing.
+pub fn unswept(c: Catalog, home: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let used: Set<str> = Set.new()
+    for p in c.parts { let _ = used.insert(p.name.clone()) }
+    [e.name.clone() for e in std.sys.Fs.list("$home/$SEGMENTS")? if !used.contains(e.name) && (is_own(e.name) || is_unfinished(e.name))]
+}
+
+/// Whether `name` is that of a file which `write_atomic` had not finished.
+pub fn is_unfinished(name: str) -> bool { name.starts_with(".") && name.contains(".blood-tmp-") }
+
+/// Removes a file of the index, and says whether that worked. On Windows it fails while another program, such
+/// as a search or a virus scanner, has the file open. The next change removes it then.
+pub fn remove_ours(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.os.windows() { std.sys.Fs.remove(path)?; return true }
+    try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false }
 }
 
 /// The catalog and its open segments, safe from a refresh running at the same time. `have` is the
@@ -802,7 +842,7 @@ pub struct Before { at: u64, size: u64, mtime: i64, fault: bool }
 
 /// Saves what is read so far, so that a run that is stopped was not in vain. The transcripts in `open` are
 /// not done: they are saved as they were before, and the next run finds them changed again.
-fn save_step(mut c: Catalog, home: str, open: Vec<Before>) needs { std.sys.Fs } fails { std.sys.IoError } {
+fn save_step(mut c: Catalog, home: str, open: Vec<Before>) needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged } {
     let now: Vec<Before> = []
     for b in open {
         let s = c.sources[b.at].clone()
@@ -829,7 +869,7 @@ pub fn Catalog.unread(c: Catalog) -> u64 {
 /// Reads `work` in steps, the newest transcripts first, and saves after each but the last. `before` has all
 /// that this run is to read. Returns the sources that turned out to be rewritten.
 priv fn read_in_steps(mut c: Catalog, move work: Vec<(u64, u64)>, before: Map<u64, Before>, home: str, how: Reading, least: u64, mut sum: Added) -> Vec<u64>
-    needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+    needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged } {
     let total: u64 = 0
     for x in work { total += x.1 }
     // An earlier run found some of these and was stopped before it read them.
@@ -906,7 +946,8 @@ pub fn refresh(home: str, roots: Vec<Root>, named: Named, now: u64, effort: Effo
         mark_lost(mut c, home)?
         whole = true
     }
-    let renamed = c.name_accounts(roots)
+    let changed = c.name_accounts(roots) || those_of(c, named.forgotten).contains(true)
+    let left = c.kept_out(named.forgotten, mut changed)
     let before: Vec<u64> = []
     let known: Map<str, u64> = Map.new()
     for i in 0..c.sources.len() {
@@ -943,6 +984,7 @@ pub fn refresh(home: str, roots: Vec<Root>, named: Named, now: u64, effort: Effo
         let at: u64 = match known.lookup(keys[k]) { .Some(i) => i, .None => c.sources.len() }
         if at == c.sources.len() {
             let root = roots[f.root].clone()
+            if is_left_out(left, f.path, root.agent) { continue }
             c.sources.push(Source { path: f.path.clone(), agent: root.agent, account: root.account.clone() })
         } else {
             let s = c.sources[at].clone()
@@ -963,7 +1005,7 @@ pub fn refresh(home: str, roots: Vec<Root>, named: Named, now: u64, effort: Effo
         }
         work.push((at, if packed { f.size * 8 } else if f.size > had { f.size - had } else { 0 }))
     }
-    if work.len() == 0 && before.len() == 0 && c.next > 0 && !renamed { return (sum, c) }
+    if work.len() == 0 && before.len() == 0 && c.next > 0 && !changed { return (sum, c) }
     let how = Reading { named: named.clone(), copies: copies.clone(), typed: Map.new() }
     for x in work { if c.sources[x.0].agent is .Agy { how.typed = typed_in(roots, copies); break } }
     let total: u64 = 0

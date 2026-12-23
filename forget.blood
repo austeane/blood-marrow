@@ -1,0 +1,139 @@
+/// Takes sessions out of the index for good.
+///
+/// `forgotten` holds their ids, one on a line, and nothing else about them. From the moment an id stands
+/// there no search shows the session, and `publish` takes its texts out of the segments before it saves
+/// anything. `forgetting` is there while files may still hold such a text, so the next run goes on.
+namespace marrow
+
+pub const FORGOTTEN: str = "forgotten"
+const FORGETTING: str = "forgetting"
+
+/// The ids in `forgotten`.
+pub fn forgotten_in(home: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if !std.sys.Fs.exists("$home/$FORGOTTEN")? { return [] }
+    let text = std.sys.Fs.read_text("$home/$FORGOTTEN")?
+    [l.trim().clone() for l in text.replace("\u{FEFF}", "").lines() if l.trim().len() > 0]
+}
+
+/// The id under which a transcript is forgotten: that of its session, or of its file when it names none.
+pub fn whole_id(s: Source) -> str { if s.session.len() > 0 { s.session.clone() } else { file_id(s) } }
+
+/// Which transcripts of `c` belong to the sessions in `ids`, as far as anything about them is still there.
+pub fn those_of(c: Catalog, ids: Vec<str>) -> Vec<bool> {
+    let out: Vec<bool> = Vec.filled(c.sources.len(), false)
+    if ids.len() == 0 { return out }
+    let set: Set<str> = Set.new()
+    for x in ids { let _ = set.insert(x.clone()) }
+    // Each search comes by here, so no text is copied.
+    for i in 0..out.len() {
+        // Whose a transcript is shows when it is read, not in its name.
+        if c.sources[i].path.len() == 0 || c.sources[i].offset == 0 { continue }
+        out[i] = if c.sources[i].session.len() > 0 { set.contains(c.sources[i].session) } else { set.contains(file_id(c.sources[i])) }
+    }
+    out
+}
+
+priv fn hashed(text: str) -> u64 { std.hash.wyhash(std.bytes.of_str(text), 1) }
+
+/// What stays in the catalog of a forgotten transcript: numbers that tell its file and its session again, so
+/// that it is not opened each time. The place in the list stays too, since segments count by it.
+pub fn Source.left_out(s: Source) -> Source {
+    Source { path: "", agent: s.agent, dead: true, print: hashed(key_in(s)), began: hashed(whole_id(s)) }
+}
+
+/// The files that are left out, for `is_left_out`. Those of a session that is no longer in `ids` are let in
+/// again; `back` then says so.
+pub fn Catalog.kept_out(mut c: Catalog, ids: Vec<str>, mut back: bool) -> Set<u64> {
+    let known: Vec<u64> = [hashed(x) for x in ids]
+    let out: Set<u64> = Set.new()
+    for s in mut c.sources {
+        if !s.dead || s.path.len() > 0 || s.print == 0 { continue }
+        if known.contains(s.began) { let _ = out.insert(s.print) } else { s.print = 0; back = true }
+    }
+    out
+}
+
+pub fn is_left_out(files: Set<u64>, path: str, agent: Agent) -> bool {
+    files.len() > 0 && files.contains(hashed(key_in(Source { path: path.clone(), agent })))
+}
+
+/// How many texts of `gone` sources the segment at `path` has; nothing when it is damaged, so that nobody can
+/// tell.
+priv fn texts_of_gone(path: str, gone: Vec<bool>) -> Option<u64> needs { std.sys.Fs } {
+    let open: Option<Segment> = try Segment.open(path)
+    let .Some(s) = move open else { return .None }
+    defer Segment.close(move s)
+    if !s.is_whole() { return .None }
+    let n: Option<u64> = try s.stale(gone)
+    n
+}
+
+/// Takes the texts of the sessions in `ids` out of the segments in `home`, and all about them out of `c`.
+/// Returns how many segments are damaged. With `strict` such a segment is an error.
+pub fn purge(mut c: Catalog, home: str, ids: Vec<str>, strict: bool = true) -> u64
+    needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged } {
+    let gone = those_of(c, ids)
+    if !gone.contains(true) { return 0 }
+    let paths: Vec<str> = ["$home/$SEGMENTS/${p.name}" for p in c.parts]
+    let counts = std.tasks.for_n_bounded(paths.len(), WORKERS) { i => texts_of_gone(paths[i], gone) }
+    let kept: Vec<Part> = []
+    let old: Vec<Part> = []
+    let stale: Vec<u64> = []
+    let broken: u64 = 0
+    for k in 0..counts.len() {
+        if counts[k] is .None {
+            if strict { fail Damaged {} }
+            broken += 1
+        }
+        let n = counts[k] ?? 0
+        if n > 0 { old.push(c.parts[k].clone()); stale.push(n) } else { kept.push(c.parts[k].clone()) }
+    }
+    c.parts = kept
+    rewrite(mut c, home, old, stale, [c.sources[i].dead || gone[i] for i in 0..gone.len()])?
+    for i in 0..gone.len() { if gone[i] { c.sources[i] = c.sources[i].left_out() } }
+    broken
+}
+
+/// What can still hold a forgotten text: files that another program has open, for the next run, and folders
+/// that this version can't clean.
+pub struct Remains { stuck: bool = false, folders: Vec<str> }
+
+/// Writes down that the sessions in `ids` are forgotten. The caller has the lock.
+pub fn write_forgotten(home: str, ids: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let all = forgotten_in(home)?
+    for x in ids { if !all.contains(x) { all.push(x.clone()) } }
+    std.sys.Fs.write_atomic("$home/$FORGETTING", [])?
+    std.sys.Fs.write_atomic("$home/$FORGOTTEN", std.bytes.of_str("${std.text.join(all, "\n")}\n"))?
+}
+
+pub fn is_forgetting(home: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.exists("$home/$FORGETTING")? }
+
+/// Takes what is forgotten out of every file in `home`. The caller has the lock.
+pub fn finish_forgetting(mut c: Catalog, home: str) -> Remains needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged } {
+    let ids = forgotten_in(home)?
+    let r = Remains { folders: [] }
+    let _ = purge(mut c, home, ids)?
+    if put_out(mut c, home)? > 0 { r.stuck = true }
+    for e in std.sys.Fs.list(home)? {
+        // A run that was killed can leave a file half written.
+        if is_unfinished(e.name) && !remove_ours("$home/${e.name}")? { r.stuck = true }
+        if !e.name.starts_with("old-") && !e.name.starts_with("upgrading-") { continue }
+        let dir = "$home/${e.name}"
+        if !std.sys.Fs.exists("$dir/catalog")? {
+            if std.sys.Fs.exists("$dir/$SEGMENTS")? { r.folders.push(dir) }
+            continue
+        }
+        let text = std.sys.Fs.read_text("$dir/catalog")?
+        if kind_at(dir)? is .Foreign {
+            let has = for x in ids { if text.contains(x) { break true } } else { false }
+            if has || foreign_index(home, dir)?.newer { r.folders.push(dir) }
+            continue
+        }
+        let old = catalog_in(text)
+        if !those_of(old, ids).contains(true) && unswept(old, dir)?.len() == 0 { continue }
+        if purge(mut old, dir, ids, false)? > 0 { r.folders.push(dir.clone()) }
+        if put_out(mut old, dir, text.lines()[0])? > 0 { r.stuck = true }
+    }
+    if !r.stuck && is_forgetting(home)? { std.sys.Fs.remove("$home/$FORGETTING")? }
+    r
+}
