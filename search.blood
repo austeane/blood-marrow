@@ -798,6 +798,17 @@ priv fn told(s: Segment, v: View, p: Pick, q: Query, which: Map<u64, u64>, mut u
         if text_at(s, v, seg, i, mut u) { y.before = held_in(u.text(i), which) }
         break
     }
+    if d.role == 'm' {
+        let stop = std.num.min(v.count(), doc + 16)
+        for j in (doc + 1)..stop {
+            let e = v.doc(j)
+            if e.file != d.file || e.began != d.began { break }
+            if e.role == 'a' {
+                if text_at(s, v, seg, j, mut u) { y.before |= held_in(u.text(j), which) }
+                break
+            }
+        }
+    }
     y
 }
 
