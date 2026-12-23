@@ -11,6 +11,13 @@ fn all_of(l: Look) -> Vec<str> {
     out
 }
 
+/// Whether the folders of `h` are on a disk that is known to give them dates. In a container or on a network disk
+/// they are not, and then every folder is opened each time.
+fn Home.has_dates(h: Home) -> bool needs { std.sys.Fs, Bulk } {
+    let s = try std.sys.Fs.stat(h.src)
+    s is .Ok(v) && is_dated(h.src, v.dev)
+}
+
 /// Numbers that look random and are the same each time.
 @derive(Copy)
 struct Dice { x: u64 }
@@ -72,12 +79,13 @@ test "after any change, a look finds what opening every folder finds" {
             // Now and then a run is stopped before it has written down what it saw.
             if d.below(5) > 0 { l.save(h.path, roots, [], Set.new(), n + 1) }
         }
-        assert opened * 3 < all
+        assert !h.has_dates() || opened * 3 < all
     }? }
 }
 
 test "only folders in which something was added, removed or renamed are opened again" {
     provide { Real } { at_home { mut h =>
+        if !h.has_dates() { return }
         let roots: Vec<Root> = [Root { account: "me", agent: .Claude, path: h.src.clone() }]
         std.sys.Fs.make_dir_all("${h.src}/s1/subagents")?
         put("${h.src}/s1/subagents/agent-1.jsonl", "a")?
@@ -95,10 +103,9 @@ test "only folders in which something was added, removed or renamed are opened a
         // A folder that has just changed can change again within the same tick of the clock of its disk.
         look(h.path, roots, [], std.sys.Clock.wall().ns, false).save(h.path, roots, [], Set.new(), 1)
         assert look(h.path, roots, [], later(), false).walked.opened.len() == 3
-        // Once a day all are opened, and also when the file is damaged or the roots are others.
+        // All are opened when the file is damaged or the roots are others.
         look(h.path, roots, [], later(), true).save(h.path, roots, [], Set.new(), 1)
         assert look(h.path, roots, [], later(), false).walked.opened.len() == 0
-        assert look(h.path, roots, [], later() + DAILY, false).walked.opened.len() == 3
         assert look(h.path, roots, ["x"], later(), false).walked.opened.len() == 3
         assert look(h.path, [Root { account: "you", ..roots[0].clone() }], [], later(), false).walked.opened.len() == 3
         let bytes = std.sys.Fs.read("${h.path}/$FOLDERS")?
@@ -195,5 +202,13 @@ test "a search works when the list of folders can't be written" {
             assert provide { NoRoom() } { h.run([word.clone()])? }.contains("the $word sings")
             assert !std.sys.Fs.exists("${h.path}/$FOLDERS")?
         }
+    }? }
+}
+
+test "the disks that most people have are known to give folders dates" {
+    provide { Real } { at_home { mut h =>
+        // Whoever runs this on Linux can have any disk. The machines on GitHub have ext4.
+        if std.os.macos() || std.os.windows() || std.sys.Env.var("GITHUB_ACTIONS") is .Some(_) { assert h.has_dates() }
+        assert !is_dated("${h.src}/none", 0)
     }? }
 }

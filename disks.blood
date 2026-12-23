@@ -1,0 +1,59 @@
+/// Tells on which disks the date of a folder can be trusted.
+namespace marrow
+
+/// File systems that always give a folder a new date when something in it is added, removed or renamed, as Windows
+/// and macOS name them. FAT, disks on a network and folders of another system are not among them.
+const DATED: Vec<str> = ["apfs", "hfs", "NTFS"]
+/// The same for Linux, which has numbers for them in `linux/magic.h`: ext2 to ext4, XFS, Btrfs, tmpfs, F2FS and ZFS.
+const DATED_LINUX: Vec<u64> = [0xEF53, 0x5846_5342, 0x9123_683E, 0x0102_1994, 0xF2F5_2010, 0x2FC1_2FC1]
+
+/// Room for `struct statfs`, which has 2168 bytes on macOS and 120 on Linux.
+@repr(C)
+pub struct DiskInfo { words: [u64; 280] }
+
+/// Where macOS has the name of the file system in it.
+const DISK_NAME: u64 = 72
+
+/// Asks what kind of disk the folder `path` is on. False when that can't be told.
+pub fn is_dated(path: str, dev: u64) -> bool needs { std.sys.Fs, Bulk } {
+    if std.os.windows() { return is_dated_windows(path, dev) }
+    let info = DiskInfo { words: [0u64; 280] }
+    let told = try {
+        let raw = std.os.into_raw(std.sys.Fs.open(path, .Read)?)
+        let fd = std.os.from_raw(raw)
+        defer std.sys.close_quiet(move fd)
+        // Each call is tested for right here, so that programs for other systems are built without it.
+        if std.os.target() is .MacOs { let _ = Bulk.disk(raw, mut info)? }
+        if std.os.target() is .Linux { let _ = Bulk.disk_linux(raw, mut info)? }
+        true
+    } catch { std.sys.IoError { .. } => false, std.os.Errno { .. } => false }
+    if !told { return false }
+    if std.os.target() is .Linux { return DATED_LINUX.contains(info.words[0] & 0xFFFF_FFFF) }
+    let d = std.bytes.Bytes.new()
+    for k in DISK_NAME / 8..DISK_NAME / 8 + 2 { d.push_u64_le(info.words[k]) }
+    DATED.contains(std.bytes.to_str(d.view_range(0, std.bytes.find_byte(d, 0, 16, 0u8))) ?? "")
+}
+
+/// Windows is asked about a whole drive. A folder in it can be on another disk, and then the number differs.
+priv fn is_dated_windows(path: str, dev: u64) -> bool needs { std.sys.Fs, Bulk } {
+    if path.len() < 3 || path.byte(1) != ':' { return false }
+    let drive = "${path[0..2]}/"
+    let same = try { std.sys.Fs.stat(drive)?.dev == dev } catch { std.sys.IoError { .. } => false }
+    if !same { return false }
+    // The letter, a colon and a backslash.
+    let root: [u16; 4] = [path.byte(0).to_u16(), 0x3A, 0x5C, 0]
+    let name: Vec<u16> = Vec.filled(32, 0u16)
+    let ok: i32 = 0
+    if std.os.target() is .Windows { ok = Bulk.disk_windows(root, .None, 0, .None, .None, .None, mut name, 32) }
+    let kind = std.bytes.Bytes.new()
+    for c in name { if c == 0 { break }; kind.push_byte(c.to_u8()) }
+    ok != 0 && DATED.contains(kind.to_str() ?? "")
+}
+
+/// Whether the date of a folder on the disk with the number `dev` can be trusted. `path` is a folder on it.
+pub fn Walk.trusts(mut w: Walk, dev: u64, path: str) -> bool needs { std.sys.Fs, Bulk } {
+    for d in w.disks { if d.0 == dev { return d.1 } }
+    let y = is_dated(path, dev)
+    w.disks.push((dev, y))
+    y
+}

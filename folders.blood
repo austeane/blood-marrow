@@ -4,22 +4,20 @@
 /// has each folder below the roots, with its date and with the size and date of every transcript in it. The date
 /// of a folder changes when something in it is added, removed or renamed. A look asks for the date of every
 /// folder and for the size and date of every transcript, and opens only the folders whose date is another one.
-/// So it finds the same as opening them all.
+/// So it finds the same as opening them all. On a disk whose dates can't be trusted, as `disks.blood` tells, it
+/// does open them all.
 namespace marrow
 
 const FOLDERS: str = "folders"
 /// The first bytes of the file; the last one is the number of its format.
-const FOLDERS_HEAD: u64 = 0x0173_7265_646c_6f66
-/// Nanoseconds after which all folders are opened again, for disks that give a folder no new date.
-const DAILY: i64 = 86_400_000_000_000
+const FOLDERS_HEAD: u64 = 0x0273_7265_646c_6f66
 /// Bytes of a row in `dirs`: stamp, end of its path in `paths`, end of its transcripts in `files`, and root.
 const DIR_ROW: u64 = 20
 /// Bytes of a row in `files`: size, date, and end of its name in `names`.
 const FILE_ROW: u64 = 20
 
-/// What the file `folders` holds. `catalog` tells with which catalog all this was compared, and `listed` when all
-/// folders were last opened.
-pub struct Folders { catalog: u64 = 0, listed: i64 = 0, dirs: std.bytes.Bytes, paths: std.bytes.Bytes, files: std.bytes.Bytes, names: std.bytes.Bytes }
+/// What the file `folders` holds. `catalog` tells with which catalog all this was compared.
+pub struct Folders { catalog: u64 = 0, dirs: std.bytes.Bytes, paths: std.bytes.Bytes, files: std.bytes.Bytes, names: std.bytes.Bytes }
 
 priv fn Folders.new() -> Folders {
     Folders { dirs: std.bytes.Bytes.new(), paths: std.bytes.Bytes.new(), files: std.bytes.Bytes.new(), names: std.bytes.Bytes.new() }
@@ -78,12 +76,11 @@ priv fn asked_of(roots: Vec<Root>, forgotten: Vec<str>) -> u64 {
 priv fn Folders.load(home: str, asked: u64) -> Folders needs { std.sys.Fs } {
     let d = std.sys.Fs.read("$home/$FOLDERS") ?? []
     let n = d.len()
-    if n < 72 || std.bytes.load_u64_le(d, 0) != FOLDERS_HEAD || std.bytes.load_u64_le(d, 8) != asked || std.hash.wyhash(d[0..n - 8], 0) != std.bytes.load_u64_le(d, n - 8) { return Folders.new() }
+    if n < 64 || std.bytes.load_u64_le(d, 0) != FOLDERS_HEAD || std.bytes.load_u64_le(d, 8) != asked || std.hash.wyhash(d[0..n - 8], 0) != std.bytes.load_u64_le(d, n - 8) { return Folders.new() }
     let f = Folders.new()
     f.catalog = std.bytes.load_u64_le(d, 16)
-    f.listed = std.bytes.load_u64_le(d, 24).cast_signed()
-    let (a, b, c) = (64 + std.bytes.load_u64_le(d, 32), std.bytes.load_u64_le(d, 40), std.bytes.load_u64_le(d, 48))
-    f.dirs.push_bytes(d[64..a])
+    let (a, b, c) = (56 + std.bytes.load_u64_le(d, 24), std.bytes.load_u64_le(d, 32), std.bytes.load_u64_le(d, 40))
+    f.dirs.push_bytes(d[56..a])
     f.paths.push_bytes(d[a..a + b])
     f.files.push_bytes(d[a + b..a + b + c])
     f.names.push_bytes(d[a + b + c..n - 8])
@@ -92,8 +89,8 @@ priv fn Folders.load(home: str, asked: u64) -> Folders needs { std.sys.Fs } {
 
 /// Writes the file, and says whether that worked.
 priv fn Folders.save(f: Folders, home: str, asked: u64) -> bool needs { std.sys.Fs } {
-    let o = std.bytes.Bytes.with_capacity(72 + f.dirs.len() + f.paths.len() + f.files.len() + f.names.len())
-    for x in [FOLDERS_HEAD, asked, f.catalog, f.listed.cast_unsigned(), f.dirs.len(), f.paths.len(), f.files.len(), f.names.len()] { o.push_u64_le(x) }
+    let o = std.bytes.Bytes.with_capacity(64 + f.dirs.len() + f.paths.len() + f.files.len() + f.names.len())
+    for x in [FOLDERS_HEAD, asked, f.catalog, f.dirs.len(), f.paths.len(), f.files.len(), f.names.len()] { o.push_u64_le(x) }
     o.push_bytes(f.dirs)
     o.push_bytes(f.paths)
     o.push_bytes(f.files)
@@ -159,7 +156,7 @@ priv fn check(f: Folders, roots: Vec<Root>, from: u64, end: u64, now: i64) -> Ch
 }
 
 /// What a look at the roots found, compared with the look before.
-pub struct Look { old: Folders, states: Vec<u8>, moved: Vec<Moved>, walked: Walk, asked: u64, now: i64 }
+pub struct Look { old: Folders, states: Vec<u8>, moved: Vec<Moved>, walked: Walk, asked: u64 }
 
 /// The folder that `path` is in.
 priv fn above(path: str) -> str {
@@ -175,7 +172,6 @@ const LOOK_TASK: u64 = 1000
 pub fn look(home: str, roots: Vec<Root>, forgotten: Vec<str>, now: i64, all: bool) -> Look needs { std.sys.Fs, Bulk, std.tasks.Tasks } {
     let asked = asked_of(roots, forgotten)
     let old = if all { Folders.new() } else { Folders.load(home, asked) }
-    if now - old.listed > DAILY || now < old.listed { old = Folders.new() }
     let n = old.count()
     let cuts: Vec<u64> = [0]
     let load: u64 = 0
@@ -216,7 +212,7 @@ pub fn look(home: str, roots: Vec<Root>, forgotten: Vec<str>, now: i64, all: boo
     if open.len() > 0 { for k in 0..n { if states[k] != LOST { let _ = known.insert(folder_key(old.path(k), old.root(k))) } } }
     let walked = walk(open, single, known, now)
     for p in closed { walked.closed.push(p.clone()) }
-    Look { old, states, moved: [m for m in moved if states[m.dir] == SAME], walked, asked, now }
+    Look { old, states, moved: [m for m in moved if states[m.dir] == SAME], walked, asked }
 }
 
 /// Of a folder that is gone, all below it is gone as well, also when a link stands there now. The folder it was in
@@ -357,7 +353,6 @@ pub fn Look.save(l: Look, home: str, roots: Vec<Root>, ids: Vec<str>, left: Set<
     for k in 0..l.states.len() { if l.states[k] == OPEN && l.old.stamp(k) == 0 { let _ = before.insert(folder_key(l.old.path(k), l.old.root(k))) } }
     let y = Folders.new()
     y.catalog = catalog
-    y.listed = if l.old.count() == 0 { l.now } else { l.old.listed }
     let next: u64 = 0
     for k in 0..l.states.len() {
         if l.states[k] != SAME { continue }

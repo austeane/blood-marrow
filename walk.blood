@@ -28,8 +28,9 @@ pub fn folder_key(path: str, root: u64) -> u64 { std.hash.wyhash(std.bytes.of_st
 pub struct Folder { path: str, root: u64 }
 
 /// What a walk has found and still has to do. `odd` has transcripts whose size or date the list of their folder
-/// didn't tell. `again` says that the folder at hand has to be opened again next time.
-pub struct Walk { out: Vec<Seen> = [], folders: Vec<Folder> = [], opened: Vec<Opened> = [], odd: Vec<Folder> = [], closed: Vec<str> = [], again: bool = false }
+/// didn't tell. `again` says that the folder at hand has to be opened again next time. `disks` has what is known
+/// of each disk, by its number: whether the dates of its folders can be trusted.
+pub struct Walk { out: Vec<Seen> = [], folders: Vec<Folder> = [], opened: Vec<Opened> = [], odd: Vec<Folder> = [], closed: Vec<str> = [], again: bool = false, disks: Vec<(u64, bool)> = [] }
 
 /// Takes note of the folder `path`, unless it is one of `known`, which are looked at without this.
 priv fn Walk.folder(mut w: Walk, known: Set<u64>, name: str, path: str, root: u64) {
@@ -47,6 +48,9 @@ struct AttrList { count: u16, reserved: u16 = 0, common: u32, vol: u32 = 0, dir:
 /// call per file.
 pub shareable extern service Bulk {
     @target(os = "macos") fn list(fd: i32, mut want: AttrList, mut buf: [u8], options: u64) -> i32 fails { std.os.Errno } = "getattrlistbulk";
+    @target(os = "macos") fn disk(fd: i32, mut info: DiskInfo) -> i32 fails { std.os.Errno } = "fstatfs";
+    @target(os = "linux") fn disk_linux(fd: i32, mut info: DiskInfo) -> i32 fails { std.os.Errno } = "fstatfs";
+    @target(os = "windows") fn disk_windows(@ptr root: [u16], @ptr label: Option<[u16]>, label_len: u32, @ptr serial: Option<[u32]>, @ptr longest: Option<[u32]>, @ptr flags: Option<[u32]>, @ptr mut name: [u16], name_len: u32) -> i32 = "GetVolumeInformationW";
 }
 
 /// What is asked of each entry, and the kinds of entry, as macOS numbers them in `sys/attr.h` and `sys/vnode.h`.
@@ -105,7 +109,8 @@ priv fn walk_bulk(f: Folder, known: Set<u64>, now: i64, mut buf: Vec<u8>, mut w:
     let fd = std.os.from_raw(raw)
     defer std.sys.close_quiet(move fd)
     let note = std.bytes.Bytes.new()
-    let stamp = stamp_of(std.sys.Fs.stat_fd(fd)?, now, mut note)
+    let now_is = std.sys.Fs.stat_fd(fd)?
+    let stamp = if w.trusts(now_is.dev, f.path) { stamp_of(now_is, now, mut note) } else { 0 }
     let want = AttrList { count: 5, common: RETURNED | NAME | KIND | MODIFIED, file: DATA_LENGTH }
     loop {
         let n: i32 = 0
@@ -118,9 +123,10 @@ priv fn walk_bulk(f: Folder, known: Set<u64>, now: i64, mut buf: Vec<u8>, mut w:
 }
 
 /// The same for other systems, one call for each file.
-priv fn walk_plain(f: Folder, known: Set<u64>, now: i64, mut w: Walk) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn walk_plain(f: Folder, known: Set<u64>, now: i64, mut w: Walk) -> u64 needs { std.sys.Fs, Bulk } fails { std.sys.IoError } {
     let note = std.bytes.Bytes.new()
-    let stamp = stamp_of(std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(f.path))?, now, mut note)
+    let now_is = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(f.path))?
+    let stamp = if w.trusts(now_is.dev, f.path) { stamp_of(now_is, now, mut note) } else { 0 }
     let all = std.sys.Fs.list_lossless(f.path)?
     for name in all.invalid { w.unnamed(f, name) }
     for e in all.entries {

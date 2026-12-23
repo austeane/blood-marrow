@@ -1,5 +1,5 @@
 Package {
     name: "marrow",
     entry: "marrow.main",
-    ffi: Ffi { symbols: ["getattrlistbulk"] },
+    ffi: Ffi { symbols: ["getattrlistbulk", "fstatfs", "GetVolumeInformationW"] },
 }
