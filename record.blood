@@ -264,6 +264,8 @@ priv fn learn(mut slot: str, move v: str) {
     if slot.len() == 0 && v.len() > 0 { slot = v }
 }
 
+priv fn learn_folder(mut src: Source, v: str) { learn(mut src.cwd, slashed(v)) }
+
 priv fn claude_line(c: std.json.Cursor, kind: str, mut src: Source, mut s: Said) fails { std.json.Bad } {
     if kind == "ai-title" {
         let t = c.str_or("aiTitle", "")?
@@ -280,7 +282,7 @@ priv fn claude_line(c: std.json.Cursor, kind: str, mut src: Source, mut s: Said)
     if kind != "user" && kind != "assistant" && queued is .None { return }
     learn(mut src.session, c.str_or("sessionId", "")?)
     learn(mut src.sub, c.str_or("agentId", "")?)
-    learn(mut src.cwd, c.str_or("cwd", "")?)
+    learn_folder(mut src, c.str_or("cwd", "")?)
     if c.str_or("entrypoint", "")?.starts_with("sdk") { src.auto = true }
     learn(mut src.branch, c.str_or("gitBranch", "")?)
     s.at = seconds(c.str_or("timestamp", "")?)
@@ -405,7 +407,7 @@ priv fn codex_opening(p: std.json.Cursor, mut src: Source, mut s: Said) fails { 
     for name in s.named.programs { if by == name { src.auto = true } }
     if p.str_or("forked_from_id", "")?.len() > 0 { s.copy = own.clone() }
     learn(mut src.session, if root.len() > 0 && (root != own || parent.len() == 0) { root } else if sub && parent.len() > 0 { parent } else { own.clone() })
-    learn(mut src.cwd, p.str_or("cwd", "")?)
+    learn_folder(mut src, p.str_or("cwd", "")?)
     if sub { learn(mut src.sub, move own) }
 }
 
@@ -419,7 +421,7 @@ priv fn codex_item(p: std.json.Cursor, mut src: Source, mut s: Said) fails { std
         if r == "assistant" || !(t.kind()? is .Array) {
             text_of(t, mut one)?
             if r == "assistant" { s.put('a', one) } else { s.put_message(src, one) }
-            if is_injected(one) && src.cwd.len() == 0 { learn(mut src.cwd, tagged(one, "cwd")) }
+            if is_injected(one) && src.cwd.len() == 0 { learn_folder(mut src, tagged(one, "cwd")) }
             return
         }
         // What the harness added and what was typed can be blocks of one message.
@@ -429,7 +431,7 @@ priv fn codex_item(p: std.json.Cursor, mut src: Source, mut s: Said) fails { std
             let block = std.bytes.Bytes.new()
             block.push_str(e.str_or("text", "")?)
             if is_injected(block) {
-                if src.cwd.len() == 0 { learn(mut src.cwd, tagged(block, "cwd")) }
+                if src.cwd.len() == 0 { learn_folder(mut src, tagged(block, "cwd")) }
                 continue
             }
             if one.len() > 0 && block.len() > 0 { one.push_byte('\n') }
@@ -466,7 +468,7 @@ priv fn agy_line(c: std.json.Cursor, kind: str, typed: Map<u64, str>, mut src: S
         let folder = typed.lookup(typed_key(one.to_str() ?? ""))
         if folder is .None { folder = typed.lookup(typed_key(src.session)) }
         src.auto = folder is .None && (src.auto || src.asks == 0)
-        if folder is .Some(f) { learn(mut src.cwd, f.clone()) }
+        if folder is .Some(f) { learn_folder(mut src, f) }
         s.put_message(src, one)
     } else if kind == "PLANNER_RESPONSE" {
         one.push_str(text)
@@ -480,7 +482,7 @@ priv fn agy_line(c: std.json.Cursor, kind: str, typed: Map<u64, str>, mut src: S
             let name = b.str_or("name", "")?
             if b.get_field("args")? is .Some(a) {
                 call(name, a, mut one)?
-                if src.cwd.len() == 0 { learn(mut src.cwd, folder_in(a)?) }
+                if src.cwd.len() == 0 { learn_folder(mut src, folder_in(a)?) }
             } else { one.push_str(name) }
             s.put_call(NEXT, name, one)
         }
@@ -510,8 +512,8 @@ priv fn folder_in(o: std.json.Cursor) -> str fails { std.json.Bad } {
     if !(o.kind()? is .Object) { return "" }
     while it.next_field()? is .Some(f) {
         if !(f.value.kind()? is .Str) { continue }
-        let v = f.value.as_str()?
-        if !v.starts_with("/") || v.contains("\n") || v.contains(" ") { continue }
+        let v = slashed(f.value.as_str()?)
+        if !(v.starts_with("/") || std.path.is_fully_qualified_win(v)) || v.contains("\n") || v.contains(" ") { continue }
         let parts = v.split("/")
         let last = parts[parts.len() - 1].len()
         return if parts[parts.len() - 1].contains(".") && v.len() > last + 1 { v[0..v.len() - last - 1].clone() } else { v.clone() }

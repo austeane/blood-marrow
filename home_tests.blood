@@ -20,10 +20,11 @@ fn at_home(body: (mut Home) -> () fails E)
     remove_left()
     let dir = std.test.TempDir.with_prefix("marrow-test")?
     defer std.test.TempDir.close_quiet(move dir)
-    let h = Home { path: "${dir.path()}/home", src: "${dir.path()}/src/-tmp-demo" }
+    let top = slashed(dir.path())
+    let h = Home { path: "$top/home", src: "$top/src/-tmp-demo" }
     std.sys.Fs.make_dir_all(h.path)?
     std.sys.Fs.make_dir_all(h.src)?
-    h.roots([("me", "claude", "${dir.path()}/src")])?
+    h.roots([("me", "claude", "$top/src")])?
     put("${h.path}/ignore", "oldsearch\n")?
     body(mut h)?
 }

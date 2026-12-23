@@ -10,27 +10,27 @@ priv fn say(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out(out)?
 }
 
-priv fn home_dir() -> str needs { std.sys.Env } { std.sys.Env.var("HOME") ?? "/" }
-
 pub fn marrow_home() -> str needs { std.sys.Env } {
-    match std.sys.Env.var("MARROW_HOME") { .Some(v) => v, .None => "${home_dir()}/.marrow" }
+    match std.sys.Env.var("MARROW_HOME") { .Some(v) => given_path(v), .None => "${home_dir()}/.marrow" }
 }
 
 pub const VERSION: str = "0.1.0"
 
-/// Makes the folder of the index, which only its owner may look into: it holds all they said.
+/// Makes the folder of the index, which only its owner may look into: it holds all they said. On Windows
+/// it gets the rights of the folder it is in, and a person's own folder is closed to others there.
 priv fn make_home(home: str) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError } {
     if std.sys.Fs.exists(home)? { return }
     std.sys.Fs.make_dir_all(home)?
+    if std.os.windows() { return }
     let raw = std.os.into_raw(std.sys.Fs.open(home, .Read)?)
     defer std.sys.close_quiet(std.os.from_raw(raw))
     try { std.os.fchmod(raw, 0o700)? } catch { std.os.Errno { .. } => fail std.sys.io_of(std.os.EIO, home) }
 }
 
 /// The transcript folders: those in `$MARROW_HOME/roots`, or the usual ones.
-priv fn load_roots(home: str) -> Vec<Root> needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, marrow.Refused } {
+priv fn load_roots(home: str) -> Vec<Root> needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, marrow.Refused } {
     let h = home_dir()
-    if std.sys.Fs.exists("$home/roots")? { return roots_in(std.sys.Fs.read_text("$home/roots")?, "$home/roots", h)? }
+    if std.sys.Fs.exists("$home/roots")? { return roots_in(settings("$home/roots")?, "$home/roots", h)? }
     let out: Vec<Root> = []
     for d in either("$h/.claude", "CLAUDE_CONFIG_DIR", "projects") { out.push(Root { account: "", agent: .Claude, path: "$d/projects" }) }
     for d in either("$h/.codex", "CODEX_HOME", "sessions") {
@@ -54,9 +54,9 @@ pub fn roots_in(text: str, name: str, h: str) -> Vec<Root> fails { marrow.Refuse
         let agent = f[1].trim()
         if f[0].contains("/") { fail Refused { why: "$at: an account name cannot have a / in it" } }
         if agent != "claude" && agent != "codex" && agent != "agy" { fail Refused { why: "$at: \"$agent\" is not claude, codex or agy" } }
-        let path = f[2].trim().clone()
+        let path = given_path(f[2].trim())
         if path == "~" || path.starts_with("~/") { path = "$h${path[1..path.len()]}" }
-        if !path.starts_with("/") { fail Refused { why: "$at: write the whole path of the folder, from / or ~/ on, not $path" } }
+        if !is_whole_path(path) { fail Refused { why: "$at: write the whole path of the folder, from ${if std.os.windows() { "C:\\" } else { "/" }} or ~/ on, not $path" } }
         while path.len() > 1 && path.ends_with("/") { path = path[0..path.len() - 1].clone() }
         out.push(Root { account: f[0].trim().clone(), agent: Agent.of(agent), path })
     }
@@ -64,7 +64,7 @@ pub fn roots_in(text: str, name: str, h: str) -> Vec<Root> fails { marrow.Refuse
 }
 
 /// Why there is nothing to search at all, and what to do about it.
-priv fn no_transcripts(home: str) -> Refused needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, marrow.Refused } {
+priv fn no_transcripts(home: str) -> Refused needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, marrow.Refused } {
     let how = "Name the folders that hold yours in $home/roots, one per line: an account name, then claude, codex or agy, then the folder, with one tab between them"
     let where = ""
     for r in load_roots(home)? { where = "$where\n  ${r.path}" }
@@ -88,12 +88,12 @@ priv fn check_account(c: Catalog, name: str) fails { marrow.Refused } {
 priv fn either(usual: str, name: str, inner: str) -> Vec<str> needs { std.sys.Fs, std.sys.Env } {
     let out: Vec<str> = [usual.clone()]
     let .Some(given) = std.sys.Env.var(name) else { return out }
-    let d = given.clone()
+    let d = given_path(given)
     while d.ends_with("/") { d = d[0..d.len() - 1].clone() }
     if d.len() == 0 { return out }
-    let here = std.sys.Fs.resolve("$usual/$inner") ?? usual
-    let there = std.sys.Fs.resolve("$d/$inner") ?? d
-    if here != there { out.push(d) }
+    let one = std.sys.Fs.resolve("$usual/$inner") ?? usual
+    let other = std.sys.Fs.resolve("$d/$inner") ?? d
+    if one != other { out.push(d) }
     out
 }
 
@@ -251,16 +251,24 @@ priv fn current(home: str) -> Option<Catalog>
 
 /// What the person named in `$MARROW_HOME/ignore` and `$MARROW_HOME/programs`. This command's own
 /// calls always stay out.
-priv fn names_given(home: str) -> Named needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+priv fn names_given(home: str) -> Named needs { std.sys.Fs } fails { std.sys.IoError, marrow.Refused } {
     let ignore = lines_in("$home/ignore")?
     ignore.push("marrow")
     Named { ignore, programs: lines_in("$home/programs")? }
 }
 
-priv fn lines_in(path: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+/// The text of a file that the person wrote. Editors and shells on Windows can put a mark before it, or
+/// write it in another encoding.
+priv fn settings(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, marrow.Refused } {
+    let raw = std.sys.Fs.read(path)?
+    let text = std.bytes.to_str(raw) catch { _ => fail Refused { why: "$path is not UTF-8 text; save it as UTF-8" } }
+    if text.starts_with("\u{FEFF}") { text[3..text.len()].clone() } else { text }
+}
+
+priv fn lines_in(path: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, marrow.Refused } {
     let out: Vec<str> = []
     if std.sys.Fs.exists(path)? {
-        let text = std.sys.Fs.read_text(path)?
+        let text = settings(path)?
         for l in text.lines() { if l.trim().len() > 0 { out.push(l.trim().clone()) } }
     }
     out
@@ -340,9 +348,9 @@ priv fn find(home: str, move have: Option<Catalog>, f: Find)
     if f.days is .Some(n) { q.since = ago(n) }
     if f.since is .Some(d) { q.since = since_when(d)? }
     if f.until is .Some(d) { q.until = until_when(d)? }
-    if f.project is .Some(p) { q.project = lowered(p) }
+    if f.project is .Some(p) { q.project = lowered(given_path(p)) }
     if f.account is .Some(a) { q.account = a.clone() }
-    q.here = std.sys.Env.var("PWD") ?? ""
+    q.here = here()
     if !f.own { q.own_session = own_session() }
     let segs: Vec<Segment> = []
     defer close_all(move segs)
@@ -848,7 +856,7 @@ priv fn list(home: str, c: Catalog, l: Listing) needs { Machine } fails { std.Ma
     let since: u32 = if l.days is .Some(n) { ago(n) } else if l.since is .None && l.until is .None && l.project is .None { ago(7) } else { 0 }
     if l.since is .Some(d) { since = since_when(d)? }
     let until: u32 = if l.until is .Some(d) { until_when(d)? } else { u32.MAX }
-    let want = lowered(l.project ?? "")
+    let want = lowered(given_path(l.project ?? ""))
     let rows: Vec<(u32, Vec<u64>)> = []
     let all = sessions(c)
     let times: Map<str, u64> = Map.new()
@@ -907,7 +915,7 @@ priv fn answer(args: Vec<str>)
     if args[0] == "import" {
         let i = cli.parse<marrow.Import>(rest)?
         if !std.sys.Fs.exists(i.folder)? { fail Refused { why: "there is no folder ${i.folder}" } }
-        let folder = std.sys.Fs.resolve(i.folder)?
+        let folder = slashed(std.sys.Fs.resolve(i.folder)?)
         if update(home, .Full, Copies { folder, stands_for: home_dir() })? is .Some(r) {
             name_failed(r.0, r.1)?
             say("found ${r.0.seen} transcripts, ${r.0.files} of them new, kept ${r.0.docs} texts, ${r.0.bad} unreadable lines, ${r.0.failed} files failed\n")?

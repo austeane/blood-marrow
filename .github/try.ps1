@@ -1,0 +1,76 @@
+# Runs the built marrow.exe as people and agents on Windows do. `blood test` covers the rest, but not the
+# program itself:   pwsh .github/try.ps1 ; it also runs in Windows PowerShell 5.1.
+$ErrorActionPreference = 'Stop'
+$marrow = (Resolve-Path "$PSScriptRoot\..\marrow.exe").Path
+$top = Join-Path ([IO.Path]::GetTempPath()) "marrow-try-$PID"
+$utf8 = New-Object System.Text.UTF8Encoding $false
+$failed = 0
+function Check($name, $ok, $got) {
+    if ($ok) { "ok: $name" } else { $script:failed++; "FAILED: $name`n$got" }
+}
+function Put($path, $text) {
+    [IO.Directory]::CreateDirectory((Split-Path $path)) | Out-Null
+    [IO.File]::WriteAllText($path, $text, $utf8)
+}
+function Line($session, $folder, $text) {
+    @{ type = 'user'; sessionId = $session; cwd = $folder; entrypoint = 'cli'; timestamp = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+       message = @{ role = 'user'; content = $text } } | ConvertTo-Json -Compress -Depth 5
+}
+$cafe = "caf$([char]0xe9) $([char]0x732b)"
+try {
+    # Only what Windows itself sets: no HOME, no PWD.
+    foreach ($name in 'HOME', 'PWD', 'MARROW_HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME') { Remove-Item "Env:$name" -ErrorAction SilentlyContinue }
+    $env:USERPROFILE = "$top\S$([char]0xe9)m"
+    $me = $env:USERPROFILE
+    Put "$me\.claude\projects\C--Users-sam-code-shop\a.jsonl" ((Line 'aaaaaaaa-1' 'C:\Users\sam\code\shop' "the walrus sings in the $cafe") + "`r`n")
+    Put "$me\.codex\sessions\2026\12\01\rollout-b.jsonl" ('{"timestamp":"2026-12-01T10:00:00Z","type":"session_meta","payload":{"id":"bbbbbbbb-1","cwd":"D:\\work\\till","originator":"codex_cli_rs","source":"cli"}}' + "`n" +
+        '{"timestamp":"2026-12-01T10:00:01Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"count the zebra coins"}]}}' + "`n")
+
+    [Console]::OutputEncoding = $utf8
+    $out = (& $marrow walrus sings) -join "`n"
+    Check 'a search finds a transcript under USERPROFILE' ($LASTEXITCODE -eq 0 -and $out.Contains('(shop, Claude')) $out
+    Check 'a pipe carries UTF-8' ($out.Contains($cafe)) $out
+    $out = (& $marrow zebra coins) -join "`n"
+    Check 'Codex sessions are found' ($out.Contains('(till, Codex')) $out
+    Check 'the index is under USERPROFILE' (Test-Path "$me\.marrow\catalog") ''
+    $out = (& $marrow $cafe) -join "`n"
+    Check 'words outside ASCII can be asked for' ($out.Contains('walrus sings')) $out
+    $out = (& $marrow list) -join "`n"
+    Check 'list' ($out.Contains('(shop') -or $out.Contains('shop ')) $out
+    $out = (& $marrow show aaaaaaaa 1) -join "`n"
+    Check 'show' ($out.Contains('walrus sings')) $out
+    $out = (& $marrow raw aaaaaaaa 1) -join "`n"
+    Check 'raw' ($out.StartsWith('{') -and $out.Contains('walrus')) $out
+    $files = @(& $marrow files | ForEach-Object { $_ | ConvertFrom-Json })
+    Check 'files' ($files.Count -eq 2 -and (Test-Path $files[0].path) -and $files[0].folder -eq 'C:/Users/sam/code/shop') ($files | Out-String)
+    $out = (& $marrow stats) -join "`n"
+    Check 'stats' ($out.Contains('2 transcripts')) $out
+    $out = (& $marrow index --fresh) -join "`n"
+    Check 'index --fresh' ($LASTEXITCODE -eq 0 -and $out.Contains('read 2 files')) $out
+    $out = (cmd /d /c "`"$marrow`" walrus > `"$top\cmd.txt`" & type `"$top\cmd.txt`"") -join "`n"
+    Check 'cmd' ([IO.File]::ReadAllText("$top\cmd.txt", $utf8).Contains($cafe)) $out
+
+    # While an agent has its transcript open for writing.
+    $open = [IO.File]::Open("$me\.claude\projects\C--Users-sam-code-shop\a.jsonl", 'Append', 'Write', 'ReadWrite')
+    $bytes = $utf8.GetBytes((Line 'aaaaaaaa-1' 'C:\Users\sam\code\shop' 'giraffes hum') + "`n")
+    $open.Write($bytes, 0, $bytes.Length); $open.Flush()
+    $out = (& $marrow giraffes) -join "`n"
+    Check 'a transcript that is open for writing is read' ($out.Contains('giraffes hum')) $out
+    $open.Close()
+
+    # Others on this computer.
+    $who = (Get-Acl "$me\.marrow").Access | ForEach-Object { $_.IdentityReference.Value }
+    "the index can be read by: $($who -join ', ')"
+
+    # Several at once, each with something new to read.
+    $jobs = 1..6 | ForEach-Object {
+        Put "$me\.claude\projects\C--Users-sam-code-shop\n$_.jsonl" ((Line "cccccccc-$_" 'C:\code\shop' "otter number $_") + "`n")
+        Start-Process $marrow 'otter' -NoNewWindow -PassThru -RedirectStandardOutput "$top\out$_" -RedirectStandardError "$top\err$_"
+    }
+    $jobs | ForEach-Object { $_.WaitForExit() }
+    $err = (1..6 | ForEach-Object { [IO.File]::ReadAllText("$top\err$_") }) -join ''
+    Check 'six at once' (-not $err.Contains('cannot')) $err
+    $out = (& $marrow otter --limit 20 --json) -join "`n" | ConvertFrom-Json
+    Check 'and nothing is lost' (@($out).Count -eq 6) ($out | Out-String)
+} finally { Remove-Item -Recurse -Force $top -ErrorAction SilentlyContinue }
+if ($failed) { throw "$failed checks failed" }

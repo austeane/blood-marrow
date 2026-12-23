@@ -354,8 +354,10 @@ pub fn runs(d: [u8], names: Vec<str>) -> bool {
             if at >= d.len() { break }
             let end = at + n.len()
             from = end
+            // On Windows also as `C:\bin\name.exe ...`, with or without quotes.
+            if find_fold(d[end..std.num.min(end + 4, d.len())], std.bytes.of_str(".exe")) == 0 && end + 4 < d.len() { end += if d[end + 4] == '"' { 5 } else { 4 } }
             if end >= d.len() || d[end] != ' ' { continue }
-            if at > 0 && d[at - 1] != '/' && d[at - 1] != ' ' && !is_break(d, at) { continue }
+            if at > 0 && d[at - 1] != '/' && d[at - 1] != '\\' && d[at - 1] != ' ' && !is_break(d, at) { continue }
             let i = at
             loop {
                 while !is_break(d, i) && d[i - 1] != ' ' { i -= 1 }

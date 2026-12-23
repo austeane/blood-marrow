@@ -1,0 +1,39 @@
+namespace marrow
+
+test "a folder on Windows is kept with slashes, and its name is the project" {
+    assert slashed("C:\\Users\\sam\\code\\shop") == "C:/Users/sam/code/shop"
+    assert slashed("\\\\server\\share\\shop") == "//server/share/shop"
+    assert slashed("/home/sam/a\\b") == "/home/sam/a\\b"
+    assert project_of(slashed("C:\\Users\\sam\\code\\shop")) == "shop"
+    assert project_of(slashed("D:\\shop\\.claude\\worktrees\\fix-it")) == "shop"
+}
+
+test "the folder marrow was started in is known without PWD" {
+    provide { std.sys.Host } {
+        let d = provide { std.sys.Env.Test } { here() }
+        assert is_whole_path(d) && !d.contains("\\")
+    }
+}
+
+test "transcripts from Windows give their project, and marrow's own calls there stay out" {
+    provide { Real } { at_home { h =>
+        let line = said("the walrus sings").replace("/tmp/demo", "C:\\\\Users\\\\sam\\\\code\\\\shop")
+        let calls = ["marrow.exe zebra", "C:\\Users\\sam\\.local\\bin\\marrow.exe zebra", "& \"C:\\bin\\Marrow.EXE\" zebra", "C:\\marrow\\run.ps1 giraffe"]
+        for k in 0..calls.len() { line.push(called("t$k", calls[k])) }
+        put(h.file(), line)?
+        let found = h.hits(["walrus"])?
+        assert found[0].project == "shop" && found[0].folder == "C:/Users/sam/code/shop"
+        assert h.finds("giraffe")? && !h.finds("zebra")?
+    }? }
+}
+
+test "settings saved by an editor on Windows are read" {
+    provide { Real } { at_home { h =>
+        put(h.file(), "${said("the walrus sings").trim()}\r\n")?
+        put("${h.path}/roots", "\u{FEFF}# mine\r\nme\tclaude\t${h.src}/..\r\n")?
+        put("${h.path}/ignore", "\u{FEFF}oldsearch\r\n")?
+        assert h.finds("walrus")?
+        std.sys.Fs.write("${h.path}/ignore", [0xff, 0xfe, 'a', 0])?
+        assert h.refused(["walrus"])?.contains("ignore is not UTF-8 text")
+    }? }
+}

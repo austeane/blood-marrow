@@ -1,0 +1,23 @@
+/// Folders and files as Marrow keeps them: with `/` between the names, on Windows too, which takes both.
+namespace marrow
+
+/// `path` with `/` for each `\` when it begins as paths on Windows do, such as `C:\code`. Elsewhere a
+/// name can hold a `\`.
+pub fn slashed(path: str) -> str { if std.path.has_win_prefix(path) { path.replace("\\", "/") } else { path.clone() } }
+
+/// A path, or a part of one, that the person wrote.
+pub fn given_path(path: str) -> str { if std.os.windows() { path.replace("\\", "/") } else { path.clone() } }
+
+/// Whether `path` says where it is by itself, whatever the current folder and drive.
+pub fn is_whole_path(path: str) -> bool {
+    if std.os.windows() { std.path.is_fully_qualified_win(path) } else { path.starts_with("/") }
+}
+
+pub fn home_dir() -> str needs { std.sys.Env } { slashed(std.sys.home_dir() ?? "/") }
+
+/// The folder that marrow was started in. `PWD` keeps the name by which the person went there, but on
+/// Windows only some shells set it, and others pass an old one on.
+pub fn here() -> str needs { std.sys.Fs, std.sys.Env } {
+    if !std.os.windows() && std.sys.Env.var("PWD") is .Some(d) { return d }
+    slashed(std.sys.Fs.resolve(".") ?? "")
+}
