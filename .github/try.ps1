@@ -58,6 +58,15 @@ try {
     Check 'a transcript that is open for writing is read' ($out.Contains('giraffes hum')) $out
     $open.Close()
 
+    # While another program, such as a virus scanner, keeps an old file of the index from being removed.
+    $old = (Get-ChildItem "$me\.marrow\segments")[0].FullName
+    $held = [IO.File]::Open($old, 'Open', 'Read', 'Read')
+    $out = (& $marrow index --fresh) -join "`n"
+    Check 'an old file that is held does no harm' ($LASTEXITCODE -eq 0 -and (Test-Path $old)) $out
+    $held.Close()
+    & $marrow index --fresh | Out-Null
+    Check 'and goes later' (-not (Test-Path $old)) $old
+
     # Others on this computer.
     $who = (Get-Acl "$me\.marrow").Access | ForEach-Object { $_.IdentityReference.Value }
     "the index can be read by: $($who -join ', ')"

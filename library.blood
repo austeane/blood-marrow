@@ -562,7 +562,12 @@ priv fn publish(mut c: Catalog, home: str) needs { std.sys.Fs } fails { std.sys.
     for e in std.sys.Fs.list("$home/$SEGMENTS")? {
         let used = false
         for p in c.parts { if p.name == e.name { used = true } }
-        if !used && is_own(e.name) { std.sys.Fs.remove("$home/$SEGMENTS/${e.name}")? }
+        if used || !is_own(e.name) { continue }
+        try { std.sys.Fs.remove("$home/$SEGMENTS/${e.name}")? } catch { std.sys.IoError { kind, path } => {
+            // On Windows another program, such as a virus scanner, can keep a file from being removed. The
+            // next change removes it then.
+            if !std.os.windows() { fail std.sys.IoError { kind, path } }
+        } }
     }
 }
 

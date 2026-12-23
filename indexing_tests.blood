@@ -588,7 +588,7 @@ test "a second folder by way of a link is the same one" {
     provide { Real } { at_home { mut h =>
         std.sys.Fs.remove("${h.path}/roots")?
         for folder in [".claude/projects/x", "other", "own/projects/x"] { std.sys.Fs.make_dir_all("${h.path}/$folder")? }
-        std.os.symlink("${h.path}/.claude/projects", "${h.path}/other/projects")?
+        link("${h.path}/.claude/projects", "${h.path}/other/projects")?
         put("${h.path}/.claude/projects/x/a.jsonl", said("the walrus sings"))?
         put("${h.path}/own/projects/x/b.jsonl", said("the badger sings", session: "b"))?
         for (folder, count) in [("other", 1u64), ("own/", 2)] {

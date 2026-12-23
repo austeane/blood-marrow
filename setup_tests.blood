@@ -49,7 +49,7 @@ test "setup replaces its older skill, and leaves a link and another tool's skill
             }
             put("${h.path}/.claude/skills/marrow/SKILL.md", "old text\n  $OURS\n")?
             put("${h.path}/.agents/skills/marrow/SKILL.md", "name: marrow, from another tool")?
-            std.sys.Fs.symlink("${h.path}/mine", "${h.path}/.gemini/config/skills/marrow")?
+            link("${h.path}/mine", "${h.path}/.gemini/config/skills/marrow")?
             let out = h.run(["setup"])?
             assert out.contains("Claude Code: brought the skill up to date")
             assert out.contains("Codex: left")

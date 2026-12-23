@@ -113,6 +113,14 @@ fn put_format_6(folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     for name in ["catalog", "segments/0w0-0"] { std.sys.Fs.write("$folder/$name", std.sys.Fs.read("tests/format-6/$name")?)? }
 }
 
+/// Makes `path` stand for the folder `at`. Blood makes no links on Windows, and links of the usual kind
+/// need a setting there, but any user can make a junction.
+fn link(at: str, path: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    if !std.os.windows() { return std.sys.Fs.symlink(at, path)? }
+    let words: Vec<str> = ["/d", "/c", "mklink", "/J", path.replace("/", "\\"), at.replace("/", "\\")]
+    let _ = std.sys.Process.run(std.sys.Command { args: words, ..std.sys.command("cmd.exe") })?
+}
+
 /// Compresses the file at `path` into one beside it, and removes the plain one.
 fn pack(path: str) needs { std.sys.Fs } fails { std.sys.IoError, std.compress.zstd.EncodeError } {
     let out: Vec<u8> = []
