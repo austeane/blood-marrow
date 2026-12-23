@@ -30,6 +30,7 @@ case "$(uname -sm)" in
   'Darwin arm64') name=macos-arm64 ;;
   'Linux x86_64') name=linux-x86_64 ;;
   'Linux aarch64'|'Linux arm64') name=linux-arm64 ;;
+  MINGW*|MSYS*|CYGWIN*) die 'on Windows, use install.ps1; the README says how' ;;
   *) die "there is no ready-made program for $(uname -sm); the README says how to build it" ;;
 esac
 if [ "$name" = macos-arm64 ] && [ "$(sw_vers -productVersion | cut -d. -f1)" -lt 15 ]; then die 'macOS 15 or later is needed'; fi
