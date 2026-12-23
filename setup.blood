@@ -119,8 +119,8 @@ fn teach(skills: str, remove: bool) -> str needs { std.sys.Fs } fails { std.sys.
     if remove {
         if !there { return "has no skill to take away" }
         std.sys.Fs.remove(file)?
-        // Files the person added stay, and so does the folder then.
-        if std.sys.Fs.list(dir)?.len() == 0 { std.sys.Fs.remove_tree(dir)? }
+        // Files the person added stay, and so does the folder then. This call never removes one that has any.
+        if std.sys.Fs.list(dir)?.len() == 0 { std.sys.Fs.remove_os(std.path.OsPath.from_str(dir))? }
         return "took the skill away from $dir"
     }
     if have == SKILL { return "has the skill, in $dir" }
