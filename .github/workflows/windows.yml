@@ -1,94 +1,93 @@
 name: Windows
 
+# Blood has no download for Windows yet. Linux compiles the program to objects with the same Blood as
+# everywhere else, and Windows links them and tries the program out. release.yml calls this too.
 on:
   push:
-    branches: [windows]
+    branches: [main, windows]
+  pull_request:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
   group: windows-ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # The tests need Blood itself on Windows, which is built from its source once and then cached.
+  # `blood test` needs Blood itself on Windows. It is built from its source once, which takes half an
+  # hour, and then comes from the cache. GitHub drops what nobody used for a week.
   BLOOD_KEY: blood-windows-0.0.19-1
   BLOOD_COMMIT: 2d107f137191b2c89b36998034017627a48fbf34 # v0.0.19
 
 jobs:
   objects:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    outputs:
-      cached: ${{ steps.cache.outputs.cache-hit }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: sh .github/install-blood.sh
-      - run: |
+      - name: Compile for Windows
+        env:
+          # Without this, the program needs a processor from about 2013 (x86-64-v3) on.
+          BLOOD_CPU: generic
+        run: |
           sh .github/windows-objects.sh marrow.main objects
-          mkdir objects/licenses
           blood=$(dirname "$(command -v blood)")
+          mkdir objects/licenses
           cp "$blood/LICENSE" objects/licenses/Blood-LICENSE
           cp "$blood/THIRD-PARTY-NOTICES.md" "$blood/UNICODE-LICENSE.txt" objects/licenses/
-        env:
-          BLOOD_CPU: generic
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: objects
+          name: windows-objects
           path: objects
           retention-days: 1
-      - id: cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: blood-windows
-          key: ${{ env.BLOOD_KEY }}
-          enableCrossOsArchive: true
-          lookup-only: true
-      - if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          repository: anomalyco/blood
-          ref: ${{ env.BLOOD_COMMIT }}
-          path: blood-source
-      - if: steps.cache.outputs.cache-hit != 'true'
-        run: |
-          sh blood-source/tools/stage-bootstrap-ws.sh "$RUNNER_TEMP/ws"
-          cd "$RUNNER_TEMP/ws"
-          sh "$GITHUB_WORKSPACE/.github/windows-objects.sh" blood.drive.main "$GITHUB_WORKSPACE/blood-objects"
-      - if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: blood-objects
-          path: blood-objects
-          retention-days: 1
 
-  test:
+  program:
     needs: objects
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: objects
+          name: windows-objects
           path: objects
       - run: .github/link-windows.ps1 -Objects objects -Out marrow.exe
       - run: .github/try.ps1
       - run: .github/try.ps1
         shell: powershell
-      - run: packaging/pack.ps1 -Version ((./marrow.exe --version) -split ' ')[1] -Licenses objects/licenses
-      - run: .github/try-install.ps1 -Version ((./marrow.exe --version) -split ' ')[1]
-      - run: .github/try-install.ps1 -Version ((./marrow.exe --version) -split ' ')[1]
+      - name: Pack
+        run: |
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { (./marrow.exe --version).Split(' ')[1] }
+          packaging/pack.ps1 -Version $version -Licenses objects/licenses
+          "VERSION=$version" >> $env:GITHUB_ENV
+      - run: .github/try-install.ps1 -Version $env:VERSION
+      - run: .github/try-install.ps1 -Version $env:VERSION
         shell: powershell
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-x86_64
+          path: dist/*.zip
+          if-no-files-found: error
 
+  test:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - id: cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: blood-windows
           key: ${{ env.BLOOD_KEY }}
@@ -98,6 +97,8 @@ jobs:
         with:
           name: blood-objects
           path: blood-objects
+          run-id: 51254407397
+          github-token: ${{ github.token }}
       - if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -108,13 +109,12 @@ jobs:
       - if: steps.cache.outputs.cache-hit != 'true'
         run: .github/blood-windows.ps1 -Objects blood-objects -Source blood-source -Out blood-windows
       - if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: blood-windows
           key: ${{ env.BLOOD_KEY }}
           enableCrossOsArchive: true
       - run: |
-          "$PWD\blood-windows\bin" >> $env:GITHUB_PATH
-          'C:\Program Files\LLVM\bin' >> $env:GITHUB_PATH
+          "$PWD\blood-windows\bin", 'C:\Program Files\LLVM\bin' >> $env:GITHUB_PATH
       - run: blood --version; clang --version
       - run: blood test

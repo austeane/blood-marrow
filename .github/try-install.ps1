@@ -51,3 +51,4 @@ try {
     Check 'it leaves another marrow alone' ($LASTEXITCODE -eq 1 -and $out.Contains('different program') -and (Get-FileHash $exe).Hash -eq $before) $out
 } finally { Remove-Item -Recurse -Force $top -ErrorAction SilentlyContinue }
 if ($failed) { throw "$failed checks failed" }
+exit 0

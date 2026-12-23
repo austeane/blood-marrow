@@ -12,7 +12,7 @@ Marrow reads the transcripts of your coding agents. They hold what you typed, wh
 
 - It makes no network connections, and it runs no other programs.
 - It never changes or deletes a transcript.
-- Its index is in `~/.marrow`, and only your user account can read it. The index is not encrypted. It keeps the text of transcripts that you or an agent delete later. To remove everything Marrow has stored, delete that folder.
+- Its index is in `~/.marrow`. On a Mac and on Linux, Marrow lets only your user account into that folder. On Windows it sets no rights of its own: the folder gets those of your user folder, which other accounts can't open, except administrators and the system. If you put the index somewhere else with `MARROW_HOME`, check who can read it there. The index is not encrypted. It keeps the text of transcripts that you or an agent delete later. To remove everything Marrow has stored, delete that folder.
 - Before it stores a text, it replaces what looks like a key, a password or a private key with `[secret]`. It does this by shape, so it can't find them all: a password in an ordinary sentence gets through. Treat the index as you treat the transcripts.
 - `marrow raw` prints the original line of a transcript, with nothing masked.
 

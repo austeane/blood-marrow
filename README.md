@@ -38,6 +38,14 @@ less install.sh      # have a look first
 sh install.sh        # also runs marrow setup
 ```
 
+On Windows 10 or 11 (64-bit), in PowerShell:
+
+```powershell
+curl.exe -fsSLO https://raw.githubusercontent.com/austeane/blood-marrow/main/install.ps1
+notepad install.ps1      # have a look first
+powershell -ExecutionPolicy Bypass -File install.ps1      # also runs marrow setup
+```
+
 `marrow setup` adds a skill, a short text file that says when and how to search, for each agent it finds. With it, your agents use Marrow by themselves.
 
 | | Where it goes |
@@ -46,11 +54,13 @@ sh install.sh        # also runs marrow setup
 | The skill | `~/.claude/skills/marrow` for Claude Code, `~/.agents/skills/marrow` for Codex, `~/.gemini/config/skills/marrow` for agy |
 | The index | `~/.marrow` |
 
-There is no Windows version yet, and none for Macs with an Intel processor.
+On Windows, `~` stands for your user folder, such as `C:\Users\sam`. The program is not signed yet, so Windows may warn about it.
+
+There is no version for Macs with an Intel processor.
 
 To check that it works, run `marrow list`. It shows your sessions of the last seven days. The first run reads all your transcripts, which can take a minute or more when there are many. After that, each command reads only what is new.
 
-The package is called `blood-marrow` because other tools are called Marrow too; the command is `marrow`. If you already have a different `marrow`, the script stops and changes nothing, and `sh install.sh --bin DIR` puts this one somewhere else. `marrow setup` leaves another tool's skill alone.
+The package is called `blood-marrow` because other tools are called Marrow too; the command is `marrow`. If you already have a different `marrow`, the script stops and changes nothing, and `sh install.sh --bin DIR` (`install.ps1 -Bin DIR` on Windows) puts this one somewhere else. `marrow setup` leaves another tool's skill alone.
 
 ### Other ways to add the skill
 
@@ -91,7 +101,7 @@ work	claude	~/.claude-work/projects
 home	codex	~/.codex/sessions
 ```
 
-Only the folders in that file are read then. The names are yours to choose; results show them, and `--account work` searches one account. Without the file, accounts have no names.
+On Windows you can write folders as `C:\Users\sam\...` too; results show them with `/`. Only the folders in that file are read then. The names are yours to choose; results show them, and `--account work` searches one account. Without the file, accounts have no names.
 
 Two more files are optional, with one name on each line:
 
@@ -114,7 +124,7 @@ The text stays in the index when the transcript is deleted later. Claude Code de
 ## Privacy
 
 - Everything stays on your computer. Marrow makes no network connections.
-- The index is in `~/.marrow`. Only your user account can read it, and it is not encrypted. It takes up about 2 GB for one person's 50,000 transcripts.
+- The index is in `~/.marrow`. Only your user account can read it (on Windows, administrators can too), and it is not encrypted. It takes up about 2 GB for one person's 50,000 transcripts.
 - What looks like a key or a password is replaced by `[secret]` before it is stored. That can't find every one, so treat the index as you treat the transcripts. [SECURITY.md](SECURITY.md) says more.
 - To remove everything it stored, delete `~/.marrow`.
 
@@ -145,6 +155,8 @@ The text stays in the index when the transcript is deleted later. Claude Code de
 **What happens to the index when I update Marrow?** It stays. If a new version stores it in another way, the next command reads all your transcripts once more and copies the text of those that are gone from the old index.
 
 **It says that a newer version made the index.** Update Marrow. If you want to stay on the older version, `marrow index --fresh` moves that index into a folder inside `~/.marrow` and makes a new one from your transcripts. The text of transcripts that no longer exist is then only in the index that was moved, and Marrow says how many there are before you decide.
+
+**Letters such as é come out wrong in PowerShell.** That happens when its output goes to another command or into a variable, since PowerShell then expects an older encoding. Run `[Console]::OutputEncoding = [Text.Encoding]::UTF8` first.
 
 **Do I have to keep it up to date?** No. Each command first reads what is new. There is no server and nothing to schedule.
 
