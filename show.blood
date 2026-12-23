@@ -1,7 +1,8 @@
 /// Prints sessions, passages and original lines for an agent to read.
 namespace marrow
 
-priv const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+const MONTH_NAMES: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 
 /// The local date and time at `ns`, as `2026-12-12T14:03:00Z`.
 pub fn local(ns: i64) -> str needs { std.sys.Clock } {

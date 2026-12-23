@@ -40,3 +40,27 @@ test "a word close to a command is taken for one when nothing is found" {
     assert nothing(q, ["version"]).contains("marrow --version")
     assert !nothing(q, ["walrus"]).contains("mean") && !nothing(q, ["lsit", "walrus"]).contains("mean")
 }
+
+fn day(s: str) -> u32 needs { std.sys.Clock } fails { marrow.Refused } { day_in(s)?.0 }
+
+test "a day can be written the way results show it" {
+    provide { std.sys.Host } {
+        assert day("3 Dec 2025")? == day("2025-12-03")? && day("Dec 3, 2025")? == day("2025-12-03")? && day("3 december 2025")? == day("2025-12-03")?
+        assert day("2025-12-03T09:30")? == day("2025-12-03")? + 34_200 && day("2025-12-03 09:30")? == day("2025-12-03")? + 34_200
+        let now = seconds_now().to_u32()
+        for s in ["12-03", "3 Dec", "Dec 3"] { assert day(s)? <= now && now - day(s)? < 367 * 86_400 && local(day(s)?.to_i64() * 1_000_000_000)[5..10] == "12-03" }
+        for (s, days) in [("10d", 10u64), ("3w", 21), ("2m", 60), ("3mo", 90), ("2 months ago", 60), ("1y", 365), ("1 year", 365)] {
+            assert now - since_when(s)? >= (days * 86_400 - 2).to_u32() && now - since_when(s)? <= (days * 86_400 + 2).to_u32()
+        }
+        for bad in ["lastweek", "2026-13-45", "4/1", "31 Feb", "3 Foo", "13", ""] {
+            assert (try { let _ = day_in(bad)?; "" } catch { Refused { why } => why }).contains("is not a day. Write 2026-12-01")
+        }
+    }
+}
+
+test "a day after --since needs no quotes" {
+    assert days_joined(["walrus", "--since", "3", "Dec", "heron"]) == ["walrus", "--since", "3 Dec", "heron"]
+    assert days_joined(["--until", "Dec", "3", "2025"]) == ["--until", "Dec 3 2025"]
+    assert days_joined(["--since", "2026-12-01", "Dec", "3"]) == ["--since", "2026-12-01", "Dec", "3"]
+    assert days_joined(["--since", "3w", "decided"]) == ["--since", "3w", "decided"]
+}

@@ -10,7 +10,7 @@ namespace marrow
 pub struct Again {
     @cli.Command(positional: true, help: "Only what was looked up with any of these words, as one topic with every session") words: Vec<str>,
     @cli.Command(last_wins: true, value_name: "N", help: "Only the last N days") days: Option<u64>,
-    @cli.Command(last_wins: true, value_name: "DATE", help: "Only from this day on: 2026-12-01, or 3w, 10d, 2m ago") since: Option<str>,
+    @cli.Command(last_wins: true, value_name: "DATE", help: "Only from this day on: 2026-12-01, \"1 Dec\", or 10d, 3w, 2m, 1y ago") since: Option<str>,
     @cli.Command(last_wins: true, value_name: "DATE", help: "Only up to the end of this day") until: Option<str>,
     @cli.Command(last_wins: true, value_name: "NAME", help: "Only sessions whose folder contains NAME") project: Option<str>,
     @cli.Command(last_wins: true, value_name: "NAME", help: "Only this account, as named in ~/.marrow/roots") account: Option<str>,
