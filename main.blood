@@ -953,7 +953,7 @@ priv fn parse_show(what: Vec<str>) -> (u64, Option<Query>) fails { marrow.Refuse
 }
 
 priv fn show(home: str, move have: Option<Catalog>, s: Show)
-    needs { Machine } fails { std.sys.IoError, std.Malformed, Damaged, marrow.Refused } {
+    needs { Machine, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged, marrow.Refused } {
     if s.what.len() == 0 { fail Refused { why: "say which session, by the id at the start of a result: marrow show ID, or marrow show ID LINE. marrow list shows recent sessions" } }
     let segs: Vec<Segment> = []
     defer close_all(move segs)
@@ -1275,7 +1275,7 @@ priv fn counted(n: u64, what: str) -> str { "$n $what${if n == 1 { "" } else { "
 /// Prints one line of the transcript itself. `have` is the catalog after a look at what changed, so a
 /// transcript that was replaced by another is not taken for the one that was indexed.
 priv fn raw(home: str, move have: Option<Catalog>, r: Raw)
-    needs { Machine } fails { std.sys.IoError, std.Malformed, Damaged, marrow.Refused } {
+    needs { Machine, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged, marrow.Refused } {
     let line = line_in(r.what)?
     let c = (move have) ?? Catalog.load(home)?
     let (g, at) = locate(mut c, r.what[0])?
@@ -1398,7 +1398,7 @@ priv fn contents(c: Catalog) -> str {
     "${sessions(c).len()} sessions in $files transcripts, $texts texts, ${tenths / 10}.${tenths % 10} MB"
 }
 
-priv fn stats(home: str) needs { Machine } fails { std.sys.IoError, std.Malformed } {
+priv fn stats(home: str) needs { Machine, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
     let c = Catalog.load(home)?
     let left = c.unread()
     let gone = forgotten_in(home)?.len()
