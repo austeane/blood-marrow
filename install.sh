@@ -69,6 +69,7 @@ if [ -n "$first" ] && [ "$first" != "$bin/marrow" ] && ! ours "$first"; then say
 run=marrow
 case ":$PATH:" in *":$bin:"*) ;; *)
   run=$bin/marrow
+  case $run in *' '*) run="'$run'" ;; esac
   add="echo 'export PATH=\"$bin:\$PATH\"' >>"
   case "${SHELL:-}-$(uname -s)" in
     */fish-*) add="fish_add_path '$bin'" ;;
