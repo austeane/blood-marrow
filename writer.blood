@@ -23,6 +23,7 @@ pub fn role_code(r: u8) -> u64 {
     3
 }
 
+@inline(always)
 pub fn role_of(code: u64) -> u8 { ROLES.byte(code & 7) }
 
 pub fn put_varint(mut out: std.bytes.Bytes, x: u64) {

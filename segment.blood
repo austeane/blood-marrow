@@ -125,15 +125,26 @@ pub fn Segment.is_whole(s: Segment) -> bool needs { std.sys.Fs } {
     ok
 }
 
+@inline(always)
 pub fn varint(d: [u8], mut at: u64) -> u64 {
-    let x: u64 = 0
-    let s: u64 = 0
+    let b = d[at].to_u64()
+    if b < 128 {
+        at += 1
+        return b
+    }
+    varint_more(d, b & 127, mut at)
+}
+
+priv fn varint_more(d: [u8], first: u64, mut at: u64) -> u64 {
+    at += 1
+    let x = first
+    let shift: u64 = 7
     loop {
         let b = d[at].to_u64()
         at += 1
-        x |= (b & 127) << s
+        x |= (b & 127) << shift
         if b < 128 { break x }
-        s += 7
+        shift += 7
     }
 }
 
@@ -143,12 +154,43 @@ pub fn Segment.count(s: Segment) -> u64 { (s.runs - s.docs) / DOC_ROW }
 
 pub fn View.count(v: View) -> u64 { (v.runs - v.docs) / DOC_ROW }
 
+/// A segment's document table: file, line, time, role, length, and stretch start of each text.
+@derive(Copy)
+pub struct Docs { priv bytes: [u8] }
+
+@inline(always)
+priv fn read_u32(d: [u8], at: u64) -> u64 {
+    d[at].to_u64() | (d[at + 1].to_u64() << 8) | (d[at + 2].to_u64() << 16) | (d[at + 3].to_u64() << 24)
+}
+
+@inline(always)
+pub fn View.docs_table(v: view View) -> Docs from { v } {
+    Docs { bytes: v.map.view_of()[v.docs..v.runs] }
+}
+
+@inline(always)
+pub fn Docs.file(d: Docs, i: u64) -> u64 { read_u32(d.bytes, i * DOC_ROW) }
+
+@inline(always)
+pub fn Docs.line(d: Docs, i: u64) -> u64 { read_u32(d.bytes, i * DOC_ROW + 4) }
+
+@inline(always)
+pub fn Docs.at(d: Docs, i: u64) -> u32 { read_u32(d.bytes, i * DOC_ROW + 8).to_u32() }
+
+@inline(always)
+pub fn Docs.role(d: Docs, i: u64) -> u8 { role_of(read_u32(d.bytes, i * DOC_ROW + 12)) }
+
+@inline(always)
+pub fn Docs.len(d: Docs, i: u64) -> u64 { read_u32(d.bytes, i * DOC_ROW + 12) >> 3 }
+
+@inline(always)
+pub fn Docs.began(d: Docs, i: u64) -> u64 { read_u32(d.bytes, i * DOC_ROW + 16) }
+
 pub fn View.doc(v: View, i: u64) -> Doc {
-    let at = v.docs + i * DOC_ROW
-    let packed = v.map.read_le(at + 12, 4)
+    let docs = v.docs_table()
     Doc {
-        file: v.map.read_le(at, 4), line: v.map.read_le(at + 4, 4), at: v.map.read_le(at + 8, 4).to_u32(),
-        role: role_of(packed), len: packed >> 3, began: v.map.read_le(at + 16, 4)
+        file: docs.file(i), line: docs.line(i), at: docs.at(i),
+        role: docs.role(i), len: docs.len(i), began: docs.began(i)
     }
 }
 
@@ -213,23 +255,32 @@ pub fn View.like(v: View, piece: Piece) -> Vec<Place> {
 }
 
 pub fn View.find(v: View, term: [u8]) -> Option<Place> {
-    let nb = (v.blocks - v.sparse) / 8
+    let block_count = (v.blocks - v.sparse) / 8
     let d = v.map.view_of()[v.dict..v.sparse]
     let lo = v.blocks_to(term)
     if lo == 0 { return .None }
     let at = v.map.read_le(v.sparse + (lo - 1) * 8, 4)
     let from = v.map.read_le(v.sparse + (lo - 1) * 8 + 4, 4)
-    let end: u64 = if lo < nb { v.map.read_le(v.sparse + lo * 8, 4) } else { d.len() }
-    let cur = std.bytes.Bytes.new()
+    let end: u64 = if lo < block_count { v.map.read_le(v.sparse + lo * 8, 4) } else { d.len() }
+    let term_len = term.len()
+    let matched: u64 = 0
     while at < end {
         let shared = d[at].to_u64()
-        let n = d[at + 1].to_u64()
-        cur.resize(shared, 0)
-        cur.push_bytes(d[at + 2..at + 2 + n])
-        at += 2 + n
+        let suffix_len = d[at + 1].to_u64()
+        if shared < matched { return .None }
+        let suffix_at = at + 2
+        at = suffix_at + suffix_len
         let count = varint(d, mut at)
         let size = varint(d, mut at)
-        if std.bytes.cmp(cur, term) is .Equal { return .Some(Place { count, at: from }) }
+        if shared == matched {
+            let k: u64 = 0
+            while k < suffix_len && matched < term_len && d[suffix_at + k] == term[matched] {
+                k += 1
+                matched += 1
+            }
+            if k == suffix_len && matched == term_len { return .Some(Place { count, at: from }) }
+            if k < suffix_len && (matched == term_len || d[suffix_at + k] > term[matched]) { return .None }
+        }
         from += size
     }
     .None
@@ -238,21 +289,22 @@ pub fn View.find(v: View, term: [u8]) -> Option<Place> {
 /// How many documents hold `term`, already lowercased.
 pub fn View.frequency(v: View, term: [u8]) -> u64 { match v.find(term) { .Some(p) => p.count, .None => 0 } }
 
-/// Streaming cursor over a term's varint postings list (zero heap allocation).
+/// Cursor over a term's document numbers and counts in `post`.
 @derive(Copy)
-pub struct Postings { at: u64, left: u64, doc: u64 }
+pub struct Postings { priv bytes: [u8], at: u64, left: u64, doc: u64 }
 
-pub fn View.postings_of(v: View, place: Place) -> Postings {
-    Postings { at: place.at, left: place.count, doc: 0 }
+@inline(always)
+pub fn View.postings_of(v: view View, place: Place) -> Postings from { v } {
+    Postings { bytes: v.map.view_of()[v.post..v.end], at: place.at, left: place.count, doc: 0 }
 }
 
-pub fn View.next_posting(v: View, mut it: Postings) -> Option<(u64, u64)> {
+@inline(always)
+pub fn View.next_posting(_v: View, mut it: Postings) -> Option<(u64, u64)> {
     if it.left == 0 { return .None }
     it.left -= 1
-    let p = v.map.view_of()[v.post..v.end]
-    let x = varint(p, mut it.at)
+    let x = varint(it.bytes, mut it.at)
     it.doc += x >> 2
-    let tf: u64 = if x & 3 > 0 { x & 3 } else { varint(p, mut it.at) }
+    let tf: u64 = if x & 3 > 0 { x & 3 } else { varint(it.bytes, mut it.at) }
     .Some((it.doc, tf))
 }
 
@@ -333,10 +385,11 @@ pub fn View.unpack(v: View, s: Segment, seg: u64, i: u64, mut u: Unpacked) needs
     s.read_packed(off, size, mut u.zbuf)?
     u.raw = try { std.compress.zstd.decompress(u.zbuf, 1_000_000_000)? } catch { _ => fail Damaged {} }
     u.starts.clear()
+    let docs = v.docs_table()
     let at: u64 = 0
     for k in first..end {
         u.starts.push(at)
-        at += v.doc(k).len
+        at += docs.len(k)
     }
     u.starts.push(at)
     if at > u.raw.len() { fail Damaged {} }

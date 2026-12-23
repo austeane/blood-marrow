@@ -488,8 +488,9 @@ fn narrow(mut q: Query, days: Option<u64>, since: Option<str>, until: Option<str
 }
 
 priv fn find(home: str, move have: Option<Catalog>, f: Find)
-    needs { Machine, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged, marrow.Refused } {
+    needs { Machine, std.os.Libc, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged, marrow.Refused } {
     let q = Query.new()
+    q.workers = std.os.cpu_count()
     if f.mine && f.commands { fail Refused { why: "--mine and --commands leave nothing together; use one" } }
     q.only = if f.mine { 'm' } else if f.commands { 'c' } else { 0 }
     q.limit = f.limit ?? (if q.only != 0 || f.session is .Some(_) { 12 } else { 6 })
