@@ -367,8 +367,8 @@ priv fn find(home: str, move have: Option<Catalog>, f: Find)
     if f.session is .Some(id) {
         let own = own_session()
         if id == "this" && own.len() == 0 { fail Refused { why: "which session is asking is not known here; give its id" } }
-        let (g, at) = locate(c, if id == "this" { own } else { id.clone() })?
-        q.within = if c.sources[at].sub.len() > 0 { [at] } else { g }
+        let (g, at) = locate(mut c, if id == "this" { own } else { id.clone() })?
+        q.within = if c.sources[at].sub.len() > 0 || c.sources[at].part { [at] } else { g }
         // Where the session stands among others no longer matters.
         q.own_session = ""
     }
@@ -393,6 +393,7 @@ priv fn find(home: str, move have: Option<Catalog>, f: Find)
         }
         if found.len() == 0 { out.clear() }
     }
+    for hit in found { tell_apart(mut c, hit.sources) }
     let u = Unpacked.new()
     if f.json {
         out.push_byte('[')
@@ -685,23 +686,45 @@ priv fn as_hit(c: Catalog, segs: Vec<Segment>, hit: Found, q: Query, mut u: Unpa
 }
 
 /// The one session `id` names, and the transcript within it.
-priv fn locate(c: Catalog, id: str) -> (Vec<u64>, u64) fails { marrow.Refused } {
+priv fn locate(mut c: Catalog, id: str) -> (Vec<u64>, u64) fails { marrow.Refused } {
     let all = named(c, id)
-    if all.len() == 0 { fail Refused { why: "no session is called $id; marrow list shows the recent ones" } }
-    if all.len() > 1 {
-        let which = ""
-        for g in all { if which.len() < 300 { which = "$which ${c.sources[g[0]].account}/${c.sources[g[0]].session}" } }
-        fail Refused { why: "${all.len()} sessions match $id:$which" }
-    }
-    let g = all[0].clone()
-    let at = lead(c, g)
+    if all.len() == 0 { fail Refused { why: "no session has the id $id. Ids stand at the start of each result: marrow list shows recent sessions, marrow WORDS finds others" } }
     let parts = id.split("/")
     let bare = parts[parts.len() - 1].clone()
+    if all.len() > 1 {
+        // Subagents of a transcript can be filed under its own id, away from the session it goes on with.
+        let own: Vec<Vec<u64>> = [g.clone() for g in all if (for i in g { if is_file_id(c.sources[i], bare) { break true } } else { false })]
+        if own.len() == 1 { all = own }
+    }
+    if all.len() > 1 {
+        let which = ""
+        for k in 0..std.num.min(all.len(), 5u64) {
+            let s = c.sources[lead(c, all[k])].clone()
+            let name = std.bytes.Bytes.new()
+            put_flat(std.bytes.of_str(if s.title.len() > 0 { s.title } else { s.first }), 60, mut name)
+            which = "$which\n  ${if s.account.len() > 0 { "${s.account}/" } else { "" }}${s.session}  ${name.to_str() ?? ""}"
+        }
+        fail Refused { why: "${all.len()} sessions have an id with $id. Write more of the one you mean:$which${if all.len() > 5 { "\n  ..." } else { "" }}" }
+    }
+    let g = all[0].clone()
+    tell_apart(mut c, g)
+    let at = lead(c, g)
     for i in g {
         let s = c.sources[i].clone()
-        if s.sub.len() > 0 && (s.sub.starts_with(bare) || s.sub.ends_with(bare)) { at = i }
+        if s.sub.len() > 0 && (s.sub.starts_with(bare) || s.sub.ends_with(bare)) || s.part && is_file_id(s, bare) { at = i }
     }
     (g, at)
+}
+
+/// The transcript of the session `g` that a line past the end of its transcript `at` belongs to: the one of
+/// `others`, which have such a line.
+priv fn with_line(c: Catalog, at: u64, line: u64, others: Vec<u64>, command: str) -> u64 fails { marrow.Refused } {
+    if others.len() == 1 { return others[0] }
+    let s = c.sources[at].clone()
+    let none = "${id_of(s, false)} has ${s.lines} lines, so no line $line"
+    if others.len() == 0 { fail Refused { why: none } }
+    let which: Vec<str> = [("marrow $command ${id_of(c.sources[others[k]], false)} $line") for k in 0..std.num.min(others.len(), 5u64)]
+    fail Refused { why: "$none. Other transcripts of that session have one: ${std.text.join(which, ", ")}${if others.len() > 5 { " and ${others.len() - 5} more" } else { "" }}" }
 }
 
 /// Every stored text of source `at`, in the order of its lines: segment, document.
@@ -735,17 +758,38 @@ priv fn show(home: str, move have: Option<Catalog>, s: Show)
     let segs: Vec<Segment> = []
     defer close_all(move segs)
     let c = open_index(home, move have, mut segs)?
-    let (g, at) = locate(c, s.what[0])?
+    let (g, at) = locate(mut c, s.what[0])?
     let (line, focus) = parse_show(s.what)?
-    if line > c.sources[at].lines { fail Refused { why: "that transcript has ${c.sources[at].lines} lines, so no line $line" } }
+    if line > c.sources[at].lines {
+        let others: Vec<u64> = [i for i in g if c.sources[i].lines >= line && (for x in texts_of(segs, i) { if segs[x.0].doc(x.1).line == line { break true } } else { false })]
+        at = with_line(c, at, line, others, "show")?
+    }
     let out = std.bytes.Bytes.new()
-    heading(c, if c.sources[at].sub.len() > 0 { [at] } else { g }, false, mut out)
-    out.push_str("   ${c.sources[at].path}\n\n")
+    let whole = c.sources[at].sub.len() == 0 && !c.sources[at].part
+    heading(c, if whole { g } else { [at] }, false, mut out)
+    out.push_str("   ${c.sources[at].path}\n")
+    if whole && line == 0 { put_parts(c, g, mut out) }
+    out.push_byte('\n')
     let u = Unpacked.new()
     let all = texts_of(segs, at)
     if line > 0 { show_line(segs, all, line, s.around, focus, mut u, mut out)? }
     else { outline(c.sources[at], segs, all, focus, mut u, mut out)? }
     say(out.to_str() ?? "")?
+}
+
+/// Names the other main transcripts of the session `g`, the longest ones, in the order of their time.
+priv fn put_parts(c: Catalog, g: Vec<u64>, mut out: std.bytes.Bytes) needs { std.sys.Clock } {
+    let parts: Vec<u64> = [i for i in g if c.sources[i].part && c.sources[i].said > 1]
+    if parts.len() == 0 { return }
+    parts.sort_by { a, b => if c.sources[a].said > c.sources[b].said { .Less } else if c.sources[a].said < c.sources[b].said { .Greater } else { .Equal } }
+    let few: Vec<u64> = [parts[k] for k in 0..std.num.min(parts.len(), 5u64)]
+    few.sort_by { a, b => if c.sources[a].from < c.sources[b].from { .Less } else if c.sources[a].from > c.sources[b].from { .Greater } else { .Equal } }
+    out.push_str("   This session has more transcripts:")
+    for k in 0..few.len() {
+        let s = c.sources[few[k]].clone()
+        out.push_str("${if k > 0 { "," } else { "" }} marrow show ${id_of(s, false)} (${when_day(s.from)}, ${s.lines} lines)")
+    }
+    out.push_str(if parts.len() > few.len() { " and ${parts.len() - few.len()} shorter ones\n" } else { "\n" })
 }
 
 /// Prints one text around `line`, keeping prose neighbors whole, compressing tool chatter to single
@@ -944,7 +988,8 @@ priv fn raw(home: str, move have: Option<Catalog>, r: Raw)
     needs { Machine } fails { std.sys.IoError, std.Malformed, Damaged, marrow.Refused } {
     let line = line_in(r.what)?
     let c = (move have) ?? Catalog.load(home)?
-    let (_, at) = locate(c, r.what[0])?
+    let (g, at) = locate(mut c, r.what[0])?
+    if line > c.sources[at].lines { at = with_line(c, at, line, [i for i in g if c.sources[i].lines >= line], "raw")? }
     let s = c.sources[at].clone()
     if !std.sys.Fs.exists(s.path)? { fail Refused { why: "the transcript is no longer at ${s.path}; use marrow show" } }
     let out = std.bytes.Bytes.new()

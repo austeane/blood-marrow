@@ -43,6 +43,8 @@ pub struct Source {
     waiting: str = ""
     /// Could not be read to the end; tried again when it changes, or by `marrow index`.
     fault: bool = false
+    /// Goes on with a session that another transcript began, as `tell_apart` found. Not stored.
+    part: bool = false
 }
 
 pub struct Part { name: str, count: u64, text: u64, size: u64 }

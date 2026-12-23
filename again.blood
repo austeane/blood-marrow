@@ -252,6 +252,7 @@ fn again(home: str, move have: Option<Catalog>, a: Again)
     let c = open_index(home, move have, mut segs)?
     if c.sources.len() == 0 { fail no_transcripts(home)? }
     if a.account is .Some(name) { check_account(c, name)? }
+    for g in sessions(c) { tell_apart(mut c, g) }
     let all = asked_before(c, segs, q)?
     let x = Lexicon.of(mut all, segs)
     let found: Vec<Group> = []

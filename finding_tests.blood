@@ -285,3 +285,33 @@ test "one of two accounts has no name" {
         assert h.refused(["walrus", "--account", ""])?.contains("there are: work")
     }? }
 }
+
+test "a session with several transcripts names the one that holds a line" {
+    provide { Real } { at_home { mut h =>
+        let id = "5a0c0000-1111-4111-8111-000000000001"
+        let more = "d9340000-1111-4111-8111-000000000002"
+        put(h.file(id), "${said("count the walrus", session: id.clone())}${said("the badger", session: id.clone())}")?
+        put(h.file(more), "${said("one", session: id.clone())}${said("two", session: id.clone())}${said("now the heron", session: id.clone())}")?
+        assert h.run(["heron"])?.contains("1. 5a0c0000 ") && h.run(["heron"])?.contains("\n  d9340000 3 you: now the heron")
+        assert h.run(["heron", "--mine"])?.contains(" d9340000 3: now the heron")
+        assert h.run(["walrus"])?.contains("\n  1 you: count the walrus")
+        assert h.run(["show", "d9340000", "3"])?.contains("3 you: now the heron")
+        assert h.run(["raw", "d9340000", "1"])?.contains("\"one\"")
+        // The number alone is enough when no other transcript has such a line.
+        assert h.run(["show", "5a0c0000", "3"])?.contains("now the heron")
+        assert h.run(["show", "5a0c0000", "2"])?.contains("the badger") && !h.run(["show", "5a0c0000", "2"])?.contains("two")
+        assert h.run(["show", "5a0c0000"])?.contains("more transcripts: marrow show d9340000 (1 Dec, 3 lines)")
+        assert h.refused(["show", "5a0c0000", "9"])?.contains("has 2 lines, so no line 9")
+        let last = "e0000000-1111-4111-8111-000000000003"
+        put(h.file(last), "${said("a", session: id.clone())}${said("b", session: id.clone())}${said("the otter", session: id.clone())}")?
+        assert h.refused(["show", "5a0c0000", "3"])?.contains("marrow show d9340000 3, marrow show e0000000 3")
+    }? }
+}
+
+test "an id that fits several sessions lists them" {
+    provide { Real } { at_home { mut h =>
+        for (id, text) in [("abcd1111", "count the walrus"), ("abcd2222", "feed the heron")] { put(h.file(id), said(text, session: id.clone()))? }
+        let why = h.refused(["show", "abcd"])?
+        assert why.contains("\n  me/abcd1111  count the walrus\n") && why.contains("\n  me/abcd2222  feed the heron\n")
+    }? }
+}
