@@ -39,7 +39,16 @@ pub struct Match { file: u64, began: u64, score: f64, picks: Vec<Pick> }
 /// One session, with its best stretches first. `twin` says that another account has a session with
 /// the same id, so that the id alone does not name it. `also` lists `(source, twin)` for other
 /// sessions whose matched text was a byte-for-byte copy of this result's.
-pub struct Found { file: u64, score: f64, matches: Vec<Match>, sources: Vec<u64>, twin: bool = false, also: Vec<(u64, bool)> = [] }
+pub struct Found {
+    file: u64
+    score: f64
+    matches: Vec<Match>
+    sources: Vec<u64>
+    twin: bool = false
+    also: Vec<(u64, bool)> = []
+    /// Segment numbers that hold documents of `matches[0].file`, in segment order.
+    lead_segments: Vec<u64> = []
+}
 
 /// Whether two transcripts belong to one session.
 pub fn same_session(a: Source, b: Source) -> bool {
@@ -444,11 +453,17 @@ priv fn Tally.join_hits(mut y: Tally, x: SegmentHits) {
 }
 
 /// What a search knows about its words before it scores any segment: their other forms, how rare
-/// each is, whether it was quoted, and where each stands in every segment.
-struct Terms { forms: Vec<Vec<str>>, rare: Vec<f64>, quoted: Vec<bool>, places: Vec<Vec<Option<Place>>> }
+/// each is, whether it was quoted, where each stands in every segment, and which files each segment holds.
+struct Terms {
+    forms: Vec<Vec<str>>
+    rare: Vec<f64>
+    quoted: Vec<bool>
+    places: Vec<Vec<Option<Place>>>
+    segment_files: Vec<Vec<u32>>
+}
 
-/// Document count and the posting list of every query word and form in segment `s`.
-priv fn segment_places(s: Segment, words: Vec<str>, forms: Vec<Vec<str>>, term_slots: u64) -> Option<(u64, Vec<Option<Place>>)> needs { std.sys.Fs } {
+/// Document count, posting lists of every query word and form, and file list of segment `s`.
+priv fn segment_places(s: Segment, words: Vec<str>, forms: Vec<Vec<str>>, term_slots: u64) -> Option<(u64, Vec<Option<Place>>, Vec<u32>)> needs { std.sys.Fs } {
     let opened: Option<View> = try s.view()
     let .Some(v) = move opened else { return .None }
     defer View.close(move v)
@@ -457,7 +472,7 @@ priv fn segment_places(s: Segment, words: Vec<str>, forms: Vec<Vec<str>>, term_s
         out.push(v.find(words[t]))
         for f in forms[t] { out.push(v.find(f)) }
     }
-    .Some((s.count(), out))
+    .Some((s.count(), out, v.files()))
 }
 
 fn terms_of(segs: Vec<Segment>, q: Query) -> Terms needs { std.sys.Fs, std.tasks.Tasks } fails { Damaged } {
@@ -469,6 +484,7 @@ fn terms_of(segs: Vec<Segment>, q: Query) -> Terms needs { std.sys.Fs, std.tasks
     let total: u64 = 0
     let sums: Vec<u64> = Vec.filled(term_slots, 0u64)
     let places: Vec<Vec<Option<Place>>> = Vec.with_capacity<Vec<Option<Place>>>(parts.len())
+    let segment_files: Vec<Vec<u32>> = Vec.with_capacity<Vec<u32>>(parts.len())
     for entry in move parts {
         let .Some(part) = move entry else { fail Damaged {} }
         total += part.0
@@ -476,8 +492,9 @@ fn terms_of(segs: Vec<Segment>, q: Query) -> Terms needs { std.sys.Fs, std.tasks
             if part.1[j] is .Some(place) { sums[j] += place.count }
         }
         places.push(part.1)
+        segment_files.push(part.2)
     }
-    let y = Terms { forms: [], rare: [], quoted: [], places }
+    let y = Terms { forms: [], rare: [], quoted: [], places, segment_files }
     let at: u64 = 0
     for t in 0..q.words.len() {
         // As common as the commonest of its forms, since any of them counts as the word.
@@ -732,7 +749,7 @@ pub fn search(c: Catalog, segs: Vec<Segment>, mut q: Query) -> Vec<Found>
         reorder(c, segs, all, q, terms, which, heads, every, workers, mut ranked)?
         if truncated { trim_after_last(mut ranked, last) }
     }
-    let (found, stopped) = gather(c, segs, all, ranked, q)
+    let (found, stopped) = gather(c, segs, terms.segment_files, all, ranked, q)
     if truncated && !stopped {
         return finish_full(c, segs, all, q, terms, which, heads, every, workers, raw_scores)?
     }
@@ -830,15 +847,12 @@ priv fn seg_has_hash(segs: Vec<Segment>, mut cache: ViewCache, n: u64, file: u64
 }
 
 /// Lists the segment indices that hold at least one run of `file`, caching the result per `file`.
-priv fn file_segs(segs: Vec<Segment>, file: u64, mut segs_of: Map<u64, Vec<u64>>) -> Vec<u64> needs { std.sys.Fs } {
+priv fn file_segs(segment_files: Vec<Vec<u32>>, file: u64, mut segs_of: Map<u64, Vec<u64>>) -> Vec<u64> {
     if segs_of.lookup(file) is .Some(v) { return v }
     let out: Vec<u64> = []
-    for n in 0..segs.len() {
-        let opened: Option<View> = try segs[n].view()
-        let .Some(v) = move opened else { continue }
-        let has = v.runs_of(file).len() > 0
-        View.close(move v)
-        if has { out.push(n) }
+    let target = file.to_u32()
+    for n in 0..segment_files.len() {
+        if (try segment_files[n].binary_search(target)) is .Ok(_) { out.push(n) }
     }
     segs_of.insert(file, out.clone())
     out
@@ -846,20 +860,20 @@ priv fn file_segs(segs: Vec<Segment>, file: u64, mut segs_of: Map<u64, Vec<u64>>
 
 /// Whether source `file` contains any text matching pick `p`, checking `hint_seg` first before
 /// scanning (and caching) which segments hold `file`.
-priv fn has_pick_text(segs: Vec<Segment>, mut cache: ViewCache, file: u64, hint_seg: u64, mut segs_of: Map<u64, Vec<u64>>, p: Pick, mut u: Unpacked) -> bool needs { std.sys.Fs } {
+priv fn has_pick_text(segs: Vec<Segment>, segment_files: Vec<Vec<u32>>, mut cache: ViewCache, file: u64, hint_seg: u64, mut segs_of: Map<u64, Vec<u64>>, p: Pick, mut u: Unpacked) -> bool needs { std.sys.Fs } {
     if p.len.to_u64() < COPY_MIN || !cached_text(segs, mut cache, p.seg.to_u64(), p.doc.to_u64(), mut u) { return false }
     let hash = std.hash.wyhash(u.text(p.doc.to_u64()), 0)
     if seg_has_hash(segs, mut cache, hint_seg, file, p.len.to_u64(), p.role, hash, mut u) { return true }
-    for n in file_segs(segs, file, mut segs_of) {
+    for n in file_segs(segment_files, file, mut segs_of) {
         if n != hint_seg && seg_has_hash(segs, mut cache, n, file, p.len.to_u64(), p.role, hash, mut u) { return true }
     }
     false
 }
 
 /// Whether source `owner_file` already holds the exact matched text of stretch `g`.
-priv fn stretch_in_session(segs: Vec<Segment>, mut cache: ViewCache, all: Tally, g: u64, owner_file: u64, owner_seg: u64, mut segs_of: Map<u64, Vec<u64>>, only_first: bool, mut u: Unpacked) -> bool needs { std.sys.Fs } {
-    if !has_pick_text(segs, mut cache, owner_file, owner_seg, mut segs_of, all.picks[g * PICKS], mut u) { return false }
-    if pair_pick(all, g, only_first) is .Some(p1) { return has_pick_text(segs, mut cache, owner_file, owner_seg, mut segs_of, p1, mut u) }
+priv fn stretch_in_session(segs: Vec<Segment>, segment_files: Vec<Vec<u32>>, mut cache: ViewCache, all: Tally, g: u64, owner_file: u64, owner_seg: u64, mut segs_of: Map<u64, Vec<u64>>, only_first: bool, mut u: Unpacked) -> bool needs { std.sys.Fs } {
+    if !has_pick_text(segs, segment_files, mut cache, owner_file, owner_seg, mut segs_of, all.picks[g * PICKS], mut u) { return false }
+    if pair_pick(all, g, only_first) is .Some(p1) { return has_pick_text(segs, segment_files, mut cache, owner_file, owner_seg, mut segs_of, p1, mut u) }
     true
 }
 
@@ -894,7 +908,7 @@ priv fn finish_full(c: Catalog, segs: Vec<Segment>, all: Tally, q: Query, terms:
     needs { std.sys.Fs, std.tasks.Tasks } fails { Damaged } {
     let full_ranked = select_top_k(raw_scores, raw_scores.len())
     if q.words.len() > 1 { reorder(c, segs, all, q, terms, which, heads, every, workers, mut full_ranked)? }
-    gather(c, segs, all, full_ranked, q).0
+    gather(c, segs, terms.segment_files, all, full_ranked, q).0
 }
 
 /// Cuts `ranked` right after `last` so stretches that fell behind the pre-reorder cutoff cannot
@@ -1111,7 +1125,7 @@ priv fn cached_text(segs: Vec<Segment>, mut cache: ViewCache, n: u64, i: u64, mu
 /// Groups the stretches by session, best first, as many as were asked for. Copies of an already
 /// admitted stretch collapse into `also` on the first result, while a forked session with its own
 /// unique matching stretch further down still earns a slot of its own.
-fn gather(c: Catalog, segs: Vec<Segment>, all: Tally, ranked: Vec<(f64, u64)>, q: Query) -> (Vec<Found>, bool) needs { std.sys.Fs } {
+fn gather(c: Catalog, segs: Vec<Segment>, segment_files: Vec<Vec<u32>>, all: Tally, ranked: Vec<(f64, u64)>, q: Query) -> (Vec<Found>, bool) needs { std.sys.Fs } {
     // Every message typed is an answer of its own, however many are from one session.
     let most = if q.only != 0 || q.within.len() > 0 { q.limit } else { STRETCHES }
     let dedup = q.within.len() == 0
@@ -1160,7 +1174,7 @@ fn gather(c: Catalog, segs: Vec<Segment>, all: Tally, ranked: Vec<(f64, u64)>, q
             let (dup, h) = seen.check(segs, mut cache, all, g, lr, only_first, found.len(), !known_copy, mut u)
             let dup_owner: Option<u64> = match dup {
                 .Some(owner) => .Some(owner),
-                .None => if known_copy && lr != 0 && stretch_in_session(segs, mut cache, all, g, found[copy_of[file]].file, found[copy_of[file]].matches[0].picks[0].seg.to_u64(), mut segs_of, only_first, mut u) {
+                .None => if known_copy && lr != 0 && stretch_in_session(segs, segment_files, mut cache, all, g, found[copy_of[file]].file, found[copy_of[file]].matches[0].picks[0].seg.to_u64(), mut segs_of, only_first, mut u) {
                     seen.put(lr, h, copy_of[file], g)
                     .Some(copy_of[file])
                 } else { .None },
@@ -1207,8 +1221,18 @@ fn gather(c: Catalog, segs: Vec<Segment>, all: Tally, ranked: Vec<(f64, u64)>, q
         }
         f.also = kept
     }
+    let wanted: Set<str> = Set.new()
+    for f in mut found {
+        if f.matches.len() > 0 {
+            f.lead_segments = file_segs(segment_files, f.matches[0].file, mut segs_of)
+        }
+        wanted.insert(c.sources[f.file].session.clone())
+        for (a, _) in f.also {
+            if c.sources[a].session.len() > 0 { wanted.insert(c.sources[a].session.clone()) }
+        }
+    }
     for i in 0..c.sources.len() {
-        if c.sources[i].dead { continue }
+        if c.sources[i].dead || !wanted.contains(c.sources[i].session) { continue }
         for f in mut found {
             if c.sources[i].session == c.sources[f.file].session {
                 if same_session(c.sources[i], c.sources[f.file]) { f.sources.push(i) } else if c.sources[i].session.len() > 0 { f.twin = true }

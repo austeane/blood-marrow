@@ -333,6 +333,24 @@ pub fn Segment.stale(s: Segment, dead: Vec<bool>) -> u64 needs { std.sys.Fs } fa
     sum
 }
 
+/// The file numbers that have at least one document in this segment, sorted and unique.
+pub fn View.files(v: View) -> Vec<u32> {
+    let count = (v.dict - v.runs) / 8
+    let bytes = v.map.view_of()[v.runs..v.dict]
+    let out: Vec<u32> = Vec.with_capacity<u32>(count)
+    let prev = u64.MAX
+    for k in 0..count {
+        let file = read_u32(bytes, k * 8)
+        if file != prev {
+            prev = file
+            out.push(file.to_u32())
+        }
+    }
+    out.sort_unstable()
+    out.dedup()
+    out
+}
+
 /// The unbroken runs of documents that came from `file`, as first and past-the-end.
 pub fn View.runs_of(v: View, file: u64) -> Vec<(u64, u64)> {
     let out: Vec<(u64, u64)> = []
@@ -342,6 +360,25 @@ pub fn View.runs_of(v: View, file: u64) -> Vec<(u64, u64)> {
         out.push((v.map.read_le(v.runs + k * 8 + 4, 4), if k + 1 < n { v.map.read_le(v.runs + k * 8 + 12, 4) } else { v.count() }))
     }
     out
+}
+
+/// The last agent document `(doc, line)` of stretch `(file, began)` in this segment not after `until`.
+pub fn View.closing_in(v: View, file: u64, began: u64, until: u32) -> Option<(u64, u64)> {
+    let docs = v.docs_table()
+    let best: Option<(u64, u64)> = .None
+    let best_line: u64 = 0
+    for (from, end) in v.runs_of(file) {
+        for i in from..end {
+            if docs.began(i) == began && docs.role(i) == 'a' && docs.at(i) <= until {
+                let line = docs.line(i)
+                if best.is_none() || line >= best_line {
+                    best = .Some((i, line))
+                    best_line = line
+                }
+            }
+        }
+    }
+    best
 }
 
 /// The number of the packed block that holds document `i`.
@@ -449,4 +486,10 @@ pub fn ViewCache.unpack(mut c: ViewCache, segs: Vec<Segment>, n: u64, i: u64, mu
 pub fn ViewCache.runs_of(mut c: ViewCache, segs: Vec<Segment>, n: u64, file: u64) -> Vec<(u64, u64)> needs { std.sys.Fs } fails { Damaged } {
     let k = c.slot(segs, n)?
     c.views[k].runs_of(file)
+}
+
+pub fn ViewCache.closing_in(mut c: ViewCache, segs: Vec<Segment>, n: u64, file: u64, began: u64, until: u32) -> Option<(u64, u64)>
+    needs { std.sys.Fs } fails { Damaged } {
+    let k = c.slot(segs, n)?
+    c.views[k].closing_in(file, began, until)
 }

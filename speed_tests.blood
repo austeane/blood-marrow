@@ -97,7 +97,7 @@ test "trim_after_last prevents fallen top-1200 stretches from stopping gather be
 
         // Without truncating after `last`, the 40 fallen stretches (score 0.40) sit past `last`, fill the
         // 6th session with weak session 5, burn `tail_left` to 0, and return `stopped = true`, hiding session 6.
-        let (untrimmed_found, untrimmed_stopped) = gather(catalog, segments, all, ranked, query)
+        let (untrimmed_found, untrimmed_stopped) = gather(catalog, segments, [], all, ranked, query)
         assert untrimmed_stopped
         assert untrimmed_found.len() == 6 && untrimmed_found[5].file == 5
 
@@ -105,14 +105,14 @@ test "trim_after_last prevents fallen top-1200 stretches from stopping gather be
         // returns `stopped = false`, so `!stopped` triggers the full pass and finds session 6 (score 1.50).
         trim_after_last(mut ranked, last)
         assert ranked[ranked.len() - 1].1 == last
-        let (trimmed_found, trimmed_stopped) = gather(catalog, segments, all, ranked, query)
+        let (trimmed_found, trimmed_stopped) = gather(catalog, segments, [], all, ranked, query)
         assert !trimmed_stopped
         assert trimmed_found.len() == 5
 
         let full_ranked = select_top_k(raw_scores, raw_scores.len())
         for k in 0..full_ranked.len() { full_ranked[k].0 = fallen_rescore(full_ranked[k]) }
         full_ranked.sort_by { x, y => if x.0 > y.0 { .Less } else if x.0 < y.0 { .Greater } else { .Equal } }
-        let (full_found, _) = gather(catalog, segments, all, full_ranked, query)
+        let (full_found, _) = gather(catalog, segments, [], all, full_ranked, query)
         assert full_found.len() == 6 && full_found[5].file == 6
     }
 }
@@ -185,5 +185,34 @@ test "search preserves exact tie order across 1200 stretches, tail fallback, fla
         assert v.find("narwh").is_none() && v.find("narwhals_extra").is_none()
         assert v.find("token0000x").is_none() && v.find("token9999").is_none() && v.find("aaaa_before").is_none() && v.find("zzzz_after").is_none()
         assert h.hits(["zzzz_never_written"])?.len() == 0
+    }? }
+}
+
+test "multi-segment transcript merges stretches and finds closing reply in later segment" {
+    provide { Real } { at_home { mut h =>
+        let initial = std.bytes.Bytes.new()
+        initial.push_str(said("falcon horizon opening question"))
+        initial.push_str(said("early reply in first segment", role: "assistant"))
+        put(h.file("growing"), initial.to_str()?)?
+        let first_out = h.run(["falcon", "horizon"])?
+        assert first_out.contains("early reply in first segment")
+
+        // Append a closing reply without query words to the first stretch, plus a second stretch,
+        // so `growing` spans two segments and exercises multi-segment `closing_all`.
+        let grown = std.bytes.Bytes.new()
+        grown.push_str(initial.to_str()?)
+        grown.push_str(called("c1", "run-check"))
+        grown.push_str(gave("c1", "all green"))
+        grown.push_str(said("final closing verdict in second segment", role: "assistant"))
+        grown.push_str(said("second turn with falcon"))
+        grown.push_str(said("assistant adds horizon here", role: "assistant"))
+        put(h.file("growing"), grown.to_str()?)?
+
+        let split_out = h.run(["falcon", "horizon"])?
+        assert split_out.contains("final closing verdict in second segment")
+
+        let _ = h.run(["index", "--fresh"])?
+        let fresh_out = h.run(["falcon", "horizon"])?
+        assert split_out == fresh_out
     }? }
 }
