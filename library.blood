@@ -133,7 +133,7 @@ pub fn typed_key(text: str) -> u64 { std.hash.wyhash(std.bytes.of_str(text.trim(
 
 struct Done { at: Vec<u64>, sources: Vec<Source>, parts: Vec<Part>, sum: Added, fault: str, rewritten: Vec<u64> }
 
-const FORMAT: str = "marrow 6"
+const FORMAT: str = "marrow 7"
 /// The folder that holds only segments. Nothing outside it is ever removed.
 pub const SEGMENTS: str = "segments"
 
@@ -318,6 +318,8 @@ priv fn key_of(path: str, agent: Agent) -> str {
 
 priv fn note(mut src: Source, at: u32, role: u8, d: [u8]) {
     src.said += 1
+    // A search of the past is not part of the work that a search looks through.
+    if role == 's' { return }
     // A request starts a new stretch; so does a long run of work without one.
     if role == 'm' || (role == 'b' && (src.auto || src.sub.len() > 0)) || src.held >= STRETCH || src.began == 0 {
         src.began = src.lines

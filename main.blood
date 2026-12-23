@@ -156,7 +156,7 @@ pub struct Passage { path: str, line: u64, at: u32, role: str, text: str }
 /// What the person asked for could not be done; the message says why.
 pub struct Refused { why: str }
 
-const HELP: str = "marrow finds what happened in your past agent sessions.\n\n  marrow WORDS...        find sessions. Write 6 to 12 words: the thing, other names for it, what\n                         happened to it. Not all have to fit. Put exact text in quotes: disk \"no space left\"\n  marrow show ID LINE    one text whole, with what stands around it\n  marrow show ID         a session's requests and answers\n  marrow list            recent sessions\n  marrow raw ID LINE     the original transcript line\n\nOnly some texts: --mine (what the person typed), --commands (tool calls), --session ID (one session,\nor `this`). Filters: --since DATE, --until DATE, --days N, --project NAME, --account NAME\nMore: marrow --help, marrow show --help\n\n  marrow index           read new transcripts (every command does this first) and check the index\n  marrow import DIR      read copies of transcripts, such as an unpacked archive\n  marrow files           every transcript as JSON lines, for scripts\n  marrow stats           what is stored\n  marrow setup           teach the agents on this computer to use marrow\n"
+const HELP: str = "marrow finds what happened in your past agent sessions.\n\n  marrow WORDS...        find sessions. Write 6 to 12 words: the thing, other names for it, what\n                         happened to it. Not all have to fit. Put exact text in quotes: disk \"no space left\"\n  marrow show ID LINE    one text whole, with what stands around it\n  marrow show ID         a session's requests and answers\n  marrow list            recent sessions\n  marrow raw ID LINE     the original transcript line\n  marrow again           what agents looked up in several sessions, most often first\n\nOnly some texts: --mine (what the person typed), --commands (tool calls), --session ID (one session,\nor `this`). Filters: --since DATE, --until DATE, --days N, --project NAME, --account NAME\nMore: marrow --help, marrow show --help\n\n  marrow index           read new transcripts (every command does this first) and check the index\n  marrow import DIR      read copies of transcripts, such as an unpacked archive\n  marrow files           every transcript as JSON lines, for scripts\n  marrow stats           what is stored\n  marrow setup           teach the agents on this computer to use marrow\n"
 
 priv fn seconds_now() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000_000).to_u64() }
 
@@ -334,6 +334,16 @@ fn close_all(move segs: Vec<Segment>) {
 /// The session that is asking, when its program says so.
 priv fn own_session() -> str needs { std.sys.Env } { std.sys.Env.var("CLAUDE_CODE_SESSION_ID") ?? (std.sys.Env.var("CODEX_THREAD_ID") ?? "") }
 
+/// Keeps `q` to the days, the project and the account that were asked for.
+fn narrow(mut q: Query, days: Option<u64>, since: Option<str>, until: Option<str>, project: Option<str>, account: Option<str>)
+    needs { std.sys.Clock } fails { marrow.Refused } {
+    if days is .Some(n) { q.since = ago(n) }
+    if since is .Some(d) { q.since = since_when(d)? }
+    if until is .Some(d) { q.until = until_when(d)? }
+    if project is .Some(p) { q.project = lowered(given_path(p)) }
+    if account is .Some(a) { q.account = a.clone() }
+}
+
 priv fn find(home: str, move have: Option<Catalog>, f: Find)
     needs { Machine, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged, marrow.Refused } {
     let q = Query.new()
@@ -345,11 +355,7 @@ priv fn find(home: str, move have: Option<Catalog>, f: Find)
     if f.words.len() == 0 { fail Refused { why: "say what to look for, in 6 to 12 words" } }
     if q.words.len() == 0 { fail Refused { why: "say what to look for in words of at least two letters" } }
     if q.limit == 0 { fail Refused { why: "--limit must be at least 1" } }
-    if f.days is .Some(n) { q.since = ago(n) }
-    if f.since is .Some(d) { q.since = since_when(d)? }
-    if f.until is .Some(d) { q.until = until_when(d)? }
-    if f.project is .Some(p) { q.project = lowered(given_path(p)) }
-    if f.account is .Some(a) { q.account = a.clone() }
+    narrow(mut q, f.days, f.since, f.until, f.project, f.account)?
     q.here = here()
     if !f.own { q.own_session = own_session() }
     let segs: Vec<Segment> = []
@@ -616,7 +622,7 @@ pub fn nothing(q: Query, words: Vec<str>) -> str {
 
 /// The command that `word` is a slip of the finger away from.
 priv fn meant(word: str) -> Option<str> {
-    for name in ["show", "list", "raw", "index", "import", "files", "stats", "help"] { if is_slip(word, name) { return .Some(name.clone()) } }
+    for name in ["show", "list", "raw", "index", "import", "files", "stats", "help", "again"] { if is_slip(word, name) { return .Some(name.clone()) } }
     if word == "version" { .Some("--version") } else { .None }
 }
 
@@ -763,7 +769,7 @@ priv fn show_line(segs: Vec<Segment>, all: Vec<(u64, u64)>, line: u64, around: u
     }
     if around > 0 && hi < all.len() {
         let last_r = segs[all[hi - 1].0].doc(all[hi - 1].1).role
-        if last_r == 'c' || last_r == 't' || !(for k in (mid + 1)..hi { if segs[all[k].0].doc(all[k].1).role == 'a' { break true } } else { false }) {
+        if is_tool(last_r) || !(for k in (mid + 1)..hi { if segs[all[k].0].doc(all[k].1).role == 'a' { break true } } else { false }) {
             for k in hi..std.num.min(all.len(), hi + 20) {
                 let e = segs[all[k].0].doc(all[k].1)
                 if e.role == 'a' && e.len >= 12 { ans_k = k; break }
@@ -789,6 +795,9 @@ priv fn show_line(segs: Vec<Segment>, all: Vec<(u64, u64)>, line: u64, around: u
     }
 }
 
+/// Whether a text comes from a tool call: the call, its result, or what it looked up.
+priv fn is_tool(role: u8) -> bool { role == 'c' || role == 't' || role == 's' }
+
 priv fn put_show_entry(segs: Vec<Segment>, at: (u64, u64), is_target: bool, near_prose: bool, focus: Option<Query>, mut u: Unpacked, mut out: std.bytes.Bytes) fails { Damaged } {
     let (n, i) = at
     let d = segs[n].doc(i)
@@ -798,7 +807,7 @@ priv fn put_show_entry(segs: Vec<Segment>, at: (u64, u64), is_target: bool, near
     if is_target {
         if focus is .Some(q) { put_focused(raw, q, 1000, 2200, 800, mut out) } else { put_ends(raw, 3200, 1500, mut out) }
         out.push_str("\n\n")
-    } else if near_prose && d.role != 'c' && d.role != 't' {
+    } else if near_prose && !is_tool(d.role) {
         put_ends(raw, 700, 300, mut out)
         out.push_str("\n\n")
     } else {
@@ -1071,6 +1080,7 @@ priv fn answer(args: Vec<str>)
     if args[0] == "show" { let s = cli.parse<marrow.Show>(rest)?; show(home, current(home)?, s)?; return }
     if args[0] == "raw" { let r = cli.parse<marrow.Raw>(rest)?; raw(home, current(home)?, r)?; return }
     if args[0] == "list" { let l = cli.parse<marrow.Listing>(rest)?; list(home, current(home)? ?? Catalog.load(home)?, l)?; return }
+    if args[0] == "again" { let a = cli.parse<marrow.Again>(rest)?; again(home, current(home)?, a)?; return }
     if args[0] == "stats" && args.len() == 1 {
         if kind_at(home)? is .Older { let _ = current(home)? }
         stats(home)?

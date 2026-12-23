@@ -30,7 +30,8 @@ pub fn waiting_indexes(home: str) -> Vec<str> needs { std.sys.Fs } fails { std.s
 
 /// The catalog of the older index in `dir`.
 priv fn old_catalog(dir: str) -> Catalog needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    // Format 6 is still the present one. When that changes, its reader moves here.
+    // Format 6 is laid out like the present one and lacks only the searches of the past, which stand
+    // nowhere but in the transcripts. When the layout changes, its reader moves here.
     catalog_in(std.sys.Fs.read_text("$dir/catalog")?)
 }
 

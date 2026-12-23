@@ -102,18 +102,25 @@ pub fn Query.ask(mut q: Query, text: str) {
     }
 }
 
+/// Whether `w` is long enough, and only letters, so that it can have other forms.
+priv fn is_plain_word(w: str) -> bool {
+    for b in std.bytes.of_str(w) { if b < 'a' || b > 'z' { return false } }
+    w.len() >= 4
+}
+
+/// What the forms of an English word have in common; `w` itself when it has no ending.
+pub fn stem_of(w: str) -> str {
+    if is_plain_word(w) {
+        for end in ["ing", "ed", "es", "s"] { if w.ends_with(end) && w.len() - end.len() >= 3 { return w[0..w.len() - end.len()].clone() } }
+    }
+    w.clone()
+}
+
 /// Other forms of an English word worth matching: plural, past and `-ing`.
 pub fn forms_of(w: str) -> Vec<str> {
     let out: Vec<str> = []
-    if w.len() < 4 { return out }
-    for b in std.bytes.of_str(w) { if b < 'a' || b > 'z' { return out } }
-    let stem = w.clone()
-    for end in ["ing", "ed", "es", "s"] {
-        if w.ends_with(end) && w.len() - end.len() >= 3 {
-            stem = w[0..w.len() - end.len()].clone()
-            break
-        }
-    }
+    if !is_plain_word(w) { return out }
+    let stem = stem_of(w)
     for end in ["", "s", "e", "es", "ed", "ing"] {
         let f = "$stem$end"
         if f != w { out.push(f) }
@@ -169,7 +176,7 @@ priv fn role_weight(d: Doc) -> f64 {
 const TYPED: u64 = 1500
 
 pub fn role_name(r: u8) -> str {
-    match r { 'm' => "you", 'a' => "agent", 'b' => "brief", 'c' => "tool", _ => "output" }
+    match r { 'm' => "you", 'a' => "agent", 'b' => "brief", 'c' => "tool", 's' => "looked up", _ => "output" }
 }
 
 /// Which sources a query may use at all.

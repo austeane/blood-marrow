@@ -2,7 +2,7 @@
 namespace marrow
 
 /// The texts of one line. Roles: `m` typed by the person, `a` the agent's prose, `b` a prompt from
-/// a script or another agent, `c` a tool call, `t` a tool result.
+/// a script or another agent, `c` a tool call, `t` a tool result, `s` what a call looked up in past sessions.
 /// Names that change how transcripts are read: commands whose calls and results are left out, such as
 /// history search finding itself, and programs that start sessions, so that nobody typed what those hold.
 pub struct Named { ignore: Vec<str>, programs: Vec<str> }
@@ -58,9 +58,16 @@ pub fn Said.clear(mut s: Said) {
 /// Tools whose input is text to keep, even when it mentions a search command.
 const TEXT_TOOLS: Vec<str> = ["Write", "Edit", "MultiEdit", "NotebookEdit", "apply_patch", "edit_file", "write_file", "invoke_subagent", "Agent", "Task", "SendMessage"]
 
-/// Keeps a tool call unless it searched history; then its result, named `id`, is left out too.
+/// Keeps a tool call. Of one that searched history only what it looked for stays, and its result, named
+/// `id`, is left out too: a later search would find those instead of the thing itself.
 priv fn Said.put_call(mut s: Said, id: str, name: str, one: std.bytes.Bytes) {
-    if !TEXT_TOOLS.contains(name) && runs(one, s.named.ignore) { s.skipped.push(plain_id(id)) } else { s.put('c', one) }
+    if TEXT_TOOLS.contains(name) || !runs(one, s.named.ignore) { s.put('c', one); return }
+    s.skipped.push(plain_id(id))
+    for q in searches_in(one, s.named.ignore) {
+        let text = std.bytes.Bytes.new()
+        text.push_str(q)
+        s.put('s', text)
+    }
 }
 
 /// `id` without white space, so that ids can be kept in a list on one line.
@@ -150,15 +157,21 @@ priv fn call(name: str, input: std.json.Cursor, mut out: std.bytes.Bytes) fails 
     if input.kind()? is .Object { fields(input, mut out)? }
 }
 
-/// The values of an object: text as it is, numbers with their name.
+/// The values of an object: text as it is, numbers with their name. A command has its lines to itself.
 priv fn fields(o: std.json.Cursor, mut out: std.bytes.Bytes) fails { std.json.Bad } {
     let it = o
+    let after = false
     while it.next_field()? is .Some(f) {
+        let command = std.json.key_eq(f.key_raw, "command") || std.json.key_eq(f.key_raw, "cmd") || std.json.key_eq(f.key_raw, "CommandLine")
         if f.value.kind()? is .Str {
             let s = f.value.as_str()?
-            out.push_byte(if s.len() > 200 || std.json.key_eq(f.key_raw, "command") || std.json.key_eq(f.key_raw, "cmd") || std.json.key_eq(f.key_raw, "CommandLine") { '\n' } else { ' ' })
+            out.push_byte(if s.len() > 200 || command || after { '\n' } else { ' ' })
             put_ends(s, CALL_KEEP, 0, mut out)
-        } else { inside(f.value, f.key_raw, mut out)? }
+        } else {
+            if after { out.push_byte('\n') }
+            inside(f.value, f.key_raw, mut out)?
+        }
+        after = command
     }
 }
 

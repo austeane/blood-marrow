@@ -1,0 +1,92 @@
+/// Whether `marrow again` counts what separate sessions looked up, and nothing else meets those searches.
+namespace marrow
+
+/// Where and when a made-up session looked something up.
+struct Asking { session: str, day: str = "01", second: str = "00", start: str = "cli", folder: str = "/tmp/demo", first: str = "" }
+
+/// A session that begins with a request and then runs each of `commands`.
+fn asking(how: Asking, commands: Vec<str>) -> str {
+    let base = "\"sessionId\": \"${how.session}\", \"cwd\": \"${how.folder}\", \"entrypoint\": \"${how.start}\", \"timestamp\": \"2026-12-${how.day}T10:00:${how.second}Z\""
+    let first = if how.first.len() > 0 { how.first.clone() } else { "please help with ${how.session}" }
+    let out = "{\"type\": \"user\", $base, \"message\": {\"role\": \"user\", \"content\": ${js(first)}}}\n"
+    for k in 0..commands.len() {
+        out.push("{\"type\": \"assistant\", $base, \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"t$k\", \"name\": \"Bash\", \"input\": {\"command\": ${js(commands[k])}, \"description\": \"Search history\"}}]}}\n")
+    }
+    out
+}
+
+/// Four sessions that asked about webhook retries or disk space, among enough other text that these words
+/// are rare.
+fn Home.fill(h: Home) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let other = ""
+    for n in 0..300 { other.push(said("note $n on the walrus", session: "notes")) }
+    put(h.file("notes"), other)?
+    put(h.file("a"), asking(Asking { session: "aaaaaaaa" }, ["marrow webhook retry policy | head", "ls"]))?
+    put(h.file("b"), asking(Asking { session: "bbbbbbbb", day: "03", folder: "/tmp/shop" }, ["marrow retry webhook payment --since 3w; marrow webhook retries --mine"]))?
+    put(h.file("c"), asking(Asking { session: "cccccccc", day: "05" }, ["marrow webhook backoff retry", "oldsearch search \"disk full\" --json"]))?
+    put(h.file("d"), asking(Asking { session: "dddddddd", day: "06" }, ["for q in \"disk full\" \"heron nest\"; do marrow \"$$q\"; done"]))?
+}
+
+test "what several sessions looked up comes first, with its count, days and sessions to open" {
+    provide { Real } { at_home { mut h =>
+        h.fill()?
+        let out = h.run(["again"])?
+        let rows: Vec<str> = [l.clone() for l in out.lines() if !l.starts_with("  ")]
+        assert rows == ["webhook, retry: 3 sessions on 3 days, 1 Dec to 5 Dec", "disk, full: 2 sessions on 2 days, 5 Dec to 6 Dec"]
+        assert out.contains("  cccccccc 2 (5 Dec) webhook backoff retry\n") && out.contains("  aaaaaaaa 2 (1 Dec) webhook retry policy\n")
+        assert !out.contains("heron")
+        assert h.run(["show", "cccccccc", "2"])?.contains("2 looked up: webhook backoff retry")
+    }? }
+}
+
+test "a copy of a session counts once, and a script not at all" {
+    provide { Real } { at_home { mut h =>
+        h.fill()?
+        let same = "please help with aaaaaaaa"
+        put(h.file("e"), asking(Asking { session: "eeeeeeee", first: same.clone() }, ["marrow webhook retry policy | head", "marrow retry webhook limits"]))?
+        put(h.file("f"), asking(Asking { session: "ffffffff", first: same }, ["marrow webhook retry storm"]))?
+        put(h.file("g"), asking(Asking { session: "99999999", day: "08", start: "sdk-cli" }, ["marrow webhook retry storm"]))?
+        assert h.run(["again"])?.starts_with("webhook, retry: 3 sessions on 3 days, 1 Dec to 5 Dec\n")
+    }? }
+}
+
+test "words, days, the project and the asking session narrow it" {
+    provide { Real } { at_home { mut h =>
+        h.fill()?
+        assert h.run(["again", "retries", "nest"])?.starts_with("retry, nest: 4 sessions on 4 days, 1 Dec to 6 Dec\n  dddddddd 2 (6 Dec) heron nest\n")
+        assert h.run(["again", "retry", "--limit", "1"])?.contains("\n  and 2 more; --limit N shows more\n")
+        assert h.run(["again", "--since", "2026-12-04"])?.starts_with("disk, full: 2 sessions")
+        assert h.run(["again", "webhook", "--project", "shop"])?.starts_with("webhook: 1 session on 1 day, 3 Dec\n")
+        assert h.run(["again", "otter"])? == "Nothing there was looked up in more than one session.\n"
+        h.env = [("CLAUDE_CODE_SESSION_ID", "cccccccc")]
+        assert h.run(["again"])?.starts_with("webhook, retry: 2 sessions on 2 days, 1 Dec to 3 Dec\n")
+    }? }
+}
+
+test "again prints every search as JSON" {
+    provide { Real } { at_home { mut h =>
+        h.fill()?
+        let all = std.json.decode<Vec<Topic>>(h.run(["again", "--json"])?)?
+        assert all.len() == 2 && all[0].words == ["webhook", "retry"] && all[0].sessions == 3 && all[0].days == 3
+        assert all[0].searches.len() == 4 && all[0].searches[1].text == "retry webhook payment" && all[0].searches[1].project == "shop"
+        assert all[0].from == all[0].searches[0].at && all[0].to == all[0].searches[3].at
+    }? }
+}
+
+test "a search does not find earlier searches" {
+    provide { Real } { at_home { mut h =>
+        h.fill()?
+        put(h.file("x"), said("the webhook must retry with backoff", session: "xxxxxxxx"))?
+        let found = h.hits(["webhook", "retry", "backoff"])?
+        assert found.len() == 1 && found[0].session == "xxxxxxxx"
+        assert h.hits(["\"webhook retry\""])?.len() == 0 && h.hits(["policy", "--commands"])?.len() == 0
+        assert h.hits(["webhook", "--session", "aaaaaaaa"])?.len() == 0
+    }? }
+}
+
+test "a secret in a search is masked" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("a"), asking(Asking { session: "aaaaaaaa" }, ["marrow ghp_abcdefghijklmnopqrstuvwxyz0123456789 leaked"]))?
+        assert h.run(["show", "aaaaaaaa", "2"])?.contains("looked up: [secret] leaked")
+    }? }
+}

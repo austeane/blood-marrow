@@ -1,0 +1,40 @@
+/// Whether what a command looked up is read out of it, however it is written.
+namespace marrow
+
+fn looked_up(command: str) -> Vec<str> { searches_in(std.bytes.of_str(command), ["marrow", "oldsearch"]) }
+
+test "a search is what stands after the name, without the options" {
+    assert looked_up("Bash\nmarrow webhook retry policy --since 3w payment failed --mine backoff --limit=4 2>/dev/null | head") == ["webhook retry policy payment failed backoff"]
+    assert looked_up("cd /tmp && MARROW_HOME=x ~/.local/bin/marrow 'disk full'; ls") == ["disk full"]
+    assert looked_up("marrow redis \"connection refused\"\nFind the fix") == ["redis \"connection refused\""]
+    assert looked_up("marrow a disk \\\n  full") == ["a disk full"]
+}
+
+test "several searches in one command are kept apart" {
+    assert looked_up("marrow disk full & marrow docker prune & wait; marrow disk full") == ["disk full", "docker prune"]
+}
+
+test "a loop over searches gives each of them" {
+    let loops = "for q in \"disk full\" 'docker prune' colima; do echo \"== $$q\"; marrow \"$$q\" --limit 3; done"
+    assert looked_up(loops) == ["disk full", "docker prune", "colima"]
+    assert looked_up("marrow \"$$q\"") == [] && looked_up("marrow $$1 $$2") == []
+}
+
+test "a search inside the text of a script ends where that text ends" {
+    assert looked_up("exec const r = await run({cmd:\"marrow \\\"disk full\\\" docker\", wait: 1000})") == ["\"disk full\" docker"]
+    assert looked_up("exec run({cmd:\"cd x && marrow disk full\",wait:1})") == ["disk full"]
+    assert looked_up("exec run('marrow disk full\\nls -la')") == ["disk full"]
+    assert looked_up("exec run(`marrow '\\\"disk full\\\" docker'`)") == ["\"disk full\" docker"]
+}
+
+test "another history tool counts when it is told to search or given quoted text" {
+    assert looked_up("oldsearch search \"disk full\" --json --limit 5") == ["disk full"]
+    assert looked_up("oldsearch 'disk full'") == ["disk full"]
+    assert looked_up("oldsearch status --json") == [] && looked_up("oldsearch view /tmp/a.jsonl -n 3") == []
+}
+
+test "what is not a search is not taken for one" {
+    for c in ["marrow show 1f0c9a52 cookie", "marrow list --days 3", "marrow --help", "git -C ~/dev/marrow log", "marrow again disk", "echo marrow", "Marrow reads new transcripts", "marrow # comment", "marrow \"<words>\"", "marrow raw 1f0c9a52 2"] {
+        assert looked_up(c) == []
+    }
+}

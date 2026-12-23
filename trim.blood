@@ -344,34 +344,38 @@ priv fn is_break(d: [u8], i: u64) -> bool {
 
 const BEFORE: Vec<str> = ["time", "env", "do", "then", "else", "exec", "command", "nohup", "timeout", "if", "while", "!"]
 
-/// Whether the shell text `d` runs one of the commands `names`, as `name ...` or `path/name ...`,
-/// perhaps after settings such as `A=b` or a word such as `time`.
-pub fn runs(d: [u8], names: Vec<str>) -> bool {
-    for n in names {
-        let from: u64 = 0
+/// Where the words begin that the shell text `d` gives the command `n` when it next runs that, at or after
+/// `start`: as `name ...` or `path/name ...`, perhaps after settings such as `A=b` or a word such as
+/// `time`. The length of `d` when it doesn't.
+pub fn next_run(d: [u8], n: str, start: u64) -> u64 {
+    let from = start
+    loop {
+        let at = from + find_fold(d[from..d.len()], std.bytes.of_str(n))
+        if at >= d.len() { return d.len() }
+        let end = at + n.len()
+        from = end
+        // On Windows also as `C:\bin\name.exe ...`, with or without quotes.
+        if find_fold(d[end..std.num.min(end + 4, d.len())], std.bytes.of_str(".exe")) == 0 && end + 4 < d.len() { end += if d[end + 4] == '"' { 5 } else { 4 } }
+        if end >= d.len() || d[end] != ' ' { continue }
+        if at > 0 && d[at - 1] != '/' && d[at - 1] != '\\' && d[at - 1] != ' ' && !is_break(d, at) { continue }
+        let i = at
         loop {
-            let at = from + find_fold(d[from..d.len()], std.bytes.of_str(n))
-            if at >= d.len() { break }
-            let end = at + n.len()
-            from = end
-            // On Windows also as `C:\bin\name.exe ...`, with or without quotes.
-            if find_fold(d[end..std.num.min(end + 4, d.len())], std.bytes.of_str(".exe")) == 0 && end + 4 < d.len() { end += if d[end + 4] == '"' { 5 } else { 4 } }
-            if end >= d.len() || d[end] != ' ' { continue }
-            if at > 0 && d[at - 1] != '/' && d[at - 1] != '\\' && d[at - 1] != ' ' && !is_break(d, at) { continue }
-            let i = at
-            loop {
-                while !is_break(d, i) && d[i - 1] != ' ' { i -= 1 }
-                while i > 0 && d[i - 1] == ' ' { i -= 1 }
-                if is_break(d, i) { return true }
-                let k = i
-                while !is_break(d, k) && d[k - 1] != ' ' { k -= 1 }
-                let word = std.bytes.to_str(d[k..i]) ?? ""
-                let number = (std.num.parse_u64(word) ?? 0) > 0
-                if !number && !word.contains("=") && !BEFORE.contains(word) { break }
-                i = k
-                if is_break(d, i) { return true }
-            }
+            while !is_break(d, i) && d[i - 1] != ' ' { i -= 1 }
+            while i > 0 && d[i - 1] == ' ' { i -= 1 }
+            if is_break(d, i) { return end }
+            let k = i
+            while !is_break(d, k) && d[k - 1] != ' ' { k -= 1 }
+            let word = std.bytes.to_str(d[k..i]) ?? ""
+            let number = (std.num.parse_u64(word) ?? 0) > 0
+            if !number && !word.contains("=") && !BEFORE.contains(word) { break }
+            i = k
+            if is_break(d, i) { return end }
         }
     }
+}
+
+/// Whether the shell text `d` runs one of the commands `names`.
+pub fn runs(d: [u8], names: Vec<str>) -> bool {
+    for n in names { if next_run(d, n, 0) < d.len() { return true } }
     false
 }

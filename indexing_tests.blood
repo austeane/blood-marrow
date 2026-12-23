@@ -451,7 +451,7 @@ fn names_in(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoErro
 // This has to hold in every later version, whichever way that stores its own index.
 test "an index of format 6 can be searched" {
     provide { Real } { at_home { mut h =>
-        put_format_6(h.path)?
+        put_format(6, h.path)?
         put(h.file(), said("the walrus sings"))?
         assert h.hits(["walrus"])?.len() == 2
         let old = h.hits(["marmot"])?
@@ -461,13 +461,23 @@ test "an index of format 6 can be searched" {
     }? }
 }
 
+test "an index of format 7 can be searched, and lists what was looked up" {
+    provide { Real } { at_home { mut h =>
+        put_format(7, h.path)?
+        put(h.file(), said("the walrus sings"))?
+        assert h.hits(["walrus"])?.len() == 2 && h.hits(["otter"])?.len() == 0
+        assert h.run(["show", "7a7a7a7a", "1"])?.contains("marmot sleeps")
+        assert h.run(["again", "otter"])?.starts_with("otter: 2 sessions on 2 days")
+    }? }
+}
+
 test "an older index is carried over" {
     provide { Real } { at_home { mut h =>
         for (name, id) in [("a", "aaaaaaaa"), ("b", "bbbbbbbb"), ("c", "cccccccc")] {
             put(h.file(name), said("the walrus sings number$name", session: id.clone()))?
         }
         h.run(["index"])?
-        put_format_6("${h.path}/upgrading-2")?
+        put_format(6, "${h.path}/upgrading-2")?
         std.sys.Fs.make_dir_all("${h.path}/upgrading-1")?
         for name in ["segments", "catalog"] { std.sys.Fs.rename("${h.path}/$name", "${h.path}/upgrading-1/$name")? }
         std.sys.Fs.remove(h.file("b"))?
@@ -490,7 +500,7 @@ test "an older index is carried over" {
 
 test "a damaged older index is kept" {
     provide { Real } { at_home { mut h =>
-        put_format_6("${h.path}/upgrading-1")?
+        put_format(6, "${h.path}/upgrading-1")?
         put(h.file(), said("the walrus sings"))?
         let part = "${h.path}/upgrading-1/segments/0w0-0"
         let d = std.sys.Fs.read(part)?
@@ -503,7 +513,7 @@ test "a damaged older index is kept" {
 
 test "a mistake in the roots file leaves an older index where it is" {
     provide { Real } { at_home { mut h =>
-        put_format_6("${h.path}/upgrading-1")?
+        put_format(6, "${h.path}/upgrading-1")?
         h.roots([("me", "cursor", h.src.clone())])?
         h.refused(["walrus"])?
         assert std.sys.Fs.exists("${h.path}/upgrading-1/catalog")?

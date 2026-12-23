@@ -9,7 +9,11 @@ pub const DOC_ROW: u64 = 20
 /// Text held by one segment before the next begins. It sets the peak memory of a build.
 pub const SEGMENT_TEXT: u64 = 50_331_648
 
-const ROLES: str = "mabct"
+const ROLES: str = "mabcts"
+
+/// The only word that a search of past sessions is filed under. Nothing anyone looks for is this short,
+/// so an ordinary search never meets one, and listing them all takes one lookup.
+pub const SEARCHED: str = "?"
 
 pub fn role_code(r: u8) -> u64 {
     for i in 0..ROLES.len() {
@@ -151,17 +155,23 @@ priv fn Writer.index_text(mut w: Writer, doc: u64, d: [u8]) {
         let len = word_end(d, x) - from
         if len < 2 { continue }
         for k in 0..len { low[k] = std.text.ascii_lower(d[from + k]) }
-        let t = w.term(low[0..len])
-        if w.last_doc[t].to_u64() == doc {
-            let p = w.last_pair[t].to_u64()
-            if w.pair_tf[p] < 255 { w.pair_tf[p] += 1 }
-        } else {
-            w.last_doc[t] = doc.to_u32()
-            w.last_pair[t] = w.pair_term.len().to_u32()
-            w.pair_term.push(t.to_u32())
-            w.pair_doc.push(doc.to_u32())
-            w.pair_tf.push(1)
-        }
+        w.file_under(doc, low[0..len])
+    }
+}
+
+/// Notes that `doc` holds `word`.
+@inline
+priv fn Writer.file_under(mut w: Writer, doc: u64, word: [u8]) {
+    let t = w.term(word)
+    if w.last_doc[t].to_u64() == doc {
+        let p = w.last_pair[t].to_u64()
+        if w.pair_tf[p] < 255 { w.pair_tf[p] += 1 }
+    } else {
+        w.last_doc[t] = doc.to_u32()
+        w.last_pair[t] = w.pair_term.len().to_u32()
+        w.pair_term.push(t.to_u32())
+        w.pair_doc.push(doc.to_u32())
+        w.pair_tf.push(1)
     }
 }
 
@@ -191,7 +201,7 @@ pub fn Writer.add(mut w: Writer, file: u64, line: u64, at: u32, role: u8, began:
     w.count += 1
     w.text += d.len()
     w.raw.push_bytes(d)
-    w.index_text(doc, d)
+    if role == 's' { w.file_under(doc, std.bytes.of_str(SEARCHED)) } else { w.index_text(doc, d) }
     if w.raw.len() >= BLOCK_RAW { w.flush_block() }
 }
 
