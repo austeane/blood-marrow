@@ -66,5 +66,18 @@ if [ "$skill" = yes ]; then "$bin/marrow" setup || true; fi
 
 first=$(command -v marrow || true)
 if [ -n "$first" ] && [ "$first" != "$bin/marrow" ] && ! ours "$first"; then say "a different marrow comes first on your PATH: $first"; fi
-case ":$PATH:" in *":$bin:"*) ;; *) say "add $bin to your PATH to run it as: marrow" ;; esac
-say 'try: marrow list'
+run=marrow
+case ":$PATH:" in *":$bin:"*) ;; *)
+  run=$bin/marrow
+  add="echo 'export PATH=\"$bin:\$PATH\"' >>"
+  case "${SHELL:-}-$(uname -s)" in
+    */fish-*) add="fish_add_path '$bin'" ;;
+    */zsh-*) add="$add ~/.zshrc" ;;
+    */bash-Darwin) add="$add ~/.bash_profile" ;;
+    */bash-*) add="$add ~/.bashrc" ;;
+    *) add="$add ~/.profile" ;;
+  esac
+  say "$bin is not on your PATH, so you and your agents can't run it as marrow yet. To add it, run this and open a new terminal:"
+  say "  $add" ;;
+esac
+say "to check that it works: $run list"

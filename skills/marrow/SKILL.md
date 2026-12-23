@@ -10,6 +10,8 @@ metadata:
 
 `marrow` reads new transcripts before each search, so today's sessions are included. Everything stays on this machine.
 
+The first run on a machine, or after an update, can take minutes when there are many transcripts. If your time limit stops it, run it again: it goes on from there. In a sandbox that can't write to `~/.marrow` it searches what was read before and says so; run it outside the sandbox when the newest messages matter.
+
 ## Find
 
 ```bash
@@ -23,7 +25,7 @@ marrow disk cleanup docker volumes --session this            # only inside this 
 
 - Quoted text must appear exactly, so use quotes only for text you know, such as an error message: `marrow redis "connection refused"`. Don't quote ordinary phrases. Quotes around the whole search do nothing.
 - Names such as `docker-compose` or `build.zig` rank higher when they appear whole. They need no quotes.
-- Filters: `--since 3w`, `--until 2026-11-30`, `--days N`, `--project NAME` (part of the folder the session ran in), and `--account NAME` if the person named their accounts. Work on a project is often done from another folder, so try without `--project` first.
+- Filters: `--since 3w`, `--until "30 Nov"` (or `2026-11-30`), `--days N`, `--project NAME` (part of the folder the session ran in), and `--account NAME` if the person named their accounts. Work on a project is often done from another folder, so try without `--project` first.
 - Your own session is left out unless you pass `--own` or `--session this`.
 
 The first result shows its best passages and how the work ended; the others show less, and weak ones only their title. Two or three searches with different words, run together, beat one long hunt.
@@ -34,7 +36,7 @@ The first result shows its best passages and how the work ended; the others show
   2 agent: I changed the webhook retry policy to exponential backoff ...
 ```
 
-`1f0c9a52` is the session and `2` is a line in it. When a session ran over several days, the day stands before the line. An id before the line is that of a subagent. `you` is text the person typed, including their answers to questions; `brief` is a prompt from a script or another agent, `tool` a tool call, `output` its result.
+`1f0c9a52` is the session and `2` is a line in it. When a session ran over several days, the day stands before the line. An id before the line is that of a subagent, or of another transcript of the same session: give `show` that id with the line. `you` is text the person typed, including their answers to questions; `brief` is a prompt from a script or another agent, `tool` a tool call, `output` its result.
 
 ## Read
 
@@ -46,6 +48,8 @@ marrow list --project shop           # recent sessions; also --since, --until, -
 marrow raw 1f0c9a52 2                # the original transcript line, as JSON
 ```
 
+Tool results are stored as their two ends plus a few telling lines. `raw` has the middle, while the transcript is still on this machine. Tool inputs, including written files, are stored whole up to 200 KB.
+
 ## What keeps being looked up
 
 ```bash
@@ -53,9 +57,9 @@ marrow again                         # what agents searched past sessions for in
 marrow again webhook retry           # every session that searched for one of these words
 ```
 
-Use it when the person asks what keeps coming up, or what is worth writing down so that nobody has to look it up again. Each topic has the words that were searched for together, how many sessions and days, and three searches with the session and line to open with `marrow show`. Topics are grouped by words alone: one matter can stand in several rows, so join those that belong together. Don't add up their counts, since one session can be in more than one; `marrow again WORDS` counts them once. It counts every session that searched for any of the words, so give it only telling ones. The filters work here too, and `--json` gives every search. In `marrow show`, `looked up` marks such a search.
+Only for the question what keeps coming up, or what is worth writing down so that nobody has to look it up again. To find something, use `marrow WORDS`.
 
-Tool results are stored as their two ends plus a few telling lines. `raw` has the middle, while the transcript is still on this machine. Tool inputs, including written files, are stored whole up to 200 KB.
+Each topic has the words that were searched for together, how many sessions and days, and three of the searches. Those sessions only asked: to get the answer, search for the topic's words yourself. Topics are grouped by words alone, so join rows that belong together, and don't add up their counts; `marrow again WORDS` counts each session once. The filters and `--json` work here too. In `marrow show`, `looked up` marks such a search.
 
 ## JSON
 

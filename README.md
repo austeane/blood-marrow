@@ -58,7 +58,9 @@ On Windows, `~` stands for your user folder, such as `C:\Users\sam`. The program
 
 There is no version for Macs with an Intel processor.
 
-To check that it works, run `marrow list`. It shows your sessions of the last seven days. The first run reads all your transcripts, which can take a minute or more when there are many. After that, each command reads only what is new.
+To check that it works, run `marrow list`. It shows your sessions of the last seven days. The first run reads all your transcripts, which can take some minutes when there are many. If you or your agent stop it, the next command goes on from there. After that, each command reads only what is new.
+
+If `~/.local/bin` is not on your `PATH`, the script prints the line that adds it. Your agents can't run `marrow` before that is done.
 
 The package is called `blood-marrow` because other tools are called Marrow too; the command is `marrow`. If you already have a different `marrow`, the script stops and changes nothing, and `sh install.sh --bin DIR` (`install.ps1 -Bin DIR` on Windows) puts this one somewhere else. `marrow setup` leaves another tool's skill alone.
 
@@ -80,10 +82,11 @@ marrow docker volumes prune disk full --commands     # only commands and other t
 marrow show 1f0c9a52                                 # each request in a session and its answer
 marrow show 1f0c9a52 cookie login                    # the same, with what fits these words first
 marrow list --project shop --since 3w                # recent sessions
+marrow cookie login safari --since "3 Dec"           # days as 3 Dec or 2026-12-03, or how long ago: 10d, 3w, 2m, 1y
 marrow again                                         # what your agents keep looking up
 ```
 
-`marrow help` lists the rest. With `--json`, a search prints JSON.
+`marrow help` lists everything, and `marrow help show` says more about `show`. With `--json`, a search prints JSON.
 
 `marrow again` shows which questions about the past keep coming back, so you can write the answer down once, for example in `CLAUDE.md` or `AGENTS.md`:
 
@@ -159,6 +162,15 @@ The text stays in the index when the transcript is deleted later. Claude Code de
 **It finds no transcripts.** It then names the folders it looked in. If yours are somewhere else, list them in `~/.marrow/roots`.
 
 **It finds nothing for my words.** Try other names for the same thing. Words in quotes must appear exactly as written, so leave the quotes out if you aren't sure of the text.
+
+**Codex says that it cannot write in `~/.marrow`.** Codex runs commands in a sandbox that, unless you change it, lets them write only in the project and in temporary folders. Marrow then searches what it read before, so it finds everything but the newest messages. To let it read those too, add this to `~/.codex/config.toml`, with your own user folder:
+
+```toml
+[sandbox_workspace_write]
+writable_roots = ["/Users/sam/.marrow"]
+```
+
+Run `marrow index` once in your own terminal first, since the folder has to exist.
 
 **A session is missing.** `marrow index` checks everything again and names the files it could not read. A search leaves out the session that is asking, unless you add `--own`.
 
