@@ -8,7 +8,7 @@ test "long paths and names outside ASCII are read" {
         assert folder.len() > 300
         std.sys.Fs.make_dir_all(folder)?
         put("$folder/über.jsonl", said("the walrus sings"))?
-        assert h.run(["index"])?.contains(" 1 files")
+        assert h.run(["index"])?.starts_with("read 1 new")
         assert h.hits(["walrus"])?[0].path == "$folder/über.jsonl"
         add("$folder/über.jsonl", said("the heron came"))?
         assert h.finds("heron")? && h.run(["raw", "a", "2"])?.contains("heron")
@@ -75,7 +75,7 @@ fn while_closed(at: str, body: () -> () fails E) needs { std.sys.Fs, std.os.Libc
     let raw = std.os.into_raw(std.sys.Fs.open(at, .Read)?)
     defer std.sys.close_quiet(std.os.from_raw(raw))
     std.os.fchmod(raw, 0o500)?
-    defer { try { std.os.fchmod(raw, 0o700)? } catch { std.os.Errno { .. } => {} } }
+    defer { let _ = try std.os.fchmod(raw, 0o700) }
     body()?
 }
 
@@ -93,7 +93,7 @@ test "an index that can't be written is searched as it is" {
         while_closed(h.path) {
             let r = h.ran(["walrus"])?
             assert r.code == 0 && r.out.contains("the walrus sings")
-            assert r.err.contains("so the newest may be missing")
+            assert r.err.contains("so the newest messages may be missing")
             assert h.run(["show", "a"])?.contains("the walrus sings") && h.run(["list", "--since", "1y"])?.contains("the walrus sings")
         }?
         assert h.finds("heron")?

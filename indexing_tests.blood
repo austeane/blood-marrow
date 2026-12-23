@@ -69,7 +69,7 @@ test "only new lines are read after an append" {
         put(h.file(), said("the walrus sings"))?
         h.run(["index"])?
         add(h.file(), said("the badger sings"))?
-        assert h.run(["index"])?.starts_with("read 1 files, 1 lines (0 unreadable), kept 1 texts")
+        assert h.run(["index"])?.starts_with("read 1 new or changed transcripts in ")
         assert h.finds("badger")? && h.finds("walrus")?
     }? }
 }
@@ -107,7 +107,7 @@ test "a plain and a packed copy count once" {
         put(h.file(), said("the walrus sings"))?
         pack(h.file())?
         put(h.file(), said("the walrus sings"))?
-        assert h.run(["index"])?.starts_with("read 1 files")
+        assert h.run(["index"])?.starts_with("read 1 new")
         assert h.run(["show", "a"])?.count("you: the walrus sings") == 1
         std.sys.Fs.remove(h.file())?
         assert h.finds("walrus")?
@@ -135,7 +135,7 @@ test "a packed file that was cut off is reported" {
         pack(h.file())?
         let whole = std.sys.Fs.read("${h.file()}.zst")?
         std.sys.Fs.write("${h.file()}.zst", whole.slice(0, whole.len() - 3))?
-        assert h.run(["index"])?.contains(" 1 files failed")
+        assert h.run(["index"])?.contains(", 1 could not be read to the end")
         std.sys.Fs.write("${h.file()}.zst", whole)?
         h.run(["index"])?
         assert h.run(["show", "a", "--around", "1000"])?.count("walrus number 399") == 1
@@ -412,9 +412,9 @@ test "many folders are all read" {
             put("$folder/s$n.jsonl", said("walrus number$n", session: "s$n"))?
             put("$folder/subagents/agent-$n.jsonl", said("badger number$n", session: "s$n"))?
         }
-        assert h.run(["index"])?.contains(" 300 files")
+        assert h.run(["index"])?.starts_with("read 300 new")
         add("${h.src}/p77/subagents/agent-77.jsonl", said("late heron", session: "s77"))?
-        assert h.run(["index"])?.contains(" 1 files")
+        assert h.run(["index"])?.starts_with("read 1 new")
         assert h.finds("heron")?
     }? }
 }
@@ -492,7 +492,7 @@ test "an older index is carried over" {
         assert h.ran(["walrus"])?.err == ""
         assert h.hits(["heron"])?.len() == 1 && h.run(["files"])?.lines().len() == 5
         allow("600", h.file("c"))?
-        assert h.run(["index"])?.starts_with("read 1 files")
+        assert h.run(["index"])?.starts_with("read 1 new")
         h.run(["index", "--fresh"])?
         assert h.hits(["walrus"])?.len() == 3 && h.hits(["numberc"])?.len() == 1
     }? }
@@ -552,7 +552,7 @@ test "files with odd names are read once" {
             put(h.file(name), said("the walrus sings", session: id.clone()))?
         }
         h.run(["index"])?
-        assert h.run(["index"])?.contains(" 0 files") && h.hits(["walrus"])?.len() == 3
+        assert h.run(["index"])?.starts_with("read 0 new") && h.hits(["walrus"])?.len() == 3
         assert h.run(["raw", "aaaaaaaa", "1"])?.contains("walrus")
     }? }
 }
@@ -589,7 +589,7 @@ test "naming an account later keeps its transcripts" {
         assert h.refused(["walrus", "--account", "me"])?.contains("no account has a name yet")
         std.sys.Fs.remove(h.file("b"))?
         h.roots([("me", "claude", folder)])?
-        assert h.run(["index"])?.contains(" 0 files")
+        assert h.run(["index"])?.starts_with("read 0 new")
         for word in ["walrus", "badger"] { assert h.hits([word.clone(), "--account", "me"])?.len() == 1 }
     }? }
 }
@@ -609,7 +609,7 @@ test "a second folder by way of a link is the same one" {
 }
 
 /// Reads what is new in steps of one transcript each.
-fn Home.step(h: Home) -> Catalog needs { Outside, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Damaged } {
+fn Home.step(h: Home) -> Catalog needs { Outside, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Damaged } {
     let named = Named { ignore: ["marrow"], programs: [] }
     refresh(h.path, [Root { account: "me", agent: .Claude, path: std.path.parent(h.src) ?? "" }], named, seconds_now(), .Quick, Copies {}, 1)?.1
 }

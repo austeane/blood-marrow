@@ -40,6 +40,15 @@ struct Group { words: Vec<u64>, asked: Vec<u64>, sessions: u64, days: u64 }
 const COUNTS: f64 = 2.0
 const BEGINS: f64 = 3.5
 const ALONE_BEGINS: f64 = 5.5
+/// Words that say nothing of what a search was about, as in `instead of` or `too much`.
+const EMPTY: str = " a about above after again against all also always am an and another any are around as at away back be because been before being below best better between big both but by can cannot check could did do does doing done down each else end ever every few find first for found from get getting go goes going good got had has have having he her here him his how i if in instead into is it its just keep kept know last later least less let like long look looked looking made main make makes many may me mine more most much must my need needed needs never new next no none not now of off old on once one only onto or other others our out over own part past put really right said same say says second see seen session sessions set she should show since so some something still such take than that the their them then there these they thing things this those three through time times to today together too tried try two under until up upon us use used uses using very want wanted wants was way we well went were what when where whether which while who whole why will with without work worked working works would yes yesterday yet you your "
+
+priv fn is_empty_word(w: str) -> bool {
+    if EMPTY.contains(" $w ") { return true }
+    for b in std.bytes.of_str(w) { if b < '0' || b > '9' { return false } }
+    true
+}
+
 /// Examples shown of each topic, and bytes of each.
 const EXAMPLES: u64 = 3
 const EXAMPLE: u64 = 90
@@ -174,7 +183,7 @@ priv fn Group.of(all: Vec<Asked>, move words: Vec<u64>, any: bool) -> Group {
 /// The topics of `all`, those from most sessions first. The most telling word that most sessions looked for
 /// begins one, and a word belongs to it when half the sessions that looked for that looked for both at once.
 priv fn topics(all: Vec<Asked>, x: Lexicon) -> Vec<Group> {
-    let order: Vec<u64> = [w for w in 0..x.names.len() if x.sessions[w].len() > 1 && x.rare[w] >= COUNTS]
+    let order: Vec<u64> = [w for w in 0..x.names.len() if x.sessions[w].len() > 1 && x.rare[w] >= COUNTS && !is_empty_word(x.names[w])]
     let weight: Vec<f64> = [(x.sessions[w].len().to_f64() * x.rare[w]) for w in 0..x.names.len()]
     order.sort_by { a, b => if weight[a] > weight[b] { .Less } else if weight[a] < weight[b] { .Greater } else if a < b { .Less } else if a > b { .Greater } else { .Equal } }
     let used: Vec<bool> = Vec.filled(x.names.len(), false)
@@ -273,6 +282,10 @@ fn again(home: str, move have: Option<Catalog>, a: Again)
         put_topic(c, all, x, g, most, mut out)
         if a.words.len() > 0 && g.sessions > most { out.push_str("  and ${g.sessions - most} more; --limit N shows more\n") }
     }
-    if found.len() == 0 { out.push_str(if all.len() == 0 { "No searches of past sessions there.\n" } else { "Nothing there was looked up in more than one session.\n" }) }
+    if found.len() == 0 {
+        out.push_str(if all.len() == 0 { "No searches of past sessions there.\n" }
+            else if a.words.len() > 0 { "No session looked that up. This counts earlier searches; to search the sessions themselves: marrow ${std.text.join(a.words, " ")}\n" }
+            else { "Nothing there was looked up in more than one session.\n" })
+    }
     say(out.to_str() ?? "")?
 }

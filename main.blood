@@ -120,7 +120,7 @@ pub struct Find {
 @derive(cli.Command)
 @cli.Command(name: "marrow show")
 pub struct Show {
-    @cli.Command(positional: true, help: "A session id, and optionally a line number and/or words to focus on") what: Vec<str>,
+    @cli.Command(positional: true, value_name: "ID LINE WORDS", help: "A session id; then, if you like, a line number, words to look for first, or both") what: Vec<str>,
     @cli.Command(last_wins: true, default: "5", value_name: "N", help: "Texts to show on each side of LINE") around: u64,
 }
 
@@ -128,7 +128,7 @@ pub struct Show {
 @derive(cli.Command)
 @cli.Command(name: "marrow raw")
 pub struct Raw {
-    @cli.Command(positional: true, help: "A session id and a line number") what: Vec<str>,
+    @cli.Command(positional: true, value_name: "ID LINE", help: "A session id and a line number") what: Vec<str>,
 }
 
 /// `marrow list`: recent sessions, newest first.
@@ -156,7 +156,43 @@ pub struct Passage { path: str, line: u64, at: u32, role: str, text: str }
 /// What the person asked for could not be done; the message says why.
 pub struct Refused { why: str }
 
-const HELP: str = "marrow finds what happened in your past agent sessions.\n\n  marrow WORDS...        find sessions. Write 6 to 12 words: the thing, other names for it, what\n                         happened to it. Not all have to fit. Put exact text in quotes: disk \"no space left\"\n  marrow show ID LINE    one text whole, with what stands around it\n  marrow show ID         a session's requests and answers\n  marrow list            recent sessions\n  marrow raw ID LINE     the original transcript line\n  marrow again           what agents looked up in several sessions, most often first\n\nOnly some texts: --mine (what the person typed), --commands (tool calls), --session ID (one session,\nor `this`). Filters: --since DATE, --until DATE, --days N, --project NAME, --account NAME\nMore: marrow --help, marrow show --help\n\n  marrow index           read new transcripts (every command does this first) and check the index\n  marrow import DIR      read copies of transcripts, such as an unpacked archive\n  marrow files           every transcript as JSON lines, for scripts\n  marrow stats           what is stored\n  marrow setup           teach the agents on this computer to use marrow\n"
+const HELP: str = r#"Finds past sessions of your coding agents: what you asked, what they did, what came of it.
+
+Search
+  marrow WORDS...         best sessions first. Write 6 to 12 words: the thing, other names for it,
+                          what happened to it. Not all of them have to fit
+  marrow disk "no space left"    text in quotes has to appear exactly
+
+  --mine                  only what the person typed, as dated quotes
+  --commands              only commands and other tool calls, as a dated list
+  --session ID            inside one session; `this` is the one that is asking
+  --own                   include the session that is asking
+  --limit N               how many sessions (6), or texts with the first three (12)
+  --json                  print JSON
+
+Read
+  marrow show ID LINE     one text whole, with what stands around it
+  marrow show ID          a session's requests and answers; with WORDS after it, what fits them first
+  marrow list             sessions of the last 7 days, or of the days you give; --limit N (40)
+  marrow raw ID LINE      the original line of the transcript, as JSON
+  marrow again            what agents looked up in several sessions, most often first
+
+Search, list and again also take
+  --since DAY  --until DAY   2026-12-01, "1 Dec", yesterday, or how long ago: 10d, 3w, 2m, 1y
+  --days N                only the last N days
+  --project NAME          only sessions whose folder has NAME in it
+  --account NAME          only one account, as named in ~/.marrow/roots
+
+Look after it
+  marrow setup            teach the agents on this computer to use marrow; --remove takes that back
+  marrow index            check the index; --fresh reads every transcript again
+  marrow import DIR       read copies of transcripts, such as an unpacked backup
+  marrow stats            what is stored
+  marrow files            every transcript as a line of JSON, for scripts
+  marrow --version
+
+Every command first reads what is new. `marrow help COMMAND` says more about one.
+"#
 
 priv fn seconds_now() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000_000).to_u64() }
 
@@ -434,7 +470,7 @@ priv fn find(home: str, move have: Option<Catalog>, f: Find)
     q.limit = f.limit ?? (if q.only != 0 || f.session is .Some(_) { 12 } else { 6 })
     q.now = seconds_now().to_u32()
     q.ask(asked_in(f.words))
-    if f.words.len() == 0 { fail Refused { why: "say what to look for, in 6 to 12 words" } }
+    if f.words.len() == 0 { fail Refused { why: "say what to look for, in 6 to 12 words: marrow WORDS. To see sessions without searching: marrow list" } }
     if q.words.len() == 0 { fail Refused { why: "say what to look for in words of at least two letters" } }
     if q.limit == 0 { fail Refused { why: "--limit must be at least 1" } }
     narrow(mut q, f.days, f.since, f.until, f.project, f.account)?
@@ -448,7 +484,7 @@ priv fn find(home: str, move have: Option<Catalog>, f: Find)
     for s in c.sources { if s.session == q.own_session && s.session.len() > 0 { q.own_account = s.account.clone(); break } }
     if f.session is .Some(id) {
         let own = own_session()
-        if id == "this" && own.len() == 0 { fail Refused { why: "which session is asking is not known here; give its id" } }
+        if id == "this" && own.len() == 0 { fail Refused { why: "which session is asking is not known here; give its id, which marrow list shows" } }
         let (g, at) = locate(mut c, if id == "this" { own } else { id.clone() })?
         q.within = if c.sources[at].sub.len() > 0 || c.sources[at].part { [at] } else { g }
         // Where the session stands among others no longer matters.
@@ -699,8 +735,16 @@ pub fn nothing(q: Query, words: Vec<str>) -> str {
     if q.only == 'c' { drop.push("--commands") }
     let less = if drop.len() > 0 { ", or leave out ${std.text.join(drop, " and ")}" } else { "" }
     if q.exact.len() > 0 { return "Nothing found with exactly \"${std.text.join(q.exact, "\" and \"")}\". Search for the words without quotes$less.\n" }
-    if words.len() == 1 && meant(words[0]) is .Some(name) { return "Nothing found. Did you mean marrow $name?\n" }
+    // With other words, only an id makes it likely.
+    if (words.len() == 1 || words.len() == 2 && has_digit(words[1])) && meant(words[0]) is .Some(name) {
+        return "Nothing found. Did you mean marrow ${std.text.join([if k == 0 { name.clone() } else { words[k].clone() } for k in 0..words.len()], " ")}?\n"
+    }
     "Nothing found. Try other names for the same thing$less.\n"
+}
+
+priv fn has_digit(s: str) -> bool {
+    for b in std.bytes.of_str(s) { if b >= '0' && b <= '9' { return true } }
+    false
 }
 
 /// The command that `word` is a slip of the finger away from.
@@ -836,7 +880,7 @@ priv fn parse_show(what: Vec<str>) -> (u64, Option<Query>) fails { marrow.Refuse
 
 priv fn show(home: str, move have: Option<Catalog>, s: Show)
     needs { Machine } fails { std.sys.IoError, std.Malformed, Damaged, marrow.Refused } {
-    if s.what.len() == 0 { fail Refused { why: "say which session, by its id" } }
+    if s.what.len() == 0 { fail Refused { why: "say which session, by the id at the start of a result: marrow show ID, or marrow show ID LINE. marrow list shows recent sessions" } }
     let segs: Vec<Segment> = []
     defer close_all(move segs)
     let c = open_index(home, move have, mut segs)?
@@ -944,7 +988,7 @@ priv fn put_show_entry(segs: Vec<Segment>, at: (u64, u64), is_target: bool, near
 
 /// The line in `ID LINE`.
 priv fn line_in(what: Vec<str>) -> u64 fails { marrow.Refused } {
-    if what.len() != 2 { fail Refused { why: "give a session id and one line number" } }
+    if what.len() != 2 { fail Refused { why: "give a session id and one line number, as results show them: marrow raw ID LINE" } }
     let n = std.num.parse_u64(what[1]) ?? 0
     if n == 0 { fail Refused { why: "\"${what[1]}\" is not a line number" } }
     n
@@ -1138,6 +1182,7 @@ priv fn list(home: str, c: Catalog, l: Listing) needs { Machine } fails { std.sy
     let until: u32 = if l.until is .Some(d) { until_when(d)? } else { u32.MAX }
     let want = lowered(given_path(l.project ?? ""))
     let rows: Vec<(u32, Vec<u64>)> = []
+    let latest: u32 = 0
     let all = sessions(c)
     let times: Map<str, u64> = Map.new()
     for g in all { times.insert(c.sources[g[0]].session.clone(), (times.lookup(c.sources[g[0]].session) ?? 0) + 1) }
@@ -1147,6 +1192,7 @@ priv fn list(home: str, c: Catalog, l: Listing) needs { Machine } fails { std.sy
         if want.len() > 0 && find_fold(std.bytes.of_str(s.cwd), std.bytes.of_str(want)) == s.cwd.len() { continue }
         if l.account is .Some(a) && s.account != a { continue }
         if s.to >= since && s.from <= until { rows.push((s.to, g.clone())) }
+        latest = std.num.max(latest, s.to)
     }
     rows.sort_by { x, y => if x.0 > y.0 { .Less } else if x.0 < y.0 { .Greater } else { .Equal } }
     let out = std.bytes.Bytes.new()
@@ -1155,43 +1201,96 @@ priv fn list(home: str, c: Catalog, l: Listing) needs { Machine } fails { std.sy
         let id = c.sources[rows[k].1[0]].session.clone()
         heading(c, rows[k].1, id.len() > 0 && (times.lookup(id) ?? 0) > 1, mut out)
     }
+    if rows.len() > l.limit { out.push_str("and ${rows.len() - l.limit} more; --limit ${rows.len()} shows all\n") }
     if rows.len() == 0 {
-        let week = l.days is .None && l.since is .None && l.until is .None
-        out.push_str(if week { "No such sessions in the last 7 days. Go further back with --since 3m.\n" } else { "No such sessions. Try other dates, or marrow WORDS to search.\n" })
+        let older = if latest < since { ": add --since ${local(latest.to_i64() * 1_000_000_000)[0..10]}" } else { "" }
+        out.push_str(if latest > 0 { "No such sessions in those days. The latest is from ${when_day(latest)}$older\n" }
+            else if want.len() > 0 { "No session ran in a folder with ${l.project ?? ""} in its name. marrow WORDS searches all of them.\n" }
+            else { "No such sessions. marrow WORDS searches all of them.\n" })
     }
     say(out.to_str() ?? "")?
 }
 
-priv fn stats(home: str) needs { Machine } fails { std.sys.IoError, std.Malformed } {
-    let c = Catalog.load(home)?
+/// How much is stored, as `168 sessions in 170 transcripts, 673 texts, 1.2 MB`.
+priv fn contents(c: Catalog) -> str {
     let texts: u64 = 0
     let bytes: u64 = 0
-    for p in c.parts { texts += p.count; bytes += p.text }
-    let gone: u64 = 0
-    for s in c.sources { if s.dead { gone += 1 } }
-    say("${sessions(c).len()} sessions in ${c.sources.len() - gone} transcripts, $texts texts, ${bytes / 1_000_000} MB before packing, ${c.parts.len()} segments\n")?
+    for p in c.parts { texts += p.count; bytes += p.size }
+    let files: u64 = 0
+    for s in c.sources { if !s.dead { files += 1 } }
+    let tenths = bytes / 100_000
+    "${sessions(c).len()} sessions in $files transcripts, $texts texts, ${tenths / 10}.${tenths % 10} MB"
+}
+
+priv fn stats(home: str) needs { Machine } fails { std.sys.IoError, std.Malformed } {
+    let c = Catalog.load(home)?
+    let left = c.unread()
+    say("${contents(c)}, in $home\n${if left > 0 { "$left transcripts are not read yet; the next command goes on with them\n" } else { "" }}")?
 }
 
 fn args_after(args: Vec<str>) -> Vec<str> { [(args[k].clone()) for k in 1..args.len()] }
 
+/// The commands, all but `setup`, which `is_setup` knows.
+const COMMANDS: [str; 8] = ["show", "list", "raw", "index", "import", "files", "stats", "again"]
+
+/// Whether `args` begin with the name of a command but are words to search for, such as `list view scrolls
+/// too far` or `show more button missing`.
+fn is_search(args: Vec<str>) -> bool {
+    if args.len() < 3 || args[1].starts_with("-") || args[2].starts_with("-") { return false }
+    let c = args[0].clone()
+    if c == "list" || c == "files" || c == "index" || c == "stats" || c == "import" || c == "help" { return true }
+    // An id has a digit in it, or nothing but the letters of a hexadecimal number.
+    (c == "show" || c == "raw") && !(for b in std.bytes.of_str(lowered(args[1])) { if b < 'a' || b > 'z' { break true } } else { false }) &&
+        (for b in std.bytes.of_str(lowered(args[1])) { if b > 'f' { break true } } else { false }) && (std.num.parse_u64(args[2]) ?? 0) == 0
+}
+
+/// `rest` for a command that takes no words.
+priv fn no_words(name: str, rest: Vec<str>) -> Vec<str> fails { marrow.Refused } {
+    if rest.len() == 0 || rest[0].starts_with("-") { return rest.clone() }
+    let w = rest[0].clone()
+    fail Refused { why: if name == "list" { "list takes no words. Sessions in a folder: marrow list --project $w. Sessions about something: marrow $w" }
+        else { "$name takes no words. To search for these: marrow \"$name $w\"" } }
+}
+
+/// `marrow files`: every transcript as a line of JSON, for scripts.
+@derive(Copy, cli.Command)
+@cli.Command(name: "marrow files")
+pub struct Files {}
+
+/// `marrow stats`: how many sessions, transcripts and texts are stored.
+@derive(Copy, cli.Command)
+@cli.Command(name: "marrow stats")
+pub struct Stats {}
+
 /// Does what `args` ask.
-priv fn answer(args: Vec<str>)
+priv fn answer(typed: Vec<str>)
     needs { Machine, std.os.Libc, Bulk, std.tasks.Tasks }
     fails { std.sys.IoError, std.Malformed, Damaged, marrow.Refused, cli.Usage } {
     let home = marrow_home()
-    let args = days_joined(args)
-    if args.len() == 0 || args[0] == "help" { say(HELP)?; return }
-    if args[0] == "--version" || args[0] == "-V" { say("marrow $VERSION\n")?; return }
+    let args = days_joined(typed)
+    if args.len() == 2 && args[0] == "help" && (args[1] == "setup" || (for c in COMMANDS { if c == args[1] { break true } } else { false })) { args = [args[1].clone(), "--help"] }
+    let search = is_search(args)
+    if args.len() == 0 || !search && args[0] == "help" || args[0] == "--help" || args[0] == "-h" { say(HELP)?; return }
+    if args[0] == "--version" || args[0] == "-V" || args.len() == 1 && args[0] == "version" { say("marrow $VERSION\n")?; return }
     if is_setup(args) { setup(cli.parse<marrow.Setup>(args_after(args))?)?; return }
-    if args[0] != "index" && kind_at(home)? is .Foreign { fail Refused { why: another(home, foreign_index(home, home)?) } }
+    if (search || args[0] != "index") && kind_at(home)? is .Foreign { fail Refused { why: another(home, foreign_index(home, home)?) } }
+    if search {
+        std.sys.Stdio.eprintln("marrow: taken as a search, since these words are not for `marrow ${args[0]}`")
+        find(home, current(home)?, cli.parse<marrow.Find>(args)?)?
+        return
+    }
     let rest = args_after(args)
     if args[0] == "index" {
+        rest = no_words("index", rest)?
         let t = std.time.Timer.start()
         let i = cli.parse<marrow.Index>(rest)?
         if update(home, if i.fresh { .Fresh } else { .Full }, Copies {})? is .Some(r) {
             let a = r.0.clone()
             name_failed(a, r.1)?
-            say("read ${a.files} files, ${a.lines} lines (${a.bad} unreadable), kept ${a.docs} texts, ${a.failed} files failed, in ${t.elapsed_ms()} ms\n")?
+            let tenths = t.elapsed_ms() / 100
+            let odd = if a.bad > 0 { ", ${a.bad} lines made no sense" } else { "" }
+            let failed = if a.failed > 0 { ", ${a.failed} could not be read to the end" } else { "" }
+            say("read ${a.files} new or changed transcripts in ${tenths / 10}.${tenths % 10} s: ${a.docs} texts$odd$failed\nthe index has ${contents(r.1)}\n")?
         }
         return
     }
@@ -1201,20 +1300,22 @@ priv fn answer(args: Vec<str>)
         let folder = slashed(std.sys.Fs.resolve(i.folder)?)
         if update(home, .Full, Copies { folder, stands_for: home_dir() })? is .Some(r) {
             name_failed(r.0, r.1)?
-            say("found ${r.0.seen} transcripts, ${r.0.files} of them new, kept ${r.0.docs} texts, ${r.0.bad} unreadable lines, ${r.0.failed} files failed\n")?
+            say("found ${r.0.seen} transcripts, ${r.0.files} of them new: ${r.0.docs} texts${if r.0.failed > 0 { ", ${r.0.failed} could not be read to the end" } else { "" }}\nthe index has ${contents(r.1)}\n")?
         }
         return
     }
-    if args[0] == "files" { files(current(home)? ?? Catalog.load(home)?)?; return }
+    if args[0] == "files" { let _ = cli.parse<marrow.Files>(no_words("files", rest)?)?; files(current(home)? ?? Catalog.load(home)?)?; return }
     if args[0] == "show" { let s = cli.parse<marrow.Show>(rest)?; show(home, current(home)?, s)?; return }
     if args[0] == "raw" { let r = cli.parse<marrow.Raw>(rest)?; raw(home, current(home)?, r)?; return }
-    if args[0] == "list" { let l = cli.parse<marrow.Listing>(rest)?; list(home, current(home)? ?? Catalog.load(home)?, l)?; return }
+    if args[0] == "list" { let l = cli.parse<marrow.Listing>(no_words("list", rest)?)?; list(home, current(home)? ?? Catalog.load(home)?, l)?; return }
     if args[0] == "again" { let a = cli.parse<marrow.Again>(rest)?; again(home, current(home)?, a)?; return }
-    if args[0] == "stats" && args.len() == 1 {
+    if args[0] == "stats" {
+        let _ = cli.parse<marrow.Stats>(no_words("stats", rest)?)?
         if kind_at(home)? is .Older { let _ = current(home)? }
         stats(home)?
         return
     }
+    for a in args { if a == "--help" || a == "-h" { say(HELP)?; return } }
     let f = cli.parse<marrow.Find>(args)?
     find(home, current(home)?, f)?
 }

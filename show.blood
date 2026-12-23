@@ -117,7 +117,8 @@ pub fn heading(c: Catalog, sources: Vec<u64>, twin: bool, mut out: std.bytes.Byt
     out.push_str("${if twin { "${s.account}/" } else { "" }}${short(s.session, s.agent is .Codex)}  ")
     if s.title.len() > 0 { out.push_str(s.title) } else { put_flat(std.bytes.of_str(s.first), 90, mut out) }
     out.push_str("\n   ${project_of(s.cwd)} · ${agent_name(s)} · ${when(from)}")
-    if to > from { out.push_str(" to ${when(to)}") }
+    if to > from && when_day(to) == when_day(from) { let w = when(to); out.push_str(" to ${w[w.len() - 5..w.len()]}") }
+    else if to > from { out.push_str(" to ${when(to)}") }
     if sources.len() > 1 { out.push_str(" · ${sources.len() - 1} subagents") }
     if s.auto { out.push_str(" · scripted") }
     out.push_byte('\n')

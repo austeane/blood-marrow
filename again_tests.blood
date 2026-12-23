@@ -57,7 +57,7 @@ test "words, days, the project and the asking session narrow it" {
         assert h.run(["again", "retry", "--limit", "1"])?.contains("\n  and 2 more; --limit N shows more\n")
         assert h.run(["again", "--since", "2026-12-04"])?.starts_with("disk, full: 2 sessions")
         assert h.run(["again", "webhook", "--project", "shop"])?.starts_with("webhook: 1 session on 1 day, 3 Dec\n")
-        assert h.run(["again", "otter"])? == "Nothing there was looked up in more than one session.\n"
+        assert h.run(["again", "otter"])? == "No session looked that up. This counts earlier searches; to search the sessions themselves: marrow otter\n"
         h.env = [("CLAUDE_CODE_SESSION_ID", "cccccccc")]
         assert h.run(["again"])?.starts_with("webhook, retry: 2 sessions on 2 days, 1 Dec to 3 Dec\n")
     }? }

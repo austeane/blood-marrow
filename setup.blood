@@ -130,5 +130,7 @@ fn setup(s: Setup) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.
         fail Refused { why: "found no Claude Code, Codex or agy here. For another agent, add to its instructions: To look up earlier sessions, run `marrow help`." }
     }
     for (agent, skills) in all { say("$agent: ${teach(skills, s.remove)?}\n")? }
-    if !s.remove { say("Sessions that you start from now on will use it. Run this again after you update marrow.\n")? }
+    if !s.remove {
+        say("Sessions that you start from now on will use it. Try it: start one and ask \"What did I work on this week?\"\nRun this again after you update marrow.\n")?
+    }
 }

@@ -266,7 +266,7 @@ test "lines that are not there" {
 test "an empty list says how to go on" {
     provide { Real } { at_home { mut h =>
         put(h.file(), said("the walrus sings").replace("2026-12-01", "2020-12-01"))?
-        assert h.run(["list"])?.contains("--since 3m") && h.run(["list", "--since", "2021-01-01"])?.contains("other dates")
+        assert h.run(["list"])?.contains("add --since 2020-12-01") && h.run(["list", "--since", "2021-01-01"])?.contains("add --since 2020-12-01")
     }? }
 }
 
