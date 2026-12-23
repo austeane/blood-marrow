@@ -1,0 +1,70 @@
+/// What systems do differently: names and lengths of paths, and files that are in use.
+namespace marrow
+
+test "long paths and names outside ASCII are read" {
+    provide { Real } { at_home { mut h =>
+        let folder = "${h.src}/café 猫"
+        for _ in 0..6 { folder.push("/a-folder-with-a-name-of-fifty-letters-or-about-that") }
+        assert folder.len() > 300
+        std.sys.Fs.make_dir_all(folder)?
+        put("$folder/über.jsonl", said("the walrus sings"))?
+        assert h.run(["index"])?.contains(" 1 files")
+        assert h.hits(["walrus"])?[0].path == "$folder/über.jsonl"
+        add("$folder/über.jsonl", said("the heron came"))?
+        assert h.finds("heron")? && h.run(["raw", "a", "2"])?.contains("heron")
+        // The index itself can lie that deep too.
+        h.path = "$folder/index"
+        std.sys.Fs.make_dir_all(h.path)?
+        h.roots([("me", "claude", "${h.src}")])?
+        assert h.finds("heron")?
+    }? }
+}
+
+/// Runs `body` while a search has the index open, as another marrow would.
+@inline
+fn Home.while_open(h: Home, body: (Vec<Segment>) -> () fails E) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, E } {
+    let segs: Vec<Segment> = []
+    defer close_all(move segs)
+    let _ = open_index(h.path, .None, mut segs)?
+    body(segs)?
+}
+
+test "an index that a search has open can be replaced" {
+    provide { Real } { at_home { mut h =>
+        for n in 0..7 {
+            put(h.file("s$n"), said("the walrus number$n sings", session: "s$n"))?
+            h.run(["index"])?
+        }
+        h.while_open { segs =>
+            assert segs.len() == 7
+            put(h.file("s7"), said("the walrus number7 sings", session: "s7"))?
+            h.run(["index"])?
+            h.run(["index", "--fresh"])?
+            for n in 0..8 { assert h.finds("number$n")? }
+            // The search still reads what it had opened.
+            let u = Unpacked.new()
+            for k in 0..segs.len() {
+                segs[k].unpack(k, 0, mut u)?
+                assert std.bytes.to_str(u.text(0))? == "the walrus number$k sings"
+            }
+        }?
+        // What could not be removed then goes with the next change.
+        put(h.file("s8"), said("the walrus number8 sings", session: "s8"))?
+        h.run(["index"])?
+        assert h.segments()?.len() == Catalog.load(h.path)?.parts.len()
+    }? }
+}
+
+test "an index that a search has open can be set aside" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("the walrus sings"))?
+        h.run(["index"])?
+        h.while_open { _ =>
+            let catalog = "${h.path}/catalog"
+            let text = std.sys.Fs.read_text(catalog)?
+            put(catalog, "marrow 3\n${text[text.find("\n")? + 1..]}")?
+            let _ = h.run(["index", "--fresh"])?
+        }?
+        assert h.finds("walrus")? && names_in("${h.path}/old-3/segments")?.len() == 1
+    }? }
+}

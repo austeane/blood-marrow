@@ -397,7 +397,11 @@ test "a folder that cannot be read is reported" {
 
 /// Sets who may open the file or folder at `path`.
 fn allow(mode: str, path: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
-    let _ = std.sys.Process.run(std.sys.Command { args: [mode.clone(), path.clone()], ..std.sys.command("/bin/chmod") })?
+    // Windows has no such modes, so there everyone is denied reading, or no longer denied it.
+    let rule: Vec<str> = if mode == "0" { ["/deny", "*S-1-1-0:(R)"] } else { ["/remove:d", "*S-1-1-0"] }
+    let how = if std.os.windows() { std.sys.Command { args: [path.replace("/", "\\"), rule[0].clone(), rule[1].clone()], ..std.sys.command("icacls.exe") } }
+        else { std.sys.Command { args: [mode.clone(), path.clone()], ..std.sys.command("/bin/chmod") } }
+    let _ = std.sys.Process.run(how)?
 }
 
 test "many folders are all read" {
@@ -531,6 +535,8 @@ test "mistakes in the roots file stop the command" {
 }
 
 test "files with odd names are read once" {
+    // Windows allows none of these characters in a name.
+    if std.os.windows() { return }
     provide { Real } { at_home { mut h =>
         for (name, id) in [("a\nb", "aaaaaaaa"), ("c\td", "cccccccc"), ("e\\nf", "eeeeeeee")] {
             put(h.file(name), said("the walrus sings", session: id.clone()))?
@@ -542,8 +548,8 @@ test "files with odd names are read once" {
 }
 
 test "a file name that is not text is reported" {
-    // The file systems of a Mac refuse such names.
-    if std.os.macos() { return }
+    // The file systems of a Mac refuse such names, and those of Windows keep names as UTF-16.
+    if std.os.macos() || std.os.windows() { return }
     provide { Real } { at_home { mut h =>
         put(h.file(), said("the walrus sings"))?
         let path = std.bytes.Bytes.new()

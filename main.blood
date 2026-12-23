@@ -327,7 +327,7 @@ const USER_PROSE: u64 = 750
 const OTHER: u64 = 300
 const CLOSE: u64 = 260
 
-priv fn close_all(move segs: Vec<Segment>) {
+fn close_all(move segs: Vec<Segment>) {
     for s in move segs { Segment.close(move s) }
 }
 
@@ -849,7 +849,7 @@ priv fn until_when(d: str) -> u32 needs { std.sys.Clock } fails { marrow.Refused
     in_range(day_start(d)?.to_i64() + (if d.len() > 10 { 0 } else { 86_399 }))
 }
 
-priv fn list(home: str, c: Catalog, l: Listing) needs { Machine } fails { std.Malformed, std.sys.IoError, marrow.Refused } {
+priv fn list(home: str, c: Catalog, l: Listing) needs { Machine } fails { std.sys.IoError, marrow.Refused } {
     if l.limit == 0 { fail Refused { why: "--limit must be at least 1" } }
     if c.sources.len() == 0 { fail no_transcripts(home)? }
     if l.account is .Some(a) { check_account(c, a)? }
