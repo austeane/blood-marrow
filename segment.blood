@@ -3,7 +3,7 @@
 /// open files than there are segments, the small ones are mapped instead (`Segment.let_go`).
 namespace marrow
 
-/// Packed text that no longer unpacks.
+/// A segment or a compressed transcript that can't be read as it was written.
 @derive(Copy)
 pub struct Damaged {}
 
@@ -19,7 +19,7 @@ pub struct View { map: std.ReadMap, docs: u64, runs: u64, dict: u64, sparse: u64
 
 /// The last block a caller unpacked, so that reading documents in order unpacks each block once.
 pub struct Unpacked {
-    seg: u64 = 18_446_744_073_709_551_615
+    seg: u64 = std.u64.MAX
     first: u64 = 0
     end: u64 = 0
     raw: Vec<u8>
@@ -32,7 +32,8 @@ pub fn Unpacked.new() -> Unpacked { Unpacked { raw: [], starts: [], zbuf: std.by
 @derive(Copy)
 pub struct Doc { file: u64, line: u64, at: u32, role: u8, len: u64, began: u64 }
 
-priv fn read_le(d: [u8], at: u64, len: u64) -> u64 {
+/// The number in the `len` bytes of `d` at `at`, the lowest byte first.
+fn read_le(d: [u8], at: u64, len: u64) -> u64 {
     let x: u64 = 0
     for k in 0..len { x |= d[at + k].to_u64() << (k * 8) }
     x
@@ -242,7 +243,6 @@ pub fn View.frequency(v: View, term: [u8]) -> u64 { match v.find(term) { .Some(p
 pub struct Postings { at: u64, left: u64, doc: u64 }
 
 pub fn View.postings_of(v: View, place: Place) -> Postings {
-    let _ = v.post
     Postings { at: place.at, left: place.count, doc: 0 }
 }
 

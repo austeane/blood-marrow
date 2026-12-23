@@ -6,8 +6,10 @@ const CALL_KEEP: u64 = 200_000
 /// How much of each end of a tool result is kept, and how many telling lines from between.
 const RESULT_KEEP: u64 = 150
 const TELLING_LINES: u64 = 3
+/// Bytes between the ends that are looked through for such lines.
+const TELLING_WITHIN: u64 = 200_000
 
-/// Openings of text the harness wrote into a user turn. Nobody typed these.
+/// Openings of text the harness, which is the program that the agent runs in, wrote into a user turn. Nobody typed these.
 const INJECTED: [str; 29] = [
     "<system-reminder", "<command-", "<local-command", "<task-notification", "<artifact-content",
     "<environment_context", "<permissions", "<user_instructions", "<INSTRUCTIONS", "<fork-boilerplate", "<collaboration",
@@ -128,7 +130,7 @@ pub fn put_visible(d: [u8], mut out: std.bytes.Bytes) {
 }
 
 priv fn is_key_byte(b: u8) -> bool {
-    (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || b == '_' || b == '-' || b == '.'
+    is_alnum(b) || b == '_' || b == '-' || b == '.'
 }
 
 /// Openings of access keys, and whether only letters and digits may follow. That tells `npm_` keys
@@ -159,13 +161,11 @@ priv fn key_at(d: [u8], from: u64, end: u64) -> u64 {
         if d[from] != p.byte(0) || !starts_at(d, from, p) { continue }
         if !plain { return end }
         let i = from + p.len()
-        while i < end && is_plain(d[i]) { i += 1 }
+        while i < end && is_alnum(d[i]) { i += 1 }
         if i == end && i - from >= 20 { return end }
     }
     from
 }
-
-priv fn is_plain(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') }
 
 /// Whether the name in `d` is one for secrets, such as `DB_PASSWORD`.
 priv fn is_secret_name(d: [u8]) -> bool {
@@ -190,7 +190,7 @@ priv fn is_secret_value(v: [u8], capitals: bool) -> bool {
     let (letters, digits) = (false, false)
     for b in v {
         if b == '(' || b == '{' || b == '[' || b == '$' { return false }
-        if b >= '0' && b <= '9' { digits = true } else if is_plain(b) { letters = true }
+        if b >= '0' && b <= '9' { digits = true } else if is_alnum(b) { letters = true }
     }
     letters && (digits || capitals)
 }
@@ -259,7 +259,9 @@ priv fn secret_in(d: [u8], from: u64, end: u64) -> Option<Word> {
         let colon = std.bytes.find_byte(d, end + 1, stop, ':')
         return if colon + 4 < stop && d[colon + 1] != '$' && d[colon + 1] != '/' { .Some(Word { from: colon + 1, end: stop }) } else { .None }
     }
+    // The address of a Slack webhook, which anyone who has it can post to.
     if d[end] == '/' && starts_at(d, from, "hooks.slack.com/services/") { return .Some(Word { from: from + 25, end: value_end(d, from + 25) }) }
+    // The token of a Telegram bot: its number, a colon, and a key that begins with AA.
     if d[end] == ':' && end - from >= 8 && end - from <= 10 && starts_at(d, end + 1, "AA") && value_end(d, end + 1) - end > 30 { return .Some(Word { from: end + 1, end: value_end(d, end + 1) }) }
     if d[end] != '=' && d[end] != ':' && d[end] != '"' && d[end] != '\'' && d[end] != ' ' && d[end] != '\\' { return .None }
     // Most words are followed by a space, and only a setting has a mark after it.
@@ -317,7 +319,7 @@ pub fn put_result(d: [u8], mut out: std.bytes.Bytes) {
     out.push_str(" bytes]\n")
     let left = TELLING_LINES
     let from = head
-    let stop = if tail - head > 200_000 { head + 200_000 } else { tail }
+    let stop = if tail - head > TELLING_WITHIN { head + TELLING_WITHIN } else { tail }
     while from < stop && left > 0 {
         let nl = std.bytes.find_byte(d, from, stop, '\n')
         if nl - from <= 300 {
@@ -342,6 +344,7 @@ priv fn is_break(d: [u8], i: u64) -> bool {
     i > 1 && d[i - 1] == 'n' && d[i - 2] == '\\'
 }
 
+/// Words of the shell that can stand before a command.
 const BEFORE: Vec<str> = ["time", "env", "do", "then", "else", "exec", "command", "nohup", "timeout", "if", "while", "!"]
 
 /// Where the words begin that the shell text `d` gives the command `n` when it next runs that, at or after

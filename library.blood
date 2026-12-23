@@ -30,7 +30,8 @@ pub struct Source {
     to: u32 = 0
     asks: u64 = 0
     said: u64 = 0
-    /// Rewritten by its owner: a newer source replaces what was read from it.
+    /// What was read from it no longer counts: its owner rewrote it, so that a newer source replaces it, or
+    /// its session is forgotten.
     dead: bool = false
     /// Started by a script, so its prompts were not typed.
     auto: bool = false
@@ -55,6 +56,8 @@ pub struct Root { account: str, agent: Agent, path: str }
 
 pub struct Catalog { parts: Vec<Part>, sources: Vec<Source>, next: u64 = 0, checked: u64 = 0, size: u64 = 0, saved: i64 = 0 }
 
+/// What a run read: transcripts, their lines, lines that made no sense, texts, and transcripts that could not
+/// be read to the end.
 pub struct Added { files: u64 = 0, lines: u64 = 0, bad: u64 = 0, docs: u64 = 0, failed: u64 = 0,
     /// Folders that could not be read.
     closed: Vec<str> = []
@@ -64,10 +67,11 @@ pub struct Added { files: u64 = 0, lines: u64 = 0, bad: u64 = 0, docs: u64 = 0, 
 
 /// Texts in one stretch of work before the next begins, when no new request arrives first.
 const STRETCH: u64 = 150
-/// New bytes that make it worth reading on several cores, and how many to use.
+/// New bytes that make it worth reading on several cores.
 const PARALLEL_FROM: u64 = 50_000_000
 /// Bytes to read from which it takes long enough to say so.
 const SLOW_FROM: u64 = 1_000_000_000
+/// How many cores are used at once.
 const WORKERS: u64 = 6
 /// What is read is saved in this many steps, unless they get smaller than so many bytes.
 const STEPS: u64 = 12
@@ -145,14 +149,14 @@ pub fn typed_key(text: str) -> u64 { std.hash.wyhash(std.bytes.of_str(text.trim(
 struct Done { at: Vec<u64>, sources: Vec<Source>, parts: Vec<Part>, sum: Added, fault: str, kind: std.sys.IoKind, rewritten: Vec<u64> }
 
 const FORMAT: str = "marrow 7"
-/// The folder that holds only segments. Nothing outside it is ever removed.
+/// The folder that holds only segments.
 pub const SEGMENTS: str = "segments"
 
 priv fn cell(s: str, mut out: std.bytes.Bytes) {
     for b in std.bytes.of_str(s) { out.push_byte(if b == '\t' || b == '\n' || b == '\r' { ' ' } else { b }) }
 }
 
-/// Appends a path with the characters that part cells and lines written as `\\t`, `\\n` and `\\r`.
+/// Appends a path with the characters that part cells and lines written as `\t`, `\n` and `\r`, and `\` as `\\`.
 pub fn put_path(path: str, mut out: std.bytes.Bytes) {
     for b in std.bytes.of_str(path) {
         if b == '\t' { out.push_str("\\t") } else if b == '\n' { out.push_str("\\n") } else if b == '\r' { out.push_str("\\r") }
@@ -561,6 +565,8 @@ priv fn mark_lost(mut c: Catalog, home: str) needs { std.sys.Fs } fails { std.sy
     for i in 0..counts.len() { if !c.sources[i].dead && counts[i] < c.sources[i].said { c.sources[i].fault = true } }
 }
 
+/// What `stale_one` found: how many texts no longer count, or, since a task can't fail, what went wrong.
+/// `fault` is 1 for `IoError`, 2 for `Malformed` and 0 for nothing.
 priv struct StaleRes { count: u64 = 0, fault: u8 = 0, kind: std.sys.IoKind = .Invalid, path: str = "", at: u64 = 0 }
 
 priv fn stale_one(path: str, dead: Vec<bool>) -> StaleRes needs { std.sys.Fs } {
@@ -575,6 +581,7 @@ priv fn stale_one(path: str, dead: Vec<bool>) -> StaleRes needs { std.sys.Fs } {
     }
 }
 
+/// What `merge_one` made, or what went wrong, as in `StaleRes`; a `fault` of 3 is `Damaged`.
 priv struct MergeRes { part: Option<Part> = .None, fault: u8 = 0, kind: std.sys.IoKind = .Invalid, path: str = "", at: u64 = 0 }
 
 priv fn merge_one(parts: Vec<Part>, dead: Vec<bool>, home: str, name: str, parallel_pack: bool) -> MergeRes
@@ -671,6 +678,7 @@ pub fn rewrite(mut c: Catalog, home: str, old: Vec<Part>, old_stale: Vec<u64>, d
     let tag = "${c.next}f"
     c.next += 1
     let parallel_pack = groups.len() == 1
+    // A group has all its segments open, and some systems allow a program only 256 open files.
     let conc = std.num.max(1u64, std.num.min(WORKERS, 160 / max_way))
     let done = std.tasks.for_n_bounded(groups.len(), conc) { g =>
         merge_one(groups[g].clone(), dead, home, "$tag-$g", parallel_pack)
@@ -683,7 +691,7 @@ pub fn rewrite(mut c: Catalog, home: str, old: Vec<Part>, old_stale: Vec<u64>, d
     }
 }
 
-/// Whether `name` is one that `cut` gives, such as `12w0-3` or `7f-0`. The folder can be one that the
+/// Whether `name` is one that `cut` or `rewrite` gives, such as `12w0-3` or `7f-0`. The folder can be one that the
 /// person chose and hold files of theirs.
 pub fn is_own(name: str) -> bool {
     let parts = name.split("-")
@@ -692,7 +700,7 @@ pub fn is_own(name: str) -> bool {
     front.len() == 2 && is_number(front[0]) && (front[1].len() == 0 || is_number(front[1]))
 }
 
-priv fn is_number(s: str) -> bool {
+fn is_number(s: str) -> bool {
     for b in std.bytes.of_str(s) { if b < '0' || b > '9' { return false } }
     s.len() > 0
 }
@@ -948,7 +956,7 @@ pub fn refresh(home: str, roots: Vec<Root>, named: Named, now: u64, effort: Effo
     }
     let changed = c.name_accounts(roots) || those_of(c, named.forgotten).contains(true)
     let left = c.kept_out(named.forgotten, mut changed)
-    let before: Vec<u64> = []
+    let reread: Vec<u64> = []
     let known: Map<str, u64> = Map.new()
     for i in 0..c.sources.len() {
         if !c.sources[i].dead { known.insert("${c.sources[i].account} ${key_of(c.sources[i].path, c.sources[i].agent)}", i) }
@@ -1000,19 +1008,19 @@ pub fn refresh(home: str, roots: Vec<Root>, named: Named, now: u64, effort: Effo
         c.sources[at].size = f.size
         c.sources[at].mtime = f.mtime
         if (whole || again || (copies.is_some() && (c.sources[at].fault || c.sources[at].said == 0))) && c.sources[at].offset > 0 {
-            before.push(at)
+            reread.push(at)
             continue
         }
         work.push((at, if packed { f.size * 8 } else if f.size > had { f.size - had } else { 0 }))
     }
-    if work.len() == 0 && before.len() == 0 && c.next > 0 && !changed { return (sum, c) }
+    if work.len() == 0 && reread.len() == 0 && c.next > 0 && !changed { return (sum, c) }
     let how = Reading { named: named.clone(), copies: copies.clone(), typed: Map.new() }
     for x in work { if c.sources[x.0].agent is .Agy { how.typed = typed_in(roots, copies); break } }
     let total: u64 = 0
     for x in work { total += x.1 }
     // After damage, or when all is read again, the old text counts until everything new is there.
     let rewritten = if whole { read_all(mut c, move work, home, how, mut sum)? } else { read_in_steps(mut c, move work, were, home, how, least, mut sum)? }
-    for i in before { rewritten.push(i) }
+    for i in reread { rewritten.push(i) }
     if rewritten.len() > 0 {
         // Read again from the start as a new source; the old text counts until that has worked.
         let redo: Vec<(u64, u64)> = []

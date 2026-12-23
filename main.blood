@@ -1,3 +1,4 @@
+/// The commands: reads what was typed, does it and prints the answer.
 namespace marrow
 
 /// What the commands use of the machine.
@@ -885,8 +886,8 @@ priv fn locate(mut c: Catalog, id: str) -> (Vec<u64>, u64) fails { marrow.Refuse
     (g, at)
 }
 
-/// The transcript of the session `g` that a line past the end of its transcript `at` belongs to: the one of
-/// `others`, which have such a line.
+/// The transcript that a line past the end of transcript `at` belongs to: the one of `others`, the transcripts
+/// of the same session that have such a line.
 priv fn with_line(c: Catalog, at: u64, line: u64, others: Vec<u64>, command: str) -> u64 fails { marrow.Refused } {
     if others.len() == 1 { return others[0] }
     let s = c.sources[at].clone()
@@ -896,7 +897,7 @@ priv fn with_line(c: Catalog, at: u64, line: u64, others: Vec<u64>, command: str
     fail Refused { why: "$none. Other transcripts of that session have one: ${std.text.join(which, ", ")}${if others.len() > 5 { " and ${others.len() - 5} more" } else { "" }}" }
 }
 
-/// The other main transcripts of the session `g` that have a line `line` too, as commands that open it.
+/// Says that `others`, transcripts of the same session, have a line `line` too, with commands that open it.
 priv fn also_in(c: Catalog, others: Vec<u64>, line: u64, command: str) -> str needs { std.sys.Clock } {
     if others.len() == 0 { return "" }
     let which: Vec<str> = [("marrow $command ${id_of(c.sources[others[k]], false)} $line (${when_day(c.sources[others[k]].from)})") for k in 0..std.num.min(others.len(), 3u64)]

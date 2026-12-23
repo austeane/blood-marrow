@@ -9,9 +9,8 @@ fn repeat_str(unit: str, times: u64) -> str {
     b.to_str() ?? ""
 }
 
-/// Fails `read_at` with EOF once `at` is inside the compressed text section (`at >= cap && at < cut`),
-/// allowing the segment footer and `is_whole()` to work on one read path? Actually `is_whole` maps the
-/// file via `mmap_ro_fd` (not `read_at`), so `ShortBlockEof` intercepts only `read_packed`'s `read_at`.
+/// Wraps `Fs` like a file whose packed texts, from `cap` to `cut`, can't be read. The end of the file still can,
+/// and `is_whole` maps the file, so only reading a block fails.
 layer ShortBlockEof(cap: u64, cut: u64): std.sys.Fs needs { std.sys.Fs } {
     fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
         if at >= cap && at < cut { return 0 }

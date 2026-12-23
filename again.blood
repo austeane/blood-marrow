@@ -44,9 +44,7 @@ const ALONE_BEGINS: f64 = 5.5
 const EMPTY: str = " a about above after again against all also always am an and another any are around as at away back be because been before being below best better between big both but by can cannot check could did do does doing done down each else end ever every few find first for found from get getting go goes going good got had has have having he her here him his how i if in instead into is it its just keep kept know last later least less let like long look looked looking made main make makes many may me mine more most much must my need needed needs never new next no none not now of off old on once one only onto or other others our out over own part past put really right said same say says second see seen session sessions set she should show since so some something still such take than that the their them then there these they thing things this those three through time times to today together too tried try two under until up upon us use used uses using very want wanted wants was way we well went were what when where whether which while who whole why will with without work worked working works would yes yesterday yet you your "
 
 priv fn is_empty_word(w: str) -> bool {
-    if EMPTY.contains(" $w ") { return true }
-    for b in std.bytes.of_str(w) { if b < '0' || b > '9' { return false } }
-    true
+    EMPTY.contains(" $w ") || is_number(w)
 }
 
 /// Examples shown of each topic, and bytes of each.

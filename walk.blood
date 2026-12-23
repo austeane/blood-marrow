@@ -5,7 +5,7 @@ pub struct Seen { path: str, root: u64, size: u64, mtime: i64 }
 
 /// Folders of these names never hold transcripts.
 const SKIP: Vec<str> = ["tool-results", "memory"]
-/// A folder changed this recently is always looked at again.
+/// A folder that changed within this many nanoseconds is always looked at again.
 const SETTLED: i64 = 5_000_000_000
 
 /// Folders with nothing to look for: no transcript, and no folder that could hold one. A folder's
@@ -17,8 +17,8 @@ priv fn barren_key(path: str, mtime: i64) -> u64 { std.hash.wyhash(std.bytes.of_
 pub fn Barren.new() -> Barren { Barren { known: Map.new() } }
 
 pub fn Barren.load(home: str) -> Barren needs { std.sys.Fs } {
-    let b = Barren { known: Map.new() }
-    if (try std.sys.Fs.read("$home/barren")) is .Ok(v) { for k in 0..v.len() / 8 { b.known.insert(le(v, k * 8, 8), 1) } }
+    let b = Barren.new()
+    if (try std.sys.Fs.read("$home/barren")) is .Ok(v) { for k in 0..v.len() / 8 { b.known.insert(read_le(v, k * 8, 8), 1) } }
     b
 }
 
@@ -53,6 +53,7 @@ pub shareable extern service Bulk {
     @target(os = "macos") fn list(fd: i32, mut want: AttrList, mut buf: [u8], options: u64) -> i32 fails { std.os.Errno } = "getattrlistbulk";
 }
 
+/// What is asked of each entry, and the kinds of entry, as macOS numbers them in `sys/attr.h` and `sys/vnode.h`.
 const RETURNED: u32 = 0x8000_0000
 const NAME: u32 = 0x1
 const KIND: u32 = 0x8
@@ -61,13 +62,6 @@ const DATA_LENGTH: u32 = 0x200
 const IS_FILE: u64 = 1
 const IS_DIR: u64 = 2
 
-priv fn le(d: [u8], at: u64, n: u64) -> u64 {
-    let x: u64 = 0
-    for k in 0..n { x |= d[at + k].to_u64() << (8 * k) }
-    x
-}
-
-/// Reads one filled buffer of `count` entries. Entries without every attribute are listed in `odd`.
 /// Mentions a transcript whose name is not text. Paths are kept as text, so it cannot be read.
 priv fn Walk.unnamed(mut w: Walk, f: Folder, name: [u8]) {
     let raw = std.bytes.Bytes.new()
@@ -76,28 +70,29 @@ priv fn Walk.unnamed(mut w: Walk, f: Folder, name: [u8]) {
     if is_transcript(shown) { w.closed.push("${f.path}/$shown, whose name is not UTF-8") }
 }
 
+/// Reads one filled buffer of `count` entries. Entries without every attribute are listed in `odd`.
 priv fn take(d: [u8], count: u64, f: Folder, b: Barren, mut w: Walk) {
     let at: u64 = 0
     for _ in 0..count {
-        let size = le(d, at, 4)
-        let common = le(d, at + 4, 4)
-        let file = le(d, at + 16, 4)
+        let size = read_le(d, at, 4)
+        let common = read_le(d, at + 4, 4)
+        let file = read_le(d, at + 16, 4)
         let p = at + 24
-        let name_at = p + le(d, p, 4)
-        let name_len = le(d, p + 4, 4)
+        let name_at = p + read_le(d, p, 4)
+        let name_len = read_le(d, p + 4, 4)
         let raw = std.bytes.Bytes.new()
         raw.push_bytes(d[name_at..name_at + name_len - 1])
         let name = raw.to_str() ?? ""
         if name.len() == 0 { w.unnamed(f, raw) }
         let whole = common & (NAME | KIND | MODIFIED).to_u64() == (NAME | KIND | MODIFIED).to_u64()
-        let kind = if whole { le(d, p + 8, 4) } else { 0 }
+        let kind = if whole { read_le(d, p + 8, 4) } else { 0 }
         if name.len() > 0 {
             let path = "${f.path}/$name"
-            let mtime = if whole { le(d, p + 12, 8).to_i64() * 1_000_000_000 + le(d, p + 20, 8).to_i64() } else { 0 }
+            let mtime = if whole { read_le(d, p + 12, 8).to_i64() * 1_000_000_000 + read_le(d, p + 20, 8).to_i64() } else { 0 }
             if kind == IS_DIR { w.folder(b, name, path, f.root, mtime) }
             else if is_transcript(name) {
                 if kind == IS_FILE && file & DATA_LENGTH.to_u64() != 0 {
-                    w.out.push(Seen { path, root: f.root, size: le(d, p + 28, 8), mtime })
+                    w.out.push(Seen { path, root: f.root, size: read_le(d, p + 28, 8), mtime })
                 } else if !whole || kind == IS_FILE { w.odd.push(Folder { path, root: f.root, mtime: 0 }) }
             } else if !whole { w.kids += 1 }
         }
@@ -165,8 +160,7 @@ priv fn Walk.go(mut w: Walk, b: Barren, now: i64, enough: u64) needs { std.sys.F
 const TASK: u64 = 12
 
 /// Every transcript under `roots`, links not followed. A folder that cannot be read is
-/// skipped and named in `closed`.
-/// `now` is in nanoseconds.
+/// skipped and named in `closed`. `now` is in nanoseconds.
 pub fn walk(roots: Vec<Root>, now: i64, mut b: Barren, mut out: Vec<Seen>, mut closed: Vec<str>) needs { std.sys.Fs, Bulk, std.tasks.Tasks } {
     let w = Walk { out: [], folders: [], odd: [], empty: [], closed: [] }
     // agy keeps each conversation's transcript at one place in a folder full of other files.
@@ -195,7 +189,7 @@ pub fn walk(roots: Vec<Root>, now: i64, mut b: Barren, mut out: Vec<Seen>, mut c
     // More at once are no faster: they wait for each other in the system, and keep every core busy with it.
     let done = std.tasks.for_n_bounded(tasks.len(), WORKERS) { k =>
         let x = Walk { out: [], folders: tasks[k].0.clone(), odd: tasks[k].1.clone(), empty: [], closed: [] }
-        x.go(b, now, 18_446_744_073_709_551_615)
+        x.go(b, now, std.u64.MAX)
         x
     }
     for p in w.closed { closed.push(p.clone()) }

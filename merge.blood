@@ -88,6 +88,7 @@ priv fn sift_down(mut heap: Vec<u64>, cursors: Vec<DictCursor>, start: u64) {
     }
 }
 
+/// Plans the blocks that wait to be joined: one alone is copied as it is, several are compressed together.
 priv fn flush_pending(
     mut pending_one: Option<(u64, u64, u64, u32)>,
     mut pending_raw: std.bytes.Bytes,
@@ -108,6 +109,7 @@ priv fn flush_pending(
     }
 }
 
+/// Unpacks the block that waits alone, so that the next one can be joined to it.
 priv fn materialize_one(
     mut pending_one: Option<(u64, u64, u64, u32)>,
     segs: Vec<Segment>,
@@ -158,7 +160,7 @@ pub fn merge_group(parts: Vec<Part>, dead: Vec<bool>, home: str, name: str, para
     // Phase 1: merge docs, runs, doc-id remap (for stale segments only), and plan text blocks.
     let out_docs = std.bytes.Bytes.with_capacity(sum_docs)
     let out_runs = std.bytes.Bytes.new()
-    let last_file: u64 = 18_446_744_073_709_551_615
+    let last_file: u64 = std.u64.MAX
     let out_count: u64 = 0
     let out_text: u64 = 0
     let base_doc: Vec<u64> = Vec.with_capacity<u64>(m_count)
@@ -179,6 +181,7 @@ pub fn merge_group(parts: Vec<Part>, dead: Vec<bool>, home: str, name: str, para
         base_doc.push(base)
         seg_dead.push(has_dead)
         let n_docs = v.count()
+        // The new number of each text of a segment that loses some, `MAX` for those it loses.
         let rm: Vec<u32> = []
         if !has_dead {
             out_docs.push_bytes(v.map.view_of()[v.docs..v.runs])
@@ -250,13 +253,7 @@ pub fn merge_group(parts: Vec<Part>, dead: Vec<bool>, home: str, name: str, para
                     pending_raw.push_bytes(raw.view_of()[0..live_raw])
                     pending_has = true
                     pending_end = blk_end
-                    if pending_raw.len() >= BLOCK_RAW {
-                        let slab = std.mem.replace(mut pending_raw, std.bytes.Bytes.new())
-                        let idx = raws.len()
-                        raws.push(move slab)
-                        jobs.push(.Pack { raw_idx: idx, end_doc: pending_end })
-                        pending_has = false
-                    }
+                    if pending_raw.len() >= BLOCK_RAW { flush_pending(mut pending_one, mut pending_raw, mut pending_has, pending_end, mut jobs, mut raws) }
                 }
             } else {
                 materialize_one(mut pending_one, segs, mut zbuf, mut pending_raw, mut pending_has, mut pending_end)?
@@ -270,13 +267,7 @@ pub fn merge_group(parts: Vec<Part>, dead: Vec<bool>, home: str, name: str, para
                 }
                 pending_has = true
                 pending_end = blk_end
-                if pending_raw.len() >= BLOCK_RAW {
-                    let slab = std.mem.replace(mut pending_raw, std.bytes.Bytes.new())
-                    let idx = raws.len()
-                    raws.push(move slab)
-                    jobs.push(.Pack { raw_idx: idx, end_doc: pending_end })
-                    pending_has = false
-                }
+                if pending_raw.len() >= BLOCK_RAW { flush_pending(mut pending_one, mut pending_raw, mut pending_has, pending_end, mut jobs, mut raws) }
             }
         }
         remaps.push(move rm)
