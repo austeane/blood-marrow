@@ -19,10 +19,15 @@ $ marrow webhook retry policy payment failed backoff decided
 
 ## Install
 
-On a Mac with Apple silicon (macOS 15 or later) or on Linux (x86-64 or arm64):
+**Let your agent do it.** Paste this into Claude Code, Codex or agy:
+
+> Install Marrow as described in https://github.com/austeane/blood-marrow, run `marrow setup`, then use it to tell me what I worked on this week.
+
+**Or do it yourself.** On a Mac with Apple silicon (macOS 15 or later) or on Linux (x86-64 or arm64):
 
 ```bash
 brew install austeane/tap/blood-marrow
+marrow setup
 ```
 
 or, without Homebrew:
@@ -30,21 +35,30 @@ or, without Homebrew:
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/austeane/blood-marrow/main/install.sh
 less install.sh      # have a look first
-sh install.sh
+sh install.sh        # also runs marrow setup
 ```
 
-The script checks the download against its checksum, puts one program into `~/.local/bin`, and adds the skill for the agents it finds. There is no Windows version yet, and none for Macs with an Intel processor.
+`marrow setup` adds a skill, a short text file that says when and how to search, for each agent it finds. With it, your agents use Marrow by themselves.
 
-The package is called `blood-marrow` because other tools are called Marrow too; the command is `marrow`. If you already have a different `marrow`, the script stops and changes nothing. `sh install.sh --bin DIR` puts this one somewhere else.
+| | Where it goes |
+|---|---|
+| The program | Homebrew's folder, or `~/.local/bin` with the script |
+| The skill | `~/.claude/skills/marrow` for Claude Code, `~/.agents/skills/marrow` for Codex, `~/.gemini/config/skills/marrow` for agy |
+| The index | `~/.marrow` |
+
+There is no Windows version yet, and none for Macs with an Intel processor.
 
 To check that it works, run `marrow list`. It shows your sessions of the last seven days. The first run reads all your transcripts, which can take a minute or more when there are many. After that, each command reads only what is new.
 
-## Teach your agents to use it
+The package is called `blood-marrow` because other tools are called Marrow too; the command is `marrow`. If you already have a different `marrow`, the script stops and changes nothing, and `sh install.sh --bin DIR` puts this one somewhere else. `marrow setup` leaves another tool's skill alone.
 
-An agent uses Marrow by itself once it has the skill, a short text file that says when and how to search. `install.sh` adds it for you. To add it by hand:
+### Other ways to add the skill
 
-- **Claude Code:** `/plugin marketplace add austeane/blood-marrow`, then `/plugin install blood-marrow@blood-marrow`. Or copy `skills/marrow` into `~/.claude/skills`.
-- **Codex:** copy `skills/marrow` into `~/.agents/skills`.
+If your agents' skills or plugins are managed in one of these ways, use that instead of `marrow setup`. Each adds only the skill, so install the program too.
+
+- **skills.sh:** `npx skills add austeane/blood-marrow -g`
+- **Claude Code plugin:** `/plugin marketplace add austeane/blood-marrow`, then `/plugin install blood-marrow@blood-marrow`
+- **Codex plugin:** `codex plugin marketplace add austeane/blood-marrow`, then `codex plugin add blood-marrow@blood-marrow`
 - **Any other agent that can run commands:** tell it, for example in `AGENTS.md`, "To look up earlier sessions, run `marrow help`."
 
 ## Use it
@@ -136,7 +150,7 @@ The text stays in the index when the transcript is deleted later. Claude Code de
 
 **Can I search copies of old transcripts?** Yes. `marrow import DIR` reads a folder that is laid out like your home folder, such as an unpacked backup.
 
-**How do I remove it?** Delete the program, `~/.marrow`, and the `marrow` folders in `~/.claude/skills` and `~/.agents/skills`.
+**How do I remove it?** Run `marrow setup --remove`, then delete the program and `~/.marrow`.
 
 ## Build it yourself
 

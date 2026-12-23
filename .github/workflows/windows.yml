@@ -8,19 +8,31 @@ permissions:
   contents: read
 
 concurrency:
-  group: windows-try-${{ github.ref }}
+  group: windows-ci-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  # The tests need Blood itself on Windows, which is built from its source once and then cached.
+  BLOOD_KEY: blood-windows-0.0.19-1
+  BLOOD_COMMIT: 2d107f137191b2c89b36998034017627a48fbf34 # v0.0.19
 
 jobs:
   objects:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
+    outputs:
+      cached: ${{ steps.cache.outputs.cache-hit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: sh .github/install-blood.sh
-      - run: sh .github/windows-objects.sh marrow.main objects
+      - run: |
+          sh .github/windows-objects.sh marrow.main objects
+          mkdir objects/licenses
+          blood=$(dirname "$(command -v blood)")
+          cp "$blood/LICENSE" objects/licenses/Blood-LICENSE
+          cp "$blood/THIRD-PARTY-NOTICES.md" "$blood/UNICODE-LICENSE.txt" objects/licenses/
         env:
           BLOOD_CPU: generic
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -28,11 +40,36 @@ jobs:
           name: objects
           path: objects
           retention-days: 1
+      - id: cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: blood-windows
+          key: ${{ env.BLOOD_KEY }}
+          enableCrossOsArchive: true
+          lookup-only: true
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: anomalyco/blood
+          ref: ${{ env.BLOOD_COMMIT }}
+          path: blood-source
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sh blood-source/tools/stage-bootstrap-ws.sh "$RUNNER_TEMP/ws"
+          cd "$RUNNER_TEMP/ws"
+          sh "$GITHUB_WORKSPACE/.github/windows-objects.sh" blood.drive.main "$GITHUB_WORKSPACE/blood-objects"
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: blood-objects
+          path: blood-objects
+          retention-days: 1
 
-  program:
+  test:
     needs: objects
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,8 +79,42 @@ jobs:
           name: objects
           path: objects
       - run: .github/link-windows.ps1 -Objects objects -Out marrow.exe
-      - run: ./marrow.exe --version
       - run: .github/try.ps1
       - run: .github/try.ps1
-        if: always()
         shell: powershell
+      - run: packaging/pack.ps1 -Version ((./marrow.exe --version) -split ' ')[1] -Licenses objects/licenses
+      - run: .github/try-install.ps1 -Version ((./marrow.exe --version) -split ' ')[1]
+      - run: .github/try-install.ps1 -Version ((./marrow.exe --version) -split ' ')[1]
+        shell: powershell
+
+      - id: cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: blood-windows
+          key: ${{ env.BLOOD_KEY }}
+          enableCrossOsArchive: true
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: blood-objects
+          path: blood-objects
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: anomalyco/blood
+          ref: ${{ env.BLOOD_COMMIT }}
+          path: blood-source
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: .github/blood-windows.ps1 -Objects blood-objects -Source blood-source -Out blood-windows
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: blood-windows
+          key: ${{ env.BLOOD_KEY }}
+          enableCrossOsArchive: true
+      - run: |
+          "$PWD\blood-windows\bin" >> $env:GITHUB_PATH
+          'C:\Program Files\LLVM\bin' >> $env:GITHUB_PATH
+      - run: blood --version; clang --version
+      - run: blood test

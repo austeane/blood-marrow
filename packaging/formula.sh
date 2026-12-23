@@ -42,15 +42,12 @@ class BloodMarrow < Formula
 
   def install
     bin.install "marrow"
-    pkgshare.install "skills"
   end
 
   def caveats
     <<~TEXT
-      To teach your agents to use it, link the skill:
-        mkdir -p ~/.claude/skills ~/.agents/skills
-        ln -s #{opt_pkgshare}/skills/marrow ~/.claude/skills/marrow   # Claude Code
-        ln -s #{opt_pkgshare}/skills/marrow ~/.agents/skills/marrow   # Codex
+      To teach your agents to use it, and again after each update:
+        marrow setup
     TEXT
   end
 

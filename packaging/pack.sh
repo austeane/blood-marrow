@@ -8,7 +8,6 @@ dir=dist/marrow-$version-$name
 rm -rf "$dir"
 mkdir -p "$dir"
 cp marrow LICENSE README.md "$dir/"
-cp -R skills "$dir/"
 # The program holds parts of Blood's library and, on Linux, of musl. Their licenses come with Blood.
 blood=$(dirname "$(command -v blood)")
 mkdir "$dir/licenses"
@@ -26,9 +25,8 @@ case $name in
 esac
 keg=dist/keg/blood-marrow/$version
 rm -rf dist/keg
-mkdir -p "$keg/bin" "$keg/share/blood-marrow"
+mkdir -p "$keg/bin"
 mv "$dir/marrow" "$keg/bin/"
-mv "$dir/skills" "$keg/share/blood-marrow/"
 mv "$dir/licenses" "$dir/LICENSE" "$dir/README.md" "$keg/"
 COPYFILE_DISABLE=1 tar -czf "dist/blood-marrow-$version.$system.bottle.tar.gz" -C dist/keg blood-marrow
 rm -rf "$dir" dist/keg

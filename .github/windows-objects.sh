@@ -12,4 +12,4 @@ if grep -q '^native-src: ' "$ir/ir/MANIFEST.txt"; then echo "$entry has C source
 flags=$(sed -n 's/^cflags: //p' "$ir/ir/MANIFEST.txt")
 mkdir -p "$out"
 # shellcheck disable=SC2086 # the flags are words
-ls "$ir/ir" | sed -n 's/\.ll$//p' | xargs -P "$(getconf _NPROCESSORS_ONLN)" -I{} "${BLOOD_CC:-clang}" -c $flags "$ir/ir/{}.ll" -o "$out/{}.obj"
+ls "$ir/ir" | sed -n 's/\.ll$//p' | xargs -P "$(echo "${JOBS:-$(getconf _NPROCESSORS_ONLN)}")" -I{} "${BLOOD_CC:-clang}" -c $flags "$ir/ir/{}.ll" -o "$out/{}.obj"
