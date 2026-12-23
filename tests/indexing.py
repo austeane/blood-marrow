@@ -3,7 +3,7 @@
 
     blood build marrow.main -o ./marrow && python3 tests/indexing.py
 """
-import concurrent.futures, json, os, subprocess, sys, tempfile, time
+import concurrent.futures, fcntl, json, os, shutil, subprocess, sys, tempfile, time
 
 BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "marrow")
 STAMP = "2026-12-01T10:00:00.000Z"
@@ -724,6 +724,61 @@ def an_index_of_another_version_is_set_aside_when_asked(b):
     write(f"{old}/catalog", text)
     r = subprocess.run([BIN, "badger", "--json"], env={"HOME": b.home, "MARROW_HOME": old}, capture_output=True, text=True)
     assert len(json.loads(r.stdout)) == 1, r
+
+
+def format_6(to):
+    """Puts a small index of format 6 into `to`. Its two transcripts, of session 6a6a6a6a, don't exist."""
+    shutil.copytree(os.path.join(os.path.dirname(os.path.abspath(__file__)), "format-6"), to, dirs_exist_ok=True)
+
+
+def an_index_of_format_6_can_be_searched(b):
+    # This has to hold in every later version, whichever way that stores its own index.
+    format_6(b.home), write(b.file(), said("the walrus sings"))
+    assert len(b.hits("walrus")) == 2 and [h["session"] for h in b.hits("marmot")] == ["6a6a6a6a-1"]
+    assert "marmot sleeps" in b.run("show", "6a6a6a6a", "1") and "marmot" in b.run("marmot", "--mine")
+    assert "badger digs" in b.run("walrus", "badger", "--session", "6a6a6a6a")
+
+
+def an_older_index_is_carried_over(b):
+    for name in "abc":
+        write(b.file(name), said(f"the walrus sings number{name}", session=name * 8))
+    b.run("index"), format_6(f"{b.home}/upgrading-2"), os.makedirs(f"{b.home}/upgrading-1")
+    for name in ("segments", "catalog"):
+        os.rename(f"{b.home}/{name}", f"{b.home}/upgrading-1/{name}")
+    os.remove(b.file("b")), os.chmod(b.file("c"), 0), write(b.file("a"), said("the heron came", session="aaaaaaaa"))
+    env = {"HOME": b.home, "MARROW_HOME": b.home}
+    r = subprocess.run([BIN, "walrus", "--json"], env=env, capture_output=True, text=True)
+    assert "new way" in r.stderr and "of 2 transcripts" in r.stderr, r
+    assert sorted(h["session"] for h in json.loads(r.stdout)) == ["6a6a6a6a-1", "bbbbbbbb", "cccccccc"], r
+    assert not [n for n in os.listdir(b.home) if n.startswith(("upgrading", "old"))]
+    assert not subprocess.run([BIN, "walrus"], env=env, capture_output=True, text=True).stderr
+    assert len(b.hits("heron")) == 1
+    os.chmod(b.file("c"), 0o600), b.run("index")
+    b.run("index", "--fresh")
+    assert len(b.hits("walrus")) == 3 and len(b.hits("numberc")) == 1
+
+
+def a_damaged_older_index_is_kept(b):
+    format_6(f"{b.home}/upgrading-1"), write(b.file(), said("the walrus sings"))
+    part = f"{b.home}/upgrading-1/segments/{os.listdir(f'{b.home}/upgrading-1/segments')[0]}"
+    data = bytearray(open(part, "rb").read())
+    data[9] ^= 1
+    open(part, "wb").write(data)
+    assert len(b.hits("walrus")) == 1 and os.path.exists(f"{b.home}/old-6/catalog") and len(b.hits("walrus")) == 1
+
+
+def a_mistake_in_roots_leaves_an_older_index_where_it_is(b):
+    format_6(f"{b.home}/upgrading-1"), b.roots([("me", "cursor", b.src)])
+    b.run("walrus", code=1)
+    assert os.path.exists(f"{b.home}/upgrading-1/catalog")
+
+
+def a_search_while_the_index_is_made(b):
+    write(b.file(), said("the walrus sings"))
+    with open(f"{b.home}/lock", "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        assert "try again" in b.run("walrus", code=1)
+    assert b.hits("walrus")
 
 
 def no_transcripts_at_all_is_said(b):

@@ -1,0 +1,8 @@
+namespace marrow
+
+test "an older index is carried over and a newer or unknown one is left alone" {
+    assert kind_of_format(6, 6) is .Own
+    assert kind_of_format(6, 7) is .Older
+    assert kind_of_format(7, 6) is .Foreign
+    assert kind_of_format(3, 7) is .Foreign && kind_of_format(0, 7) is .Foreign
+}

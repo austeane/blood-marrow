@@ -128,7 +128,9 @@ The text stays in the index when the transcript is deleted later. Claude Code de
 
 **A session is missing.** `marrow index` checks everything again and names the files it could not read. A search leaves out the session that is asking, unless you add `--own`.
 
-**It says that another version made the index.** Run `marrow index --fresh`. It moves the old index into a folder inside `~/.marrow` and makes a new one from your transcripts. The text of transcripts that no longer exist is only in the old index, and only the version that made it can search that. Marrow says how many there are before you decide.
+**What happens to the index when I update Marrow?** It stays. If a new version stores it in another way, the next command reads all your transcripts once more and copies the text of those that are gone from the old index.
+
+**It says that a newer version made the index.** Update Marrow. If you want to stay on the older version, `marrow index --fresh` moves that index into a folder inside `~/.marrow` and makes a new one from your transcripts. The text of transcripts that no longer exist is then only in the index that was moved, and Marrow says how many there are before you decide.
 
 **Do I have to keep it up to date?** No. Each command first reads what is new. There is no server and nothing to schedule.
 

@@ -184,24 +184,54 @@ priv fn update(home: str, effort: Effort, copies: Copies) -> Option<(Added, Cata
     else {
         let got = try { std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?; true } catch { std.sys.IoError { .. } => false }
         if !got {
+            if !std.sys.Fs.exists("$home/catalog")? || !(kind_at(home)? is .Own) {
+                fail Refused { why: "another run is making the index; try again when it is done" }
+            }
             std.sys.Stdio.eprintln("marrow: another run is reading new transcripts, so the newest messages may be missing")
             return .None
         }
     }
     // Another version may have made its own index while this one waited.
-    if is_foreign(home)? {
-        let f = foreign_index(home)?
+    if kind_at(home)? is .Foreign {
+        let f = foreign_index(home, home)?
         if !(effort is .Fresh) { fail Refused { why: another(home, f) } }
         set_aside(home, f.aside)?
         let left = if f.gone == 0 { "All its transcripts still exist, so you can delete it" } else { "It alone has the text of ${f.gone} transcripts that are gone. Search it with the version that made it and MARROW_HOME=${f.aside}" }
         std.sys.Stdio.eprintln("marrow: the index of the other version is now in ${f.aside}. $left")
     }
+    upgrade(home)?
     let r = refresh(home, load_roots(home)?, names_given(home)?, seconds_now(), effort, copies)?
     let shut = r.0.closed.clone()
     if shut.len() > 0 {
         std.sys.Stdio.eprintln("marrow: could not read ${shut[0]}${if shut.len() > 1 { " and ${shut.len() - 1} more" } else { "" }}, so sessions there may be missing")
     }
     .Some(r)
+}
+
+/// Makes a new index out of an older one, or goes on with that when it was stopped halfway.
+priv fn upgrade(home: str)
+    needs { std.sys.Host, std.os.Libc, Bulk, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged, marrow.Refused } {
+    // A mistake in the settings comes up before anything is moved.
+    let roots = load_roots(home)?
+    let named = names_given(home)?
+    let from = waiting_indexes(home)?
+    if kind_at(home)? is .Older {
+        from.push("$home/upgrading-${from.len() + 1}")
+        set_aside(home, from[from.len() - 1])?
+    }
+    if from.len() == 0 { return }
+    std.sys.Stdio.eprintln("marrow: this version stores its index in a new way, so it reads all transcripts once more")
+    let (_, c) = refresh(home, roots, named, seconds_now(), .Quick, Copies {})?
+    for k in 0..from.len() {
+        let dir = from[from.len() - 1 - k].clone()
+        let kept = carry(mut c, home, dir)?
+        if kept.sources > 0 { std.sys.Stdio.eprintln("marrow: kept ${kept.texts} texts of ${kept.sources} transcripts that are gone or can't be read") }
+        if kept.left.len() > 0 {
+            let to = foreign_index(home, dir)?.aside
+            std.sys.Fs.rename(dir, to)?
+            std.sys.Stdio.eprintln("marrow: part of the old index is damaged, so it stays in $to")
+        } else { std.sys.Fs.remove_tree(dir)? }
+    }
 }
 
 /// What to do about an index of another version.
@@ -858,7 +888,7 @@ priv fn run()
     let home = marrow_home()
     if args.len() == 0 || args[0] == "help" { say(HELP)?; return }
     if args[0] == "--version" || args[0] == "-V" { say("marrow $VERSION\n")?; return }
-    if args[0] != "index" && is_foreign(home)? { fail Refused { why: another(home, foreign_index(home)?) } }
+    if args[0] != "index" && kind_at(home)? is .Foreign { fail Refused { why: another(home, foreign_index(home, home)?) } }
     let rest: Vec<str> = []
     for k in 1..args.len() { rest.push(args[k].clone()) }
     if args[0] == "index" {
@@ -885,7 +915,11 @@ priv fn run()
     if args[0] == "show" { let s = cli.parse<marrow.Show>(rest)?; show(home, current(home)?, s)?; return }
     if args[0] == "raw" { let r = cli.parse<marrow.Raw>(rest)?; raw(home, current(home)?, r)?; return }
     if args[0] == "list" { let l = cli.parse<marrow.Listing>(rest)?; list(home, current(home)? ?? Catalog.load(home)?, l)?; return }
-    if args[0] == "stats" && args.len() == 1 { stats(home)?; return }
+    if args[0] == "stats" && args.len() == 1 {
+        if kind_at(home)? is .Older { let _ = current(home)? }
+        stats(home)?
+        return
+    }
     let f = cli.parse<marrow.Find>(args)?
     find(home, current(home)?, f)?
 }

@@ -177,15 +177,17 @@ priv fn Catalog.is_current(c: Catalog, home: str) -> bool needs { std.sys.Fs } f
     s.len == c.size && s.modified.ns == c.saved
 }
 
-/// Whether an index made by another version is there. It is never replaced without being asked, since
-/// it may hold the text of transcripts that are gone.
-pub fn is_foreign(home: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    if !std.sys.Fs.exists("$home/catalog")? { return false }
+/// Whose index is there. One of another version is never replaced without being asked, since it may
+/// hold the text of transcripts that are gone.
+pub fn kind_at(home: str) -> Kind needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists("$home/catalog")? { return .Own }
     let fd = std.sys.Fs.open("$home/catalog", .Read)?
     defer std.sys.close_quiet(move fd)
     let d = std.bytes.Bytes.new()
-    let _ = std.sys.Fs.read_at(fd, 0, FORMAT.len() + 1, mut d)?
-    (d.to_str() ?? "") != "$FORMAT\n"
+    let _ = std.sys.Fs.read_at(fd, 0, 40, mut d)?
+    let lines = std.bytes.Bytes.into_str_lossy(move d).lines()
+    if lines.len() > 0 && lines[0] == FORMAT { return .Own }
+    kind_of_format(if lines.len() > 0 { format_in(lines[0]) } else { 0 }, format_in(FORMAT))
 }
 
 /// The number of the format in which the index was stored, 0 when that is not known.
@@ -200,8 +202,9 @@ priv fn format_in(text: str) -> u64 {
 /// set aside, and how many of its transcripts are gone, so that nothing else holds their text.
 pub struct Foreign { newer: bool, aside: str, gone: u64 }
 
-pub fn foreign_index(home: str) -> Foreign needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    let text = std.sys.Fs.read_text("$home/catalog")?
+/// Looks at the index of another version in `dir`.
+pub fn foreign_index(home: str, dir: str) -> Foreign needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let text = std.sys.Fs.read_text("$dir/catalog")?
     let format = format_in(text)
     let paths: Set<str> = Set.new()
     for l in text.lines() {
@@ -237,12 +240,21 @@ pub fn set_aside(home: str, to: str) needs { std.sys.Fs } fails { std.sys.IoErro
 }
 
 pub fn Catalog.load(home: str) -> Catalog needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    let c = Catalog { parts: [], sources: [] }
-    if !std.sys.Fs.exists("$home/catalog")? { return c }
-    c.stamp(home)?
+    let none = Catalog { parts: [], sources: [] }
+    if !std.sys.Fs.exists("$home/catalog")? { return none }
+    none.stamp(home)?
     let text = std.sys.Fs.read_text("$home/catalog")?
+    if !text.starts_with("$FORMAT\n") { return none }
+    let c = catalog_in(text)
+    c.size = none.size
+    c.saved = none.saved
+    c
+}
+
+/// Reads the text of a catalog, whose first line is its format.
+pub fn catalog_in(text: str) -> Catalog {
+    let c = Catalog { parts: [], sources: [] }
     let lines = text.lines()
-    if lines.len() == 0 || lines[0] != FORMAT { return c }
     for k in 1..lines.len() {
         let f = lines[k].split("\t")
         if f[0] == "next" {
