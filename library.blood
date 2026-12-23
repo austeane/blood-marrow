@@ -138,7 +138,7 @@ priv fn field(line: str, name: str) -> str {
 
 pub fn typed_key(text: str) -> u64 { std.hash.wyhash(std.bytes.of_str(text.trim()), 0) }
 
-struct Done { at: Vec<u64>, sources: Vec<Source>, parts: Vec<Part>, sum: Added, fault: str, rewritten: Vec<u64> }
+struct Done { at: Vec<u64>, sources: Vec<Source>, parts: Vec<Part>, sum: Added, fault: str, kind: std.sys.IoKind, rewritten: Vec<u64> }
 
 const FORMAT: str = "marrow 7"
 /// The folder that holds only segments. Nothing outside it is ever removed.
@@ -464,21 +464,23 @@ priv fn read_source(mut src: Source, i: u64, mut w: Writer, mut parts: Vec<Part>
 
 /// Reads one share of the changed transcripts into segments of its own.
 priv fn read_share(s: Share, home: str, how: Reading) -> Done needs { std.sys.Fs } {
-    let d = Done { at: s.at.clone(), sources: s.sources.clone(), parts: [], sum: Added {}, fault: "", rewritten: [] }
+    let d = Done { at: s.at.clone(), sources: s.sources.clone(), parts: [], sum: Added {}, fault: "", kind: .Invalid, rewritten: [] }
     let w = Writer.new()
     for k in 0..d.at.len() {
         let src = d.sources[k].clone()
         src.fault = false
         try { read_source(mut src, d.at[k], mut w, mut d.parts, home, s.tag, how, mut d.sum)? } catch {
             Rewritten {} => { d.rewritten.push(d.at[k]) },
-            std.sys.IoError { .. } => { src.fault = true },
+            // When the index can't take any more, nothing is wrong with the transcript.
+            std.sys.IoError { kind, path } => if path.starts_with("$home/$SEGMENTS/") { d.fault = path.clone(); d.kind = kind } else { src.fault = true },
             Damaged {} => { src.fault = true },
         }
+        if d.fault.len() > 0 { return d }
         if src.fault { d.sum.failed += 1 }
         d.sum.files += 1
         d.sources[k] = src
     }
-    try { cut(mut w, mut d.parts, home, s.tag)? } catch { std.sys.IoError { path, .. } => { d.fault = path.clone() } }
+    try { cut(mut w, mut d.parts, home, s.tag)? } catch { std.sys.IoError { kind, path } => { d.fault = path.clone(); d.kind = kind } }
     d
 }
 
@@ -640,7 +642,7 @@ priv fn read_all(mut c: Catalog, move work: Vec<(u64, u64)>, home: str, how: Rea
     let rewritten: Vec<u64> = []
     let done = std.tasks.par_map_dynamic(shares, 1) { s => read_share(s, home, how) }
     for d in done {
-        if d.fault.len() > 0 { fail std.sys.io_of(std.os.EIO, d.fault) }
+        if d.fault.len() > 0 { fail std.sys.io(d.kind, d.fault) }
         for k in 0..d.at.len() { c.sources[d.at[k]] = d.sources[k].clone() }
         for p in d.parts { c.parts.push(p.clone()) }
         for i in d.rewritten { rewritten.push(i) }

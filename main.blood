@@ -191,7 +191,7 @@ Look after it
   marrow files            every transcript as a line of JSON, for scripts
   marrow --version
 
-Every command first reads what is new. `marrow help COMMAND` says more about one.
+Each search first reads what is new. `marrow help COMMAND` says more about one.
 "#
 
 priv fn seconds_now() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000_000).to_u64() }
@@ -290,11 +290,13 @@ priv fn current(home: str) -> Option<Catalog>
     try { return match update(home, .Quick, Copies {})? { .Some(r) => .Some(r.1), .None => .None } } catch {
         std.sys.IoError { kind, path } => {
             if !path.starts_with(home) { fail std.sys.IoError { kind, path } }
-            let why = "${kind.message()}: $path"
+            let shut = kind == .Denied || kind == std.sys.io_of(std.os.EROFS, path).kind
             if !(std.sys.Fs.exists("$home/catalog") ?? false) || !(kind_at(home)? is .Own) {
-                fail Refused { why: "cannot make the index ($why). If this runs in a sandbox, run `marrow index` once outside it, or let it write in $home" }
+                let how = if shut { ". If this runs in a sandbox, run `marrow index` once outside it, or let it write in $home" } else { "" }
+                fail Refused { why: "cannot make the index: ${kind.message()}: $path$how" }
             }
-            std.sys.Stdio.eprintln("marrow: cannot write in $home (${kind.message()}), so the newest messages may be missing. Outside a sandbox they are included")
+            let how = if shut { ". Outside a sandbox they are included" } else { "" }
+            std.sys.Stdio.eprintln("marrow: cannot write in $home (${kind.message()}), so the newest messages may be missing$how")
             return .None
         },
         _ => ?
