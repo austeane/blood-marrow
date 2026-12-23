@@ -1,0 +1,31 @@
+/// Opening a search result should include the block that matched, even when a line holds several.
+namespace marrow
+
+test "zero neighbors opens the whole matching line and no other line" {
+    provide { Real } { at_home { mut h =>
+        let answer = said("first block", role: "assistant").replace("}]", "},{\"type\":\"text\",\"text\":\"second block\"}]")
+        put(h.file(), "${said("before the reply")}$answer${said("after the reply")}")?
+        let hits = h.hits(["first","block"])?
+        assert hits[0].passages[0].line == 2
+        let out = h.run(["show", "a", "2", "--around", "0"])?
+        assert out.contains("2 agent: first block")
+        assert out.contains("2 agent: second block")
+        assert !out.contains("1 you:") && !out.contains("3 you:")
+    }? }
+}
+
+test "zero neighbors cannot open a different line when the requested line was omitted" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), "${said("open the issue")}${said("unrelated", role: "assistant")}{}\n${said("another request")}")?
+        let out = h.run(["show", "a", "3", "--around", "0"])?
+        assert !out.contains("unrelated") && out.contains("line 3")
+    }? }
+}
+
+test "even the widest neighborhood ends at the end of the session" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), "${said("original question")}${said("an answer", role: "assistant")}${said("one more thing")}")?
+        let out = h.run(["show", "a", "2", "--around", "18446744073709551615"])?
+        assert out.contains("1 you: original question") && out.contains("3 you: one more thing")
+    }? }
+}

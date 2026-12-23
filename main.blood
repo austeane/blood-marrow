@@ -1003,14 +1003,26 @@ priv fn put_parts(c: Catalog, g: Vec<u64>, mut out: std.bytes.Bytes) needs { std
     out.push_str(if parts.len() > few.len() { " and ${parts.len() - few.len()} shorter ones\n" } else { "\n" })
 }
 
-/// Prints one text around `line`, keeping prose neighbors whole, compressing tool chatter to single
+/// The range of texts stored for one transcript line. A message can have several blocks.
+priv fn line_span(all: Vec<(u64, u64, Doc)>, line: u64) -> (u64, u64) {
+    let first: u64 = 0
+    while first < all.len() && all[first].2.line < line { first += 1 }
+    let end = first
+    while end < all.len() && all[end].2.line == line { end += 1 }
+    (first, end)
+}
+
+/// Prints the texts of `line`, keeping prose neighbors whole, compressing tool chatter to single
 /// lines, and bridging across tool bursts to reach the stretch's request and next agent reply.
 priv fn show_line(segs: Vec<Segment>, mut cache: ViewCache, all: Vec<(u64, u64, Doc)>, line: u64, around: u64, focus: Option<Query>, mut u: Unpacked, mut out: std.bytes.Bytes) needs { std.sys.Fs } fails { Damaged } {
-    if all.len() == 0 { return }
-    let mid: u64 = 0
-    for k in 0..all.len() { if all[k].2.line <= line { mid = k } }
-    let lo = if mid > around { mid - around } else { 0 }
-    let hi = std.num.min(all.len(), mid + around + 1)
+    let (first, end) = line_span(all, line)
+    if first == end {
+        out.push_str("No text stored for line $line.\n")
+        if around == 0 || all.len() == 0 { return }
+    }
+    let mid = if end > 0 { end - 1 } else { 0 }
+    let lo = first - std.num.min(first, around)
+    let hi = end + std.num.min(all.len() - end, around)
     let d_mid = all[mid].2
     let (ask_k, ans_k): (u64, u64) = (u64.MAX, u64.MAX)
     if around > 0 && d_mid.role != 'm' && lo > 0 && !(for k in lo..mid { if all[k].2.role == 'm' { break true } } else { false }) {
