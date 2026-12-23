@@ -8,7 +8,7 @@ metadata:
 
 # Marrow
 
-`marrow` reads new transcripts before each search, so today's sessions are included. Everything stays on this machine.
+`marrow` reads new transcripts before each search, so today's sessions are included. The index stays on this machine; what a search prints goes to your model like everything else you read.
 
 The first run on a machine, or after an update, can take minutes when there are many transcripts. If your time limit stops it, run it again: it goes on from there. In a sandbox that can't write to `~/.marrow` it searches what was read before and says so; run it outside the sandbox when the newest messages matter.
 

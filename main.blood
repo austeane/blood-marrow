@@ -1294,10 +1294,10 @@ priv fn raw(home: str, move have: Option<Catalog>, r: Raw)
 @derive(cli.Command, Copy)
 @cli.Command(name: "marrow index")
 pub struct Index {
-    @cli.Command(help: "Read every transcript again; text whose transcript is gone is kept") fresh: bool,
+    @cli.Command(help: "Read every transcript again. Text whose transcript is gone is kept, unless a newer version made the index") fresh: bool,
 }
 
-/// `marrow import DIR`: read copies of transcripts, such as an unpacked archive.
+/// `marrow import DIR`: read copies of transcripts, such as an unpacked backup.
 @derive(cli.Command)
 @cli.Command(name: "marrow import")
 pub struct Import {

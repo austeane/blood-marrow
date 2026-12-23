@@ -19,11 +19,13 @@ $ marrow webhook retry policy payment failed backoff decided
 
 ## Install
 
+Marrow runs on Macs with Apple silicon (macOS 15 or later), on Linux (x86-64 or arm64) and on 64-bit Windows 10 and 11. There is no version for Macs with an Intel processor.
+
 **Let your agent do it.** Paste this into Claude Code, Codex or agy:
 
 > Install Marrow as described in https://github.com/austeane/blood-marrow, run `marrow setup`, then use it to tell me what I worked on this week.
 
-**Or do it yourself.** On a Mac with Apple silicon (macOS 15 or later) or on Linux (x86-64 or arm64):
+**Or do it yourself.** On a Mac or on Linux:
 
 ```bash
 brew install austeane/tap/blood-marrow
@@ -38,11 +40,16 @@ less install.sh      # have a look first
 sh install.sh        # also runs marrow setup
 ```
 
-On Windows 10 or 11 (64-bit), in PowerShell:
+On Windows, in PowerShell:
 
 ```powershell
 curl.exe -fsSLO https://raw.githubusercontent.com/austeane/blood-marrow/main/install.ps1
 notepad install.ps1      # have a look first
+```
+
+and then:
+
+```powershell
 powershell -ExecutionPolicy Bypass -File install.ps1      # also runs marrow setup
 ```
 
@@ -56,7 +63,7 @@ powershell -ExecutionPolicy Bypass -File install.ps1      # also runs marrow set
 
 On Windows, `~` stands for your user folder, such as `C:\Users\sam`. The program is not signed yet, so Windows may warn about it.
 
-There is no version for Macs with an Intel processor.
+The scripts download the program from this repository's releases and check it against its SHA-256 checksum.
 
 To check that it works, run `marrow list`. It shows your sessions of the last seven days. The first run reads all your transcripts, which can take some minutes when there are many. If you or your agent stop it, the next command goes on from there. After that, each command reads only what is new.
 
@@ -73,7 +80,7 @@ The index stays. After some updates the next command reads all your transcripts 
 
 ### Other ways to add the skill
 
-If your agents' skills or plugins are managed in one of these ways, use that instead of `marrow setup`. Each adds only the skill, so install the program too.
+If your agents' skills or plugins are managed in one of these ways, use that instead of `marrow setup`. Each adds only the skill, so install the program too. The scripts run `marrow setup` unless you give them `--no-skill` (`-NoSkill` on Windows).
 
 - **skills.sh:** `npx skills add austeane/blood-marrow -g`
 - **Claude Code plugin:** `/plugin marketplace add austeane/blood-marrow`, then `/plugin install blood-marrow@blood-marrow`
@@ -126,7 +133,7 @@ On Windows you can write folders as `C:\Users\sam\...` too; results show them wi
 
 Two more files are optional, with one name on each line:
 
-- `~/.marrow/ignore`: other commands whose calls and results should stay out, such as another history search. What they searched for counts in `marrow again`.
+- `~/.marrow/ignore`: other commands whose calls and results should stay out, such as another history search. Only the words they searched for are kept, for `marrow again`.
 - `~/.marrow/programs`: your own programs that start Codex sessions, so that what they send isn't taken for something you typed.
 
 It does not copy whole transcripts:
@@ -137,17 +144,17 @@ It does not copy whole transcripts:
 | What the agent wrote, and what it asked subagents to do | whole |
 | Tool calls, including the files it wrote | whole, up to 200 KB each |
 | Tool results | the first and last 150 bytes, and up to three lines between them that say how it went |
-| Thinking, images, and text the program added by itself | no |
+| Thinking, images, and text that the agent's software added by itself | no |
 | Searches of past sessions | only the words searched for, which only `marrow again` and `marrow show` print |
 
-The text stays in the index when the transcript is deleted later. Claude Code deletes transcripts after 30 days unless you change that, so Marrow may hold the only copy. If something should not be there, such as a password you pasted, `marrow forget ID` shows what it would take out, and `marrow forget ID --yes` takes that whole session out of the index and keeps it out.
+The text stays in the index when the transcript is deleted later. Claude Code deletes transcripts after 30 days unless you change that, so Marrow may hold the only copy. If something should not be there, such as a password you pasted, `marrow forget ID` shows what it would take out, and `marrow forget ID --yes` takes that whole session out of the index and keeps it out. The transcript and any backups of `~/.marrow` still hold it, so change the password too.
 
 ## Privacy
 
 - Marrow makes no network connections, and its index stays on your computer. What a search prints goes to the agent that ran it, and so to the company whose model that agent uses, like everything else your agent reads.
 - The index is in `~/.marrow`. Only your user account can read it (on Windows, administrators can too), and it is not encrypted. It takes up about 2 GB for one person's 50,000 transcripts. To keep it in another folder, set `MARROW_HOME` to that folder, for yourself and for your agents.
-- What looks like a key or a password is replaced by `[secret]` before it is stored. That can't find every one, so treat the index as you treat the transcripts. [SECURITY.md](SECURITY.md) says more.
-- To remove everything it stored, delete `~/.marrow`.
+- What looks like a key or a password is replaced by `[secret]` before it is stored. That can't find every one, so treat the index as you treat the transcripts. `marrow raw` prints the original line of a transcript with nothing masked. [SECURITY.md](SECURITY.md) says more.
+- To remove everything it stored, delete `~/.marrow`. The list of sessions you had it forget goes too, so if Marrow runs again, it reads those again.
 
 ## How it works
 
@@ -167,18 +174,16 @@ The text stays in the index when the transcript is deleted later. Claude Code de
 
 ## Questions
 
-**It finds no transcripts.** It then names the folders it looked in. If yours are somewhere else, list them in `~/.marrow/roots`.
+**It finds no transcripts.** It then names the folders it looked in. If yours are somewhere else, list them in `~/.marrow/roots`, along with any of the usual folders you want read too.
 
 **It finds nothing for my words.** Try other names for the same thing. Words in quotes must appear exactly as written, so leave the quotes out if you aren't sure of the text.
 
-**Codex says that it cannot write in `~/.marrow`.** Codex runs commands in a sandbox that, unless you change it, lets them write only in the project and in temporary folders. Marrow then searches what it read before, so it finds everything but the newest messages. To let it read those too, add this to `~/.codex/config.toml`, with your own user folder:
+**Codex says that it cannot write in `~/.marrow`.** Codex runs commands in a sandbox that, unless you change it, lets them write only in the project and in temporary folders. Marrow then searches what it read before, so it finds everything but the newest messages. If it has never run outside the sandbox, there is nothing to search yet: run `marrow index` once in your own terminal. To let Codex read the newest messages too, add this to `~/.codex/config.toml`, with your own user folder:
 
 ```toml
 [sandbox_workspace_write]
 writable_roots = ["/Users/sam/.marrow"]
 ```
-
-Run `marrow index` once in your own terminal first, since the folder has to exist.
 
 **A session is missing.** `marrow index` checks everything again and names the files it could not read. A search leaves out the session that is asking, unless you add `--own`.
 
@@ -192,7 +197,7 @@ Run `marrow index` once in your own terminal first, since the folder has to exis
 
 **Can I search copies of old transcripts?** Yes. `marrow import DIR` reads a folder that is laid out like your home folder, such as an unpacked backup.
 
-**How do I remove it?** Run `marrow setup --remove`. Then remove the program with `brew uninstall blood-marrow`, or delete `~/.local/bin/marrow` (`marrow.exe` on Windows) if you used the script. Then delete `~/.marrow`. Your transcripts stay as they are, but the text of those that are already gone is only in that folder.
+**How do I remove it?** Run `marrow setup --remove`. If a plugin or skills.sh added the skill, remove it there. Then remove the program with `brew uninstall blood-marrow`, or delete `~/.local/bin/marrow` (`marrow.exe` on Windows) if you used the script. Then delete `~/.marrow`. Your transcripts stay as they are, but the text of those that are already gone is only in that folder.
 
 ## Build it yourself
 

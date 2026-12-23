@@ -21,4 +21,4 @@ Transcripts can hold text from web pages and files that other people wrote. An a
 
 ## What counts as a problem
 
-These do: a transcript that makes Marrow crash, run something, write outside its own folder or send control codes to your terminal; an index that other users can read; a common kind of key that is not masked.
+These do: a transcript that makes Marrow crash, run something, write anywhere but in its own folder (or, for `marrow setup`, in the agents' folders for skills) or send control codes to your terminal; an index that other users can read; a common kind of key that is not masked.
