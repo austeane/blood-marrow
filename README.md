@@ -64,6 +64,13 @@ If `~/.local/bin` is not on your `PATH`, the script says how to add it. Your age
 
 The package is called `blood-marrow` because other tools are called Marrow too; the command is `marrow`. If you already have a different `marrow`, the script stops and changes nothing, and `sh install.sh --bin DIR` (`install.ps1 -Bin DIR` on Windows) puts this one somewhere else. `marrow setup` leaves another tool's skill alone.
 
+### Update
+
+- **Homebrew:** `brew upgrade blood-marrow`, then `marrow setup`, which brings the skill up to date.
+- **The script:** fetch `install.sh` or `install.ps1` again, as above, and run it. It also runs `marrow setup`.
+
+The index stays. After some updates the next command reads all your transcripts once more, which takes as long as the first run.
+
 ### Other ways to add the skill
 
 If your agents' skills or plugins are managed in one of these ways, use that instead of `marrow setup`. Each adds only the skill, so install the program too.
@@ -84,6 +91,7 @@ marrow show 1f0c9a52 cookie login                    # the same, with what fits 
 marrow list --project shop --since 3w                # recent sessions
 marrow cookie login safari --since "3 Dec"           # days as 3 Dec or 2026-12-03, or how long ago: 10d, 3w, 2m, 1y
 marrow again                                         # what your agents keep looking up
+marrow forget 1f0c9a52                               # what would leave the index; add --yes to take it out for good
 ```
 
 `marrow help` lists everything, and `marrow help show` says more about `show`. With `--json`, a search prints JSON.
@@ -132,12 +140,12 @@ It does not copy whole transcripts:
 | Thinking, images, and text the program added by itself | no |
 | Searches of past sessions | only the words searched for, which only `marrow again` and `marrow show` print |
 
-The text stays in the index when the transcript is deleted later. Claude Code deletes transcripts after 30 days unless you change that, so Marrow may hold the only copy. If something should not be there, such as a password you pasted, `marrow forget ID` takes that whole session out of the index and keeps it out.
+The text stays in the index when the transcript is deleted later. Claude Code deletes transcripts after 30 days unless you change that, so Marrow may hold the only copy. If something should not be there, such as a password you pasted, `marrow forget ID` shows what it would take out, and `marrow forget ID --yes` takes that whole session out of the index and keeps it out.
 
 ## Privacy
 
-- Everything stays on your computer. Marrow makes no network connections.
-- The index is in `~/.marrow`. Only your user account can read it (on Windows, administrators can too), and it is not encrypted. It takes up about 2 GB for one person's 50,000 transcripts.
+- Marrow makes no network connections, and its index stays on your computer. What a search prints goes to the agent that ran it, and so to the company whose model that agent uses, like everything else your agent reads.
+- The index is in `~/.marrow`. Only your user account can read it (on Windows, administrators can too), and it is not encrypted. It takes up about 2 GB for one person's 50,000 transcripts. To keep it in another folder, set `MARROW_HOME` to that folder, for yourself and for your agents.
 - What looks like a key or a password is replaced by `[secret]` before it is stored. That can't find every one, so treat the index as you treat the transcripts. [SECURITY.md](SECURITY.md) says more.
 - To remove everything it stored, delete `~/.marrow`.
 
@@ -174,7 +182,7 @@ Run `marrow index` once in your own terminal first, since the folder has to exis
 
 **A session is missing.** `marrow index` checks everything again and names the files it could not read. A search leaves out the session that is asking, unless you add `--own`.
 
-**What happens to the index when I update Marrow?** It stays. If a new version stores it in another way, the next command reads all your transcripts once more and copies the text of those that are gone from the old index.
+**What happens to the index when I update Marrow?** It stays. If a new version stores it in another way, the next command reads all your transcripts once more. For transcripts that are gone, it copies the text from the old index.
 
 **It says that a newer version made the index.** Update Marrow. If you want to stay on the older version, `marrow index --fresh` moves that index into a folder inside `~/.marrow` and makes a new one from your transcripts. The text of transcripts that no longer exist is then only in the index that was moved, and Marrow says how many there are before you decide.
 
@@ -184,7 +192,7 @@ Run `marrow index` once in your own terminal first, since the folder has to exis
 
 **Can I search copies of old transcripts?** Yes. `marrow import DIR` reads a folder that is laid out like your home folder, such as an unpacked backup.
 
-**How do I remove it?** Run `marrow setup --remove`, then delete the program and `~/.marrow`.
+**How do I remove it?** Run `marrow setup --remove`. Then remove the program with `brew uninstall blood-marrow`, or delete `~/.local/bin/marrow` (`marrow.exe` on Windows) if you used the script. Then delete `~/.marrow`. Your transcripts stay as they are, but the text of those that are already gone is only in that folder.
 
 ## Build it yourself
 

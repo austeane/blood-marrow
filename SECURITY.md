@@ -11,8 +11,9 @@ Please never send a real transcript or a real key. A made-up transcript that sho
 Marrow reads the transcripts of your coding agents. They hold what you typed, what the agents wrote, the commands they ran and parts of your files, so they can also hold passwords and private text.
 
 - It makes no network connections, and it runs no other programs.
+- What a search prints goes to the agent that ran it, and so to the company whose model that agent uses, like everything else the agent reads.
 - It never changes or deletes a transcript.
-- Its index is in `~/.marrow`. On a Mac and on Linux, Marrow lets only your user account into that folder. On Windows it sets no rights of its own: the folder gets those of your user folder, which other accounts can't open, except administrators and the system. If you put the index somewhere else with `MARROW_HOME`, check who can read it there. The index is not encrypted. It keeps the text of transcripts that you or an agent delete later. `marrow forget ID` removes one session from it. To remove everything Marrow has stored, delete that folder.
+- Its index is in `~/.marrow`. On a Mac and on Linux, Marrow lets only your user account into that folder. On Windows it sets no rights of its own: the folder gets those of your user folder, which other accounts can't open, except administrators and the system. If you put the index somewhere else with `MARROW_HOME`, check who can read it there. The index is not encrypted. It keeps the text of transcripts that you or an agent delete later. `marrow forget ID --yes` removes one session from it; copies you made of that folder yourself, such as a backup or Time Machine, still hold the text. To remove everything Marrow has stored, delete that folder.
 - Before it stores a text, it replaces what looks like a key, a password or a private key with `[secret]`. It does this by shape, so it can't find them all: a password in an ordinary sentence gets through. Treat the index as you treat the transcripts.
 - `marrow raw` prints the original line of a transcript, with nothing masked.
 
