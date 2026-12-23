@@ -1,0 +1,149 @@
+# Marrow
+
+Search what you and your coding agents said and did in past sessions. It's a command-line tool made for agents to use, and it reads the transcripts that Claude Code, Codex and agy (Google's Antigravity command line) already keep on your computer.
+
+<!-- THE COMPARISON TABLE GOES HERE (it comes from someone else) -->
+
+## What it looks like
+
+You ask your agent, "What did we decide about webhook retries?" The agent runs:
+
+```
+$ marrow webhook retry policy payment failed backoff decided
+1. 1f0c9a52 Payment webhook retries (shop, Claude, 20 Dec 08:04)
+  1 you: The payment webhook fails after three tries, make the retry back off
+  2 agent: I changed the webhook retry policy to exponential backoff with a cap of one hour. Payment events now retry eight times.
+```
+
+`1f0c9a52` is the session and `2` is a line in it. `marrow show 1f0c9a52 2` prints that text whole, with what came before and after.
+
+## Install
+
+On a Mac with Apple silicon (macOS 15 or later) or on Linux (x86-64 or arm64):
+
+```bash
+brew install austeane/tap/marrow
+```
+
+or, without Homebrew:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/austeane/marrow/main/install.sh
+less install.sh      # have a look first
+sh install.sh
+```
+
+The script checks the download against its checksum, puts one program into `~/.local/bin`, and adds the skill for the agents it finds. There is no Windows version yet, and none for Macs with an Intel processor.
+
+To check that it works, run `marrow list`. It shows your sessions of the last seven days. The first run reads all your transcripts, which can take a minute or more when there are many. After that, each command reads only what is new.
+
+## Teach your agents to use it
+
+An agent uses Marrow by itself once it has the skill, a short text file that says when and how to search. `install.sh` adds it for you. To add it by hand:
+
+- **Claude Code:** `/plugin marketplace add austeane/marrow`, then `/plugin install marrow@marrow`. Or copy `skills/marrow` into `~/.claude/skills`.
+- **Codex:** copy `skills/marrow` into `~/.agents/skills`.
+- **Any other agent that can run commands:** tell it, for example in `AGENTS.md`, "To look up earlier sessions, run `marrow help`."
+
+## Use it
+
+```bash
+marrow webhook retry policy payment failed backoff   # find sessions; 6 to 12 words work best
+marrow page wording headings tone --mine             # only what you typed
+marrow docker volumes prune disk full --commands     # only commands and other tool calls
+marrow show 1f0c9a52                                 # each request in a session and its answer
+marrow list --project shop --since 3w                # recent sessions
+```
+
+`marrow help` lists the rest. With `--json`, a search prints JSON.
+
+## What it reads and what it keeps
+
+Without any settings, Marrow looks in these folders and leaves out those that don't exist:
+
+| Agent | Folder |
+|---|---|
+| Claude Code | `~/.claude/projects`, and `projects` in `$CLAUDE_CONFIG_DIR` if you set that |
+| Codex | `~/.codex/sessions` and `~/.codex/archived_sessions`, and the same two in `$CODEX_HOME` if you set that |
+| agy | `~/.gemini/antigravity-cli/brain` |
+
+If your transcripts are somewhere else, or you want to tell accounts apart, list the folders in `~/.marrow/roots`. Each line has a name for the account, then `claude`, `codex` or `agy`, then the folder, with one tab between them:
+
+```
+home	claude	~/.claude/projects
+work	claude	~/.claude-work/projects
+home	codex	~/.codex/sessions
+```
+
+Only the folders in that file are read then. The names are yours to choose; results show them, and `--account work` searches one account. Without the file, accounts have no names.
+
+Two more files are optional, with one name on each line:
+
+- `~/.marrow/ignore`: other commands whose calls and results should stay out, such as another history search.
+- `~/.marrow/programs`: your own programs that start Codex sessions, so that what they send isn't taken for something you typed.
+
+It does not copy whole transcripts:
+
+| | Kept |
+|---|---|
+| What you typed, and your answers to an agent's questions | whole |
+| What the agent wrote, and what it asked subagents to do | whole |
+| Tool calls, including the files it wrote | whole, up to 200 KB each |
+| Tool results | the first and last 150 bytes, and up to three lines between them that say how it went |
+| Thinking, images, and text the program added by itself | no |
+| Marrow's own searches | no |
+
+The text stays in the index when the transcript is deleted later. Claude Code deletes transcripts after 30 days unless you change that, so Marrow may hold the only copy.
+
+## Privacy
+
+- Everything stays on your computer. Marrow makes no network connections.
+- The index is in `~/.marrow`. Only your user account can read it, and it is not encrypted. It takes up about 2 GB for one person's 50,000 transcripts.
+- What looks like a key or a password is replaced by `[secret]` before it is stored. That can't find every one, so treat the index as you treat the transcripts. [SECURITY.md](SECURITY.md) says more.
+- To remove everything it stored, delete `~/.marrow`.
+
+## How it works
+
+**It ranks stretches of work.** A stretch runs from one request of yours to the next: what you asked, what the agent did, and what it said at the end. A single line is too short to rank well, and a whole session can cover twenty subjects. What you typed counts most, then what the agent wrote, then commands, then their output.
+
+**Not every word has to fit.** A stretch does better the more of your words it covers and the closer together they stand. The project, the title and the first request of a session count too, since people name those things once and then stop repeating them. That's why eight or ten words work better than two.
+
+**It keeps the marrow.** Most of a transcript is tool output, repeated context and wrapping that nobody searches for. Marrow drops that while reading, masks what looks like a password or key, and packs the rest. The table under [What it reads and what it keeps](#what-it-reads-and-what-it-keeps) says exactly what stays.
+
+**It's always up to date.** There is no server and no schedule. Each command first looks for transcripts that are new or have grown, and reads only the new part. New text goes into a new file, and a small catalog says which files count, so a run that is cut off leaves the index as it was.
+
+**It uses words, not embeddings.** So there is no model to download, nothing runs in the background, and a search takes a fraction of a second. If you call a thing by a name that nobody used at the time, Marrow won't guess it. Agents get round that by trying other names.
+
+## How it was measured
+
+<!-- The person who makes the table: which questions, which history, which machine, which versions of the other tools and on which day, and how to repeat it on your own history. -->
+
+## Questions
+
+**It finds no transcripts.** It then names the folders it looked in. If yours are somewhere else, list them in `~/.marrow/roots`.
+
+**It finds nothing for my words.** Try other names for the same thing. Words in quotes must appear exactly as written, so leave the quotes out if you aren't sure of the text.
+
+**A session is missing.** `marrow index` checks everything again and names the files it could not read. A search leaves out the session that is asking, unless you add `--own`.
+
+**It says that another version made the index.** Run `marrow index --fresh`. It moves the old index into a folder inside `~/.marrow` and makes a new one from your transcripts. The text of transcripts that no longer exist is only in the old index, and only the version that made it can search that. Marrow says how many there are before you decide.
+
+**Do I have to keep it up to date?** No. Each command first reads what is new. There is no server and nothing to schedule.
+
+**Can I search copies of old transcripts?** Yes. `marrow import DIR` reads a folder that is laid out like your home folder, such as an unpacked backup.
+
+**How do I remove it?** Delete the program, `~/.marrow`, and the `marrow` folders in `~/.claude/skills` and `~/.agents/skills`.
+
+## Build it yourself
+
+Marrow is written in [Blood](https://github.com/anomalyco/blood) 0.0.19 and uses nothing but its standard library. Blood needs Clang 16 or later.
+
+```bash
+blood build marrow.main -o ./marrow
+```
+
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to test it.
+
+## License
+
+[MIT](LICENSE)

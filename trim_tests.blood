@@ -1,0 +1,85 @@
+namespace marrow
+
+test "a long result keeps both ends and its size" {
+    let out = std.bytes.Bytes.new()
+    put_ends(std.bytes.of_str("ab ".repeat(400)), 9, 6, mut out)
+    assert out.to_str()? == "ab ab ab \n[... 1200 bytes]\nab ab "
+}
+
+test "a cut leaves no part of a word behind" {
+    let d = std.bytes.of_str("one twenty three")
+    assert clear_cut(d, 6, false) == 4 && clear_cut(d, 6, true) == 10
+    assert clear_cut(d, 4, false) == 4 && clear_cut(d, 99, true) == 16
+}
+
+test "harness text is told apart from typed text" {
+    assert is_injected(" \n<system-reminder>hi")
+    assert !is_injected("fix <system-reminder>")
+    assert !is_injected("")
+}
+
+test "cuts never split a character" {
+    assert floor_cut("aé", 2) == 1
+    assert floor_cut("aé", 9) == 3
+}
+
+test "flat text is one line" {
+    let out = std.bytes.Bytes.new()
+    put_flat("  a\n\n b\tc  ", 100, mut out)
+    assert out.to_str()? == "a b c"
+    out.clear()
+    put_flat("abcdef", 3, mut out)
+    assert out.to_str()? == "abc..."
+}
+
+test "keys are masked and ordinary words are not" {
+    let out = std.bytes.Bytes.new()
+    put_masked("use sk-ant-xxxxxxxxxxxxxxxxxxxxxxxx now, sk-short, task-force", mut out)
+    assert out.to_str()? == "use [secret] now, sk-short, task-force"
+}
+
+test "a result keeps the lines that say how it went" {
+    let out = std.bytes.Bytes.new()
+    let body = "${"noise line\n".repeat(100)}42 passed, 1 failed\n${"noise line\n".repeat(100)}"
+    put_result(std.bytes.of_str(body), mut out)
+    let kept = out.to_str()?
+    assert kept.contains("42 passed, 1 failed")
+    assert kept.len() < 800
+}
+
+test "history searches are recognised as commands only" {
+    let names: Vec<str> = ["marrow"]
+    assert runs("Bash\nmarrow disk", names)
+    assert runs("cd x && marrow disk", names)
+    assert runs("/usr/bin/marrow disk", names)
+    assert !runs("the marrow of it", names)
+}
+
+test "code and prose about secrets are kept" {
+    for s in [
+        "npm_config_registry_for_the_shop = x", "ASIA-PACIFIC-REGION-SALES-2026", "max_tokens=200000", "token: string,", "password = get_password(user1)",
+        "disk-cleanup-of-old-docker-volumes", "const token = tokens[i]", "PASSWORD=$$DB_PASSWORD", "api_key: process.env.API_KEY", "https://example.com:8080/a@b",
+        "sentence about the secret: nothing here", "git@github.com:acme/shop.git", "next_page_token_is_missing_here_again"
+    ] { assert masked(s) == s }
+}
+
+test "secrets are masked in many places" {
+    assert masked("DB_PASSWORD=correct-horse\nPORT=1") == "DB_PASSWORD=[secret]\nPORT=1"
+    assert masked("postgres://shop:p4ss@db.example.com/x") == "postgres://shop:[secret]@db.example.com/x"
+    assert masked("redis://:abc123@cache") == "redis://:[secret]@cache"
+    assert masked("\"password\": \"abc12345\"}") == "\"password\": \"[secret]\"}"
+    assert masked("a\\nghp_abcdefghijklmnopqrstuvwxyz0123456789") == "a\\n[secret]"
+    assert masked("-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----") == "-----BEGIN PRIVATE KEY-----[secret]-----END PRIVATE KEY-----"
+    assert masked("bytes]\nabc/+=\n-----END PRIVATE KEY-----") == "bytes][secret]-----END PRIVATE KEY-----"
+}
+
+test "control codes are not printed" {
+    let out = std.bytes.Bytes.new()
+    put_visible("a\u{1b}[2J\u{7}b\u{9b}c\u{202e}d\u{7f}\n\té", mut out)
+    assert out.to_str()? == "a[2Jbcd\n\té"
+}
+
+test "only files of the index are its own" {
+    assert is_own("12w0-3") && is_own("7f-0")
+    assert !is_own("film-1") && !is_own("holiday.mp4") && !is_own("1w-") && !is_own("")
+}

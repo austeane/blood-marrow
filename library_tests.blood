@@ -1,0 +1,17 @@
+namespace marrow
+
+test "any path comes back from the catalog as it was" {
+    for p in ["/a/b.jsonl", "/a\tb\nc\rd", "/a\\b", "/a\\nb", "/a\\", "/\\\\t"] {
+        let o = std.bytes.Bytes.new()
+        put_path(p, mut o)
+        let cell = o.to_str()?
+        assert !cell.contains("\t") && !cell.contains("\n") && !cell.contains("\r")
+        assert path_in(cell) == p
+    }
+}
+
+test "a date too late to be stored is no date" {
+    assert seconds("2200-01-01T00:00:00Z") == 0
+    assert seconds("1960-01-01T00:00:00Z") == 0
+    assert seconds("2026-12-01T10:00:00Z") == 1_796_119_200
+}

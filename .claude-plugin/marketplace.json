@@ -1,0 +1,7 @@
+{
+  "name": "marrow",
+  "owner": { "name": "Austin Wallace" },
+  "plugins": [
+    { "name": "marrow", "source": "./", "description": "Search your past Claude Code, Codex and agy sessions. Needs the marrow program on your PATH." }
+  ]
+}

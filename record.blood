@@ -1,0 +1,533 @@
+/// Reads one transcript line: who said what, and what it tells about the session.
+namespace marrow
+
+/// The texts of one line. Roles: `m` typed by the person, `a` the agent's prose, `b` a prompt from
+/// a script or another agent, `c` a tool call, `t` a tool result.
+/// Names that change how transcripts are read: commands whose calls and results are left out, such as
+/// history search finding itself, and programs that start sessions, so that nobody typed what those hold.
+pub struct Named { ignore: Vec<str>, programs: Vec<str> }
+
+pub struct Said {
+    buf: std.bytes.Bytes
+    ends: Vec<u64>
+    roles: Vec<u8>
+    at: u32 = 0
+    named: Named
+    skipped: Vec<str>
+    /// The id of a Codex session that began as a copy of another one, and whether the copy still goes on.
+    copy: str = ""
+    copying: bool = false
+}
+
+/// `waiting` names calls left out by an earlier run whose results may still come, as `waiting()` gave it.
+pub fn Said.new(named: Named, waiting: str) -> Said {
+    let s = Said { buf: std.bytes.Bytes.new(), ends: [], roles: [], named: named.clone(), skipped: [] }
+    for id in waiting.split(" ") { if id.len() > 0 { s.skipped.push(id.clone()) } }
+    s
+}
+
+pub fn Said.waiting(s: Said) -> str {
+    let out = std.bytes.Bytes.new()
+    for id in s.skipped {
+        if out.len() > 0 { out.push_byte(' ') }
+        out.push_str(id)
+    }
+    out.to_str() ?? ""
+}
+
+/// Whether the result of call `id` is left out. Each call has one result, so it is forgotten then.
+priv fn Said.leave_out(mut s: Said, id: str) -> bool {
+    if s.skipped.len() == 0 { return false }
+    let plain = plain_id(id)
+    for k in 0..s.skipped.len() {
+        if s.skipped[k] == plain {
+            let _ = s.skipped.swap_remove(k) ?? ""
+            return true
+        }
+    }
+    false
+}
+
+pub fn Said.clear(mut s: Said) {
+    s.buf.clear()
+    s.ends.clear()
+    s.roles.clear()
+    s.at = 0
+}
+
+/// Tools whose input is text to keep, even when it mentions a search command.
+const TEXT_TOOLS: Vec<str> = ["Write", "Edit", "MultiEdit", "NotebookEdit", "apply_patch", "edit_file", "write_file", "invoke_subagent", "Agent", "Task", "SendMessage"]
+
+/// Keeps a tool call unless it searched history; then its result, named `id`, is left out too.
+priv fn Said.put_call(mut s: Said, id: str, name: str, one: std.bytes.Bytes) {
+    if !TEXT_TOOLS.contains(name) && runs(one, s.named.ignore) { s.skipped.push(plain_id(id)) } else { s.put('c', one) }
+}
+
+/// `id` without white space, so that ids can be kept in a list on one line.
+priv fn plain_id(id: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in std.bytes.of_str(id) { out.push_byte(if b <= ' ' { '_' } else { b }) }
+    out.to_str() ?? ""
+}
+
+/// Keeps what came in as one message: typed by the person, unless a script or another agent wrote
+/// it. Text the harness added is left out, but what was typed after a slash command is a request.
+priv fn Said.put_message(mut s: Said, src: Source, one: std.bytes.Bytes) {
+    let who: u8 = if src.auto || src.sub.len() > 0 || is_handed(one) { 'b' } else { 'm' }
+    let command = tagged(one, "bash-input").trim()
+    if command.len() > 0 && one.len() < command.len() + 32 {
+        let call = std.bytes.Bytes.new()
+        call.push_str("Bash $command")
+        s.put('c', call)
+        return
+    }
+    let replies = tagged(one, "send_user_message_question_reply")
+    if replies.len() > 0 {
+        let told = std.bytes.Bytes.new()
+        let ok = try { replies_of(std.json.Cursor.new(std.bytes.of_str(replies.trim())), mut told)?; true } catch { std.json.Bad { .. } => false }
+        if ok { s.put(who, told); return }
+    }
+    if !is_injected(one) {
+        let from = request_at(one)
+        if from == 0 { s.put(who, one); return }
+        let text = one.to_str() ?? ""
+        let request = std.bytes.Bytes.new()
+        request.push_str(text[from..text.len()].trim())
+        s.put(who, request)
+        return
+    }
+    let extra = tagged(one, "command-args").trim()
+    if extra.split(" ").len() < 3 { return }
+    let request = std.bytes.Bytes.new()
+    request.push_str("${tagged(one, "command-name").trim()} $extra")
+    s.put(who, request)
+}
+
+priv fn Said.put(mut s: Said, role: u8, one: std.bytes.Bytes) {
+    if one.len() == 0 { return }
+    put_masked(one, mut s.buf)
+    s.ends.push(s.buf.len())
+    s.roles.push(role)
+}
+
+/// A string, or the `text` of each block of an array.
+priv fn text_of(c: std.json.Cursor, mut out: std.bytes.Bytes) fails { std.json.Bad } {
+    match c.kind()? {
+        .Str => {
+            let s = c.as_str()?
+            out.push_str(s)
+        },
+        .Array => {
+            let it = c
+            while it.next_elem()? is .Some(e) {
+                if e.kind()? is .Object {
+                    if e.opt_str("text")? is .Some(t) {
+                        if out.len() > 0 { out.push_byte('\n') }
+                        out.push_str(t)
+                    }
+                }
+            }
+        },
+        _ => {},
+    }
+}
+
+/// A tool call: its name and everything it was given.
+priv fn call(name: str, input: std.json.Cursor, mut out: std.bytes.Bytes) fails { std.json.Bad } {
+    out.push_str(name)
+    if input.kind()? is .Str {
+        let s = input.as_str()?
+        if s.starts_with("{") {
+            // Codex sends arguments as JSON inside a string.
+            let inner = std.json.Cursor.new(std.bytes.of_str(s))
+            let ok = try { fields(inner, mut out)?; true } catch { std.json.Bad { .. } => false }
+            if ok { return }
+        }
+        out.push_byte(' ')
+        put_ends(s, CALL_KEEP, 0, mut out)
+        return
+    }
+    if input.kind()? is .Object { fields(input, mut out)? }
+}
+
+/// The values of an object: text as it is, numbers with their name.
+priv fn fields(o: std.json.Cursor, mut out: std.bytes.Bytes) fails { std.json.Bad } {
+    let it = o
+    while it.next_field()? is .Some(f) {
+        if f.value.kind()? is .Str {
+            let s = f.value.as_str()?
+            out.push_byte(if s.len() > 200 || std.json.key_eq(f.key_raw, "command") || std.json.key_eq(f.key_raw, "cmd") || std.json.key_eq(f.key_raw, "CommandLine") { '\n' } else { ' ' })
+            put_ends(s, CALL_KEEP, 0, mut out)
+        } else { inside(f.value, f.key_raw, mut out)? }
+    }
+}
+
+/// The texts and numbers within `c`, however deep. Longer ones, which may be commands, start a line.
+priv fn inside(c: std.json.Cursor, name: [u8], mut out: std.bytes.Bytes) fails { std.json.Bad } {
+    if out.len() > CALL_KEEP { return }
+    let it = c
+    match c.kind()? {
+        .Object => { while it.next_field()? is .Some(f) { inside(f.value, f.key_raw, mut out)? } },
+        .Array => { while it.next_elem()? is .Some(e) { inside(e, [], mut out)? } },
+        .Str => {
+            let s = c.as_str()?
+            out.push_byte(if s.contains(" ") || s.len() > 60 { '\n' } else { ' ' })
+            put_ends(s, CALL_KEEP, 0, mut out)
+        },
+        .Number => {
+            out.push_byte(' ')
+            if name.len() > 0 {
+                out.push_bytes(name)
+                out.push_byte('=')
+            }
+            out.push_bytes(c.raw()?)
+        },
+        _ => {},
+    }
+}
+
+/// The text a tool gave back. Older Codex versions wrapped it in JSON of its own.
+priv fn output_of(c: std.json.Cursor, mut whole: std.bytes.Bytes) fails { std.json.Bad } {
+    if c.kind()? is .Str {
+        let s = c.as_str()?
+        if s.starts_with("{\"output\":") {
+            let inner = std.json.Cursor.new(std.bytes.of_str(s))
+            let ok = try { whole.push_str(inner.str_or("output", "")?); true } catch { std.json.Bad { .. } => false }
+            if ok && whole.len() > 0 { return }
+        }
+    }
+    text_of(c, mut whole)?
+}
+
+priv fn result(whole: std.bytes.Bytes, failed: bool, mut out: std.bytes.Bytes) {
+    if whole.len() == 0 { return }
+    if failed { out.push_str("[error] ") }
+    put_result(whole, mut out)
+}
+
+/// What the person chose when the agent asked questions, each with its question. Newer versions leave
+/// the result itself empty, so this is the only place that says it.
+priv fn answers(line: std.json.Cursor, mut out: std.bytes.Bytes) fails { std.json.Bad } {
+    let .Some(r) = line.get_field("toolUseResult")? else { return }
+    if !(r.kind()? is .Object) { return }
+    let .Some(all) = r.get_field("answers")? else { return }
+    if !(all.kind()? is .Object) { return }
+    let it = all
+    while it.next_field()? is .Some(f) {
+        // A name is text like any other, once its quotes are back.
+        let quoted = std.bytes.Bytes.new()
+        quoted.push_byte('"')
+        quoted.push_bytes(f.key_raw)
+        quoted.push_byte('"')
+        if out.len() > 0 { out.push_byte('\n') }
+        // The answer first, since a short view shows only the beginning.
+        out.push_str("Answered:")
+        inside(f.value, [], mut out)?
+        out.push_str("\nto the question: ")
+        text_of(std.json.Cursor.new(quoted), mut out)?
+    }
+    let .Some(notes) = r.get_field("annotations")? else { return }
+    let at = out.len()
+    if notes.kind()? is .Object { inside(notes, [], mut out)? }
+    if out.len() > at { out.push_str("\n(added to the answer)") }
+}
+
+/// The answers to questions that Codex asked without waiting, in the same words as those of Claude.
+priv fn replies_of(all: std.json.Cursor, mut out: std.bytes.Bytes) fails { std.json.Bad } {
+    let it = all
+    while it.next_elem()? is .Some(e) {
+        if out.len() > 0 { out.push_byte('\n') }
+        out.push_str("Answered: ${e.str_or("answer", "")?}\nto the question: ${e.str_or("question", "")?}")
+    }
+}
+
+/// What the person wrote when turning down a tool call; empty when they gave no reason.
+priv fn reason(d: std.bytes.Bytes) -> str {
+    if !std.bytes.starts_with(d, "The user doesn't want to") { return "" }
+    let text = d.to_str() ?? ""
+    let mark = "the user said:"
+    let parts = text.split(mark)
+    if parts.len() < 2 { return "" }
+    let from = parts[0].len() + mark.len()
+    let end = from + find_fold(std.bytes.of_str(text)[from..text.len()], std.bytes.of_str("\n\nnote: the user's next message"))
+    text[from..end].trim().clone()
+}
+
+/// `s` in seconds since 1970; 0 for no date, or one that is too late to be stored.
+pub fn seconds(s: str) -> u32 {
+    let t = std.time.parse_rfc3339(s) ?? std.time.Timestamp { ns: 0 }
+    let at = t.ns / 1_000_000_000
+    if at <= 0 || at > std.u32.MAX.to_i64() { 0 } else { at.to_u32() }
+}
+
+priv fn learn(mut slot: str, move v: str) {
+    if slot.len() == 0 && v.len() > 0 { slot = v }
+}
+
+priv fn claude_line(c: std.json.Cursor, kind: str, mut src: Source, mut s: Said) fails { std.json.Bad } {
+    if kind == "ai-title" {
+        let t = c.str_or("aiTitle", "")?
+        if t.len() > 0 { src.title = masked(t) }
+        return
+    }
+    if kind == "custom-title" {
+        let t = c.str_or("customTitle", "")?
+        if t.len() > 0 { src.title = masked(t) }
+        return
+    }
+    // A message sent while the agent was working is kept as an attachment, and nowhere else.
+    let queued: Option<std.json.Cursor> = if kind == "attachment" { queued_message(c)? } else { .None }
+    if kind != "user" && kind != "assistant" && queued is .None { return }
+    learn(mut src.session, c.str_or("sessionId", "")?)
+    learn(mut src.sub, c.str_or("agentId", "")?)
+    learn(mut src.cwd, c.str_or("cwd", "")?)
+    if c.str_or("entrypoint", "")?.starts_with("sdk") { src.auto = true }
+    learn(mut src.branch, c.str_or("gitBranch", "")?)
+    s.at = seconds(c.str_or("timestamp", "")?)
+    if queued is .Some(a) {
+        let text = std.bytes.Bytes.new()
+        if a.get_field("prompt")? is .Some(t) { text_of(t, mut text)? }
+        if by_person(a)? { s.put_message(src, text) } else if !is_injected(text) { s.put('b', text) }
+        return
+    }
+    if c.bool_or("isMeta", false)? || c.bool_or("isCompactSummary", false)? { return }
+    let .Some(m) = c.get_field("message")? else { return }
+    if !(m.kind()? is .Object) { return }
+    let typed = kind == "user"
+    let .Some(ct) = m.get_field("content")? else { return }
+    let one = std.bytes.Bytes.new()
+    if ct.kind()? is .Str {
+        text_of(ct, mut one)?
+        if typed { s.put_message(src, one) } else { s.put('a', one) }
+        return
+    }
+    if !(ct.kind()? is .Array) { return }
+    let it = ct
+    while it.next_elem()? is .Some(b) {
+        one.clear()
+        let ty = b.str_or("type", "")?
+        if ty == "text" {
+            if b.get_field("text")? is .Some(t) { text_of(t, mut one)? }
+            if typed { s.put_message(src, one) } else if !std.bytes.starts_with(one, "API Error") { s.put('a', one) }
+        } else if ty == "tool_use" {
+            let name = b.str_or("name", "")?
+            if b.get_field("input")? is .Some(t) { call(name, t, mut one)? } else { one.push_str(name) }
+            s.put_call(b.str_or("id", "")?, name, one)
+        } else if ty == "tool_result" {
+            if s.leave_out(b.str_or("tool_use_id", "")?) { continue }
+            let whole = std.bytes.Bytes.new()
+            if b.get_field("content")? is .Some(t) { text_of(t, mut whole)? }
+            let start = whole.view_range(0, std.num.min(60, whole.len()))
+            if whole.len() == 0 || find_fold(start, std.bytes.of_str("answered")) < start.len { answers(c, mut one)? }
+            let why = reason(whole)
+            one.push_str(why)
+            if one.len() > 0 {
+                s.put_message(src, one)
+                continue
+            }
+            result(whole, b.bool_or("is_error", false)?, mut one)
+            s.put('t', one)
+        }
+    }
+}
+
+/// The message an attachment line brought, unless it is another kind of attachment or a notice from
+/// the harness.
+priv fn queued_message(c: std.json.Cursor) -> Option<std.json.Cursor> fails { std.json.Bad } {
+    let .Some(a) = c.get_field("attachment")? else { return .None }
+    if !(a.kind()? is .Object) || a.str_or("type", "")? != "queued_command" { return .None }
+    if a.str_or("commandMode", "")? == "task-notification" { .None } else { .Some(a) }
+}
+
+/// Whether the person sent a queued message. Older versions did not say, and then it was theirs.
+priv fn by_person(a: std.json.Cursor) -> bool fails { std.json.Bad } {
+    let .Some(o) = a.get_field("origin")? else { return true }
+    if o.kind()? is .Object { o.str_or("kind", "human")? == "human" } else { true }
+}
+
+/// What stands between `<name>` and `</name>` in `d`, in capitals or not; `name` is in small letters.
+priv fn tagged(d: [u8], name: str) -> str {
+    let text = std.bytes.to_str(d) ?? ""
+    let open = "<$name>"
+    let from = find_fold(std.bytes.of_str(text), std.bytes.of_str(open)) + open.len()
+    if from >= text.len() { return "" }
+    let end = find_fold(std.bytes.of_str(text)[from..text.len()], std.bytes.of_str("</$name>")) + from
+    text[from..end].clone()
+}
+
+priv fn codex_line(c: std.json.Cursor, kind: str, mut src: Source, mut s: Said) fails { std.json.Bad } {
+    let .Some(p) = c.get_field("payload")? else {
+        // Before September 2025 a line was the item itself, and only the first line had a time.
+        if kind.len() > 0 { codex_item(c, mut src, mut s)? }
+        else if c.get_field("timestamp")? is .Some(_) {
+            learn(mut src.session, c.str_or("id", "")?)
+            let at = seconds(c.str_or("timestamp", "")?)
+            if src.from == 0 { src.from = at }
+            if at > src.to { src.to = at }
+        }
+        return
+    }
+    if kind == "session_meta" {
+        // A session that copies another one holds that one's opening line too.
+        if src.session.len() == 0 { codex_opening(p, mut src, mut s)? }
+        return
+    }
+    if s.copy.len() > 0 && (kind == "turn_context" || kind == "event_msg") {
+        // The ids of turns begin with the time they were made. A turn older than its session is a copy.
+        let turn = p.str_or("turn_id", "")?
+        if turn.len() == s.copy.len() { s.copying = turn < s.copy }
+    }
+    if kind != "response_item" || s.copying { return }
+    s.at = seconds(c.str_or("timestamp", "")?)
+    codex_item(p, mut src, mut s)?
+}
+
+/// Programs that start Codex sessions by themselves, by the name they give.
+const PROGRAMS: [str; 4] = ["codex_exec", "codex_sdk_ts", "repoprompt", "Claude Code"]
+
+/// The first line of a Codex session says who started it, and from what.
+priv fn codex_opening(p: std.json.Cursor, mut src: Source, mut s: Said) fails { std.json.Bad } {
+    let own = p.str_or("id", "")?
+    let root = p.str_or("session_id", "")?
+    let parent = p.str_or("parent_thread_id", "")?
+    let sub = p.str_or("thread_source", "")? == "subagent"
+    if p.get_field("source")? is .Some(from) {
+        if from.kind()? is .Object {
+            // Before May 2026 only this said that a session was a subagent's, and whose.
+            sub = true
+            if from.get_field("subagent")? is .Some(a) && a.kind()? is .Object && a.get_field("thread_spawn")? is .Some(t) {
+                if parent.len() == 0 { parent = t.str_or("parent_thread_id", "")? }
+            }
+        } else if from.kind()? is .Str && from.as_str()? == "exec" { src.auto = true }
+    }
+    let by = p.str_or("originator", "")?
+    for name in PROGRAMS { if by == name { src.auto = true } }
+    for name in s.named.programs { if by == name { src.auto = true } }
+    if p.str_or("forked_from_id", "")?.len() > 0 { s.copy = own.clone() }
+    learn(mut src.session, if root.len() > 0 && (root != own || parent.len() == 0) { root } else if sub && parent.len() > 0 { parent } else { own.clone() })
+    learn(mut src.cwd, p.str_or("cwd", "")?)
+    if sub { learn(mut src.sub, move own) }
+}
+
+priv fn codex_item(p: std.json.Cursor, mut src: Source, mut s: Said) fails { std.json.Bad } {
+    let ty = p.str_or("type", "")?
+    let one = std.bytes.Bytes.new()
+    if ty == "message" {
+        let r = p.str_or("role", "")?
+        if r != "assistant" && r != "user" { return }
+        let .Some(t) = p.get_field("content")? else { return }
+        if r == "assistant" || !(t.kind()? is .Array) {
+            text_of(t, mut one)?
+            if r == "assistant" { s.put('a', one) } else { s.put_message(src, one) }
+            if is_injected(one) && src.cwd.len() == 0 { learn(mut src.cwd, tagged(one, "cwd")) }
+            return
+        }
+        // What the harness added and what was typed can be blocks of one message.
+        let it = t
+        while it.next_elem()? is .Some(e) {
+            if !(e.kind()? is .Object) { continue }
+            let block = std.bytes.Bytes.new()
+            block.push_str(e.str_or("text", "")?)
+            if is_injected(block) {
+                if src.cwd.len() == 0 { learn(mut src.cwd, tagged(block, "cwd")) }
+                continue
+            }
+            if one.len() > 0 && block.len() > 0 { one.push_byte('\n') }
+            one.push_bytes(block)
+        }
+        s.put_message(src, one)
+    } else if ty == "function_call" || ty == "custom_tool_call" {
+        let name = p.str_or("name", "")?
+        if p.get_field("arguments")? is .Some(t) { call(name, t, mut one)? }
+        else if p.get_field("input")? is .Some(t) { call(name, t, mut one)? }
+        s.put_call(p.str_or("call_id", "")?, name, one)
+    } else if ty == "function_call_output" || ty == "custom_tool_call_output" {
+        if s.leave_out(p.str_or("call_id", "")?) { return }
+        let whole = std.bytes.Bytes.new()
+        if p.get_field("output")? is .Some(t) { output_of(t, mut whole)? }
+        result(whole, false, mut one)
+        s.put('t', one)
+    }
+}
+
+/// Every call of agy goes by this name, since its results don't say which call they answer.
+const NEXT: str = "next"
+
+/// A line of an agy transcript is one step: a request, what the agent said and called, or a result.
+priv fn agy_line(c: std.json.Cursor, kind: str, typed: Map<u64, str>, mut src: Source, mut s: Said) fails { std.json.Bad } {
+    if kind != "USER_INPUT" && kind != "PLANNER_RESPONSE" && kind != "GENERIC" { return }
+    s.at = seconds(c.str_or("created_at", "")?)
+    let text = c.str_or("content", "")?
+    let one = std.bytes.Bytes.new()
+    if kind == "USER_INPUT" {
+        if src.session.len() == 0 { src.session = conversation_of(src.path) }
+        let request = tagged(std.bytes.of_str(text), "user_request")
+        one.push_str(if request.len() > 0 { request.trim() } else { text })
+        let folder = typed.lookup(typed_key(one.to_str() ?? ""))
+        if folder is .None { folder = typed.lookup(typed_key(src.session)) }
+        src.auto = folder is .None && (src.auto || src.asks == 0)
+        if folder is .Some(f) { learn(mut src.cwd, f.clone()) }
+        s.put_message(src, one)
+    } else if kind == "PLANNER_RESPONSE" {
+        one.push_str(text)
+        s.put('a', one)
+        s.skipped.clear()
+        let .Some(calls) = c.get_field("tool_calls")? else { return }
+        if !(calls.kind()? is .Array) { return }
+        let it = calls
+        while it.next_elem()? is .Some(b) {
+            one.clear()
+            let name = b.str_or("name", "")?
+            if b.get_field("args")? is .Some(a) {
+                call(name, a, mut one)?
+                if src.cwd.len() == 0 { learn(mut src.cwd, folder_in(a)?) }
+            } else { one.push_str(name) }
+            s.put_call(NEXT, name, one)
+        }
+    } else if !s.skipped.contains(NEXT) && c.str_or("status", "")? != "RUNNING" {
+        // Two lines of times stand before the result itself.
+        let from: u64 = 0
+        for mark in ["Created At: ", "Completed At: "] {
+            if text[from..text.len()].starts_with(mark) { from = std.num.min(std.bytes.find_byte(std.bytes.of_str(text), from, text.len(), '\n') + 1, text.len()) }
+        }
+        let whole = std.bytes.Bytes.new()
+        whole.push_str(text[from..text.len()])
+        result(whole, c.i64_or("exit_code", 0)? != 0, mut one)
+        s.put('t', one)
+    }
+}
+
+/// The conversation an agy transcript belongs to: the folder after `brain`.
+priv fn conversation_of(path: str) -> str {
+    let parts = path.split("/")
+    for i in 1..parts.len() { if parts[i - 1] == "brain" { return parts[i].clone() } }
+    ""
+}
+
+/// The folder of the first path among the arguments of a call.
+priv fn folder_in(o: std.json.Cursor) -> str fails { std.json.Bad } {
+    let it = o
+    if !(o.kind()? is .Object) { return "" }
+    while it.next_field()? is .Some(f) {
+        if !(f.value.kind()? is .Str) { continue }
+        let v = f.value.as_str()?
+        if !v.starts_with("/") || v.contains("\n") || v.contains(" ") { continue }
+        let parts = v.split("/")
+        let last = parts[parts.len() - 1].len()
+        return if parts[parts.len() - 1].contains(".") && v.len() > last + 1 { v[0..v.len() - last - 1].clone() } else { v.clone() }
+    }
+    ""
+}
+
+/// Reads `line` into `s` and lets it fill in what `src` does not know yet.
+/// `typed` tells which of agy's requests the person typed.
+pub fn read_line(line: [u8], typed: Map<u64, str>, mut src: Source, mut s: Said) fails { std.json.Bad } {
+    s.clear()
+    let c = std.json.Cursor.new(line)
+    let kind = c.str_or("type", "")?
+    match src.agent {
+        .Claude => claude_line(c, kind, mut src, mut s)?,
+        .Codex => codex_line(c, kind, mut src, mut s)?,
+        .Agy => agy_line(c, kind, typed, mut src, mut s)?,
+    }
+}

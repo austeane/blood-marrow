@@ -1,0 +1,41 @@
+namespace marrow
+
+test "an argument with a space in it is exact text, unless it is the only one" {
+    assert asked_in(["disk", "no space left"]) == " disk \"no space left\""
+    assert asked_in(["why did the build fail"]) == " why did the build fail"
+    assert asked_in(["disk", "why \"no space\""]) == " disk why \"no space\""
+}
+
+test "a roots file is read line by line" {
+    let r = roots_in("# mine\n\nhome\tclaude\t~/a/\n\tcodex\t/b\n", "roots", "/home/sam")?
+    assert r.len() == 2
+    assert r[0].account == "home" && r[0].path == "/home/sam/a"
+    assert r[1].account == "" && r[1].path == "/b" && r[1].agent is .Codex
+}
+
+/// What is said about a roots file with the one line `line`.
+fn complaint(line: str) -> str { try { let _ = roots_in(line, "roots", "/home/sam")?; "" } catch { Refused { why } => why } }
+
+test "a mistake in a roots file is named with its line" {
+    assert complaint("a\tcursor\t/b") == "roots, line 1: \"cursor\" is not claude, codex or agy"
+    assert complaint("a claude /b").starts_with("roots, line 1: write an account name")
+    assert complaint("a\tclaude\tb").contains("whole path")
+    assert complaint("a/b\tclaude\t/b").contains("cannot have a /")
+}
+
+test "nothing found names the filters in the way" {
+    let q = Query.new()
+    q.ask("walrus")
+    assert nothing(q, ["walrus"]) == "Nothing found. Try other names for the same thing.\n"
+    q.project = "shop"
+    assert nothing(q, ["walrus"]) == "Nothing found. Try other names for the same thing, or leave out --project.\n"
+    q.ask("\"no space left\"")
+    assert nothing(q, ["walrus"]).starts_with("Nothing found with exactly \"no space left\".")
+}
+
+test "a word close to a command is taken for one when nothing is found" {
+    let q = Query.new()
+    for w in ["lsit", "lst", "lists", "lost"] { assert nothing(q, [w.clone()]) == "Nothing found. Did you mean marrow list?\n" }
+    assert nothing(q, ["version"]).contains("marrow --version")
+    assert !nothing(q, ["walrus"]).contains("mean") && !nothing(q, ["lsit", "walrus"]).contains("mean")
+}

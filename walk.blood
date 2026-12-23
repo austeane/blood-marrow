@@ -1,0 +1,208 @@
+/// Lists every transcript under a folder with its size and date.
+namespace marrow
+
+pub struct Seen { path: str, root: u64, size: u64, mtime: i64 }
+
+/// Folders of these names never hold transcripts.
+const SKIP: Vec<str> = ["tool-results", "memory"]
+/// A folder changed this recently is always looked at again.
+const SETTLED: i64 = 5_000_000_000
+
+/// Folders with nothing to look for: no transcript, and no folder that could hold one. A folder's
+/// date changes when something is added to it, so it stays barren for as long as its date does.
+pub struct Barren { known: Map<u64, u64>, added: u64 = 0 }
+
+priv fn barren_key(path: str, mtime: i64) -> u64 { std.hash.wyhash(std.bytes.of_str(path), mtime.to_u64()) }
+
+pub fn Barren.new() -> Barren { Barren { known: Map.new() } }
+
+pub fn Barren.load(home: str) -> Barren needs { std.sys.Fs } {
+    let b = Barren { known: Map.new() }
+    if (try std.sys.Fs.read("$home/barren")) is .Ok(v) { for k in 0..v.len() / 8 { b.known.insert(le(v, k * 8, 8), 1) } }
+    b
+}
+
+pub fn Barren.save(b: Barren, home: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if b.added == 0 { return }
+    let out = std.bytes.Bytes.new()
+    for k in b.known.keys() { out.push_u64_le(k) }
+    std.sys.Fs.write_atomic("$home/barren", out)?
+}
+
+/// A folder still to be listed, under root number `root`; `mtime` is 0 when it is not known.
+struct Folder { path: str, root: u64, mtime: i64 }
+
+/// What a walk has found and still has to do.
+struct Walk { out: Vec<Seen>, folders: Vec<Folder>, odd: Vec<Folder>, empty: Vec<u64>, closed: Vec<str>, kids: u64 = 0 }
+
+priv fn Walk.folder(mut w: Walk, b: Barren, name: str, path: str, root: u64, mtime: i64) {
+    if SKIP.contains(name) { return }
+    w.kids += 1
+    if b.known.lookup(barren_key(path, mtime)) is .None { w.folders.push(Folder { path: path.clone(), root, mtime }) }
+}
+
+priv fn is_transcript(name: str) -> bool { name.ends_with(".jsonl") || name.ends_with(".jsonl.zst") }
+
+@repr(C)
+@derive(Copy)
+struct AttrList { count: u16, reserved: u16 = 0, common: u32, vol: u32 = 0, dir: u32 = 0, file: u32, fork: u32 = 0 }
+
+/// macOS answers names, sizes and dates for a whole folder at once, several times faster than one
+/// call per file.
+pub shareable extern service Bulk {
+    @target(os = "macos") fn list(fd: i32, mut want: AttrList, mut buf: [u8], options: u64) -> i32 fails { std.os.Errno } = "getattrlistbulk";
+}
+
+const RETURNED: u32 = 0x8000_0000
+const NAME: u32 = 0x1
+const KIND: u32 = 0x8
+const MODIFIED: u32 = 0x400
+const DATA_LENGTH: u32 = 0x200
+const IS_FILE: u64 = 1
+const IS_DIR: u64 = 2
+
+priv fn le(d: [u8], at: u64, n: u64) -> u64 {
+    let x: u64 = 0
+    for k in 0..n { x |= d[at + k].to_u64() << (8 * k) }
+    x
+}
+
+/// Reads one filled buffer of `count` entries. Entries without every attribute are listed in `odd`.
+/// Mentions a transcript whose name is not text. Paths are kept as text, so it cannot be read.
+priv fn Walk.unnamed(mut w: Walk, f: Folder, name: [u8]) {
+    let raw = std.bytes.Bytes.new()
+    raw.push_bytes(name)
+    let shown = std.bytes.Bytes.into_str_lossy(move raw)
+    if is_transcript(shown) { w.closed.push("${f.path}/$shown, whose name is not UTF-8") }
+}
+
+priv fn take(d: [u8], count: u64, f: Folder, b: Barren, mut w: Walk) {
+    let at: u64 = 0
+    for _ in 0..count {
+        let size = le(d, at, 4)
+        let common = le(d, at + 4, 4)
+        let file = le(d, at + 16, 4)
+        let p = at + 24
+        let name_at = p + le(d, p, 4)
+        let name_len = le(d, p + 4, 4)
+        let raw = std.bytes.Bytes.new()
+        raw.push_bytes(d[name_at..name_at + name_len - 1])
+        let name = raw.to_str() ?? ""
+        if name.len() == 0 { w.unnamed(f, raw) }
+        let whole = common & (NAME | KIND | MODIFIED).to_u64() == (NAME | KIND | MODIFIED).to_u64()
+        let kind = if whole { le(d, p + 8, 4) } else { 0 }
+        if name.len() > 0 {
+            let path = "${f.path}/$name"
+            let mtime = if whole { le(d, p + 12, 8).to_i64() * 1_000_000_000 + le(d, p + 20, 8).to_i64() } else { 0 }
+            if kind == IS_DIR { w.folder(b, name, path, f.root, mtime) }
+            else if is_transcript(name) {
+                if kind == IS_FILE && file & DATA_LENGTH.to_u64() != 0 {
+                    w.out.push(Seen { path, root: f.root, size: le(d, p + 28, 8), mtime })
+                } else if !whole || kind == IS_FILE { w.odd.push(Folder { path, root: f.root, mtime: 0 }) }
+            } else if !whole { w.kids += 1 }
+        }
+        at += size
+    }
+}
+
+priv fn walk_bulk(f: Folder, b: Barren, mut buf: Vec<u8>, mut w: Walk) needs { std.sys.Fs, Bulk } fails { std.sys.IoError, std.os.Errno } {
+    let raw = std.os.into_raw(std.sys.Fs.open(f.path, .Read)?)
+    defer std.sys.close_quiet(std.os.from_raw(raw))
+    let want = AttrList { count: 5, common: RETURNED | NAME | KIND | MODIFIED, file: DATA_LENGTH }
+    loop {
+        let n: i32 = 0
+        // Tested right here, so that programs for other systems are built without this macOS call.
+        if std.os.target() is .MacOs { n = Bulk.list(raw, mut want, mut buf, 0)? }
+        if n <= 0 { break }
+        take(buf, n.to_u64(), f, b, mut w)
+    }
+}
+
+priv fn walk_plain(f: Folder, b: Barren, mut w: Walk) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all = std.sys.Fs.list_lossless(f.path)?
+    for name in all.invalid { w.unnamed(f, name) }
+    for e in all.entries {
+        let p = "${f.path}/${e.name}"
+        if e.kind is .Dir { w.folder(b, e.name, p, f.root, 0) } else if is_transcript(e.name) { w.one(p, f.root) }
+    }
+}
+
+priv fn Walk.one(mut w: Walk, p: str, root: u64) needs { std.sys.Fs } {
+    if (try std.sys.Fs.stat(p)) is .Ok(v) {
+        if v.kind is .File { w.out.push(Seen { path: p.clone(), root, size: v.len, mtime: v.modified.ns }) }
+    }
+}
+
+/// Lists folders until none is left, or until `enough` are waiting.
+priv fn Walk.go(mut w: Walk, b: Barren, now: i64, enough: u64) needs { std.sys.Fs, Bulk } {
+    let buf: Vec<u8> = Vec.filled(65_536, 0u8)
+    let next: u64 = 0
+    while next < w.folders.len() && w.folders.len() - next < enough {
+        let f = w.folders[next].clone()
+        next += 1
+        let (files, deep, odd) = (w.out.len(), w.folders.len(), w.odd.len())
+        w.kids = 0
+        let listed = std.os.macos() && (try { walk_bulk(f, b, mut buf, mut w)?; true } catch { std.sys.IoError { .. } => false, std.os.Errno { .. } => false })
+        if !listed {
+            w.out.truncate(files)
+            w.folders.truncate(deep)
+            w.odd.truncate(odd)
+            try { walk_plain(f, b, mut w)? } catch { std.sys.IoError { kind, .. } => { if !(kind is .NotFound) { w.closed.push(f.path.clone()) } } }
+            continue
+        }
+        if w.kids == 0 && w.out.len() == files && w.odd.len() == odd && f.mtime > 0 && now - f.mtime > SETTLED {
+            w.empty.push(barren_key(f.path, f.mtime))
+        }
+    }
+    let odd = std.mem.take(mut w.odd)
+    for p in odd { w.one(p.path, p.root) }
+    let left: Vec<Folder> = []
+    for k in next..w.folders.len() { left.push(w.folders[k].clone()) }
+    w.folders = left
+}
+
+/// Folders one task lists, with everything below them.
+const TASK: u64 = 12
+
+/// Every transcript under `roots`, links not followed. A folder that cannot be read is
+/// skipped and named in `closed`.
+/// `now` is in nanoseconds.
+pub fn walk(roots: Vec<Root>, now: i64, mut b: Barren, mut out: Vec<Seen>, mut closed: Vec<str>) needs { std.sys.Fs, Bulk, std.tasks.Tasks } {
+    let w = Walk { out: [], folders: [], odd: [], empty: [], closed: [] }
+    // agy keeps each conversation's transcript at one place in a folder full of other files.
+    let known: Vec<Folder> = []
+    for r in 0..roots.len() {
+        let p = roots[r].path.clone()
+        if !(roots[r].agent is .Agy) {
+            w.folders.push(Folder { path: p, root: r, mtime: 0 })
+            continue
+        }
+        try { for e in std.sys.Fs.list(p)? { known.push(Folder { path: "$p/${e.name}/.system_generated/logs/transcript_full.jsonl", root: r, mtime: 0 }) } }
+        catch { std.sys.IoError { kind, .. } => { if !(kind is .NotFound) { closed.push(p.clone()) } } }
+    }
+    w.go(b, now, 64)
+    let tasks: Vec<(Vec<Folder>, Vec<Folder>)> = []
+    for k in 0..w.folders.len() {
+        if k % TASK == 0 { tasks.push(([], [])) }
+        let last = tasks.len() - 1
+        tasks[last].0.push(w.folders[k].clone())
+    }
+    for k in 0..known.len() {
+        if k % (TASK * 8) == 0 { tasks.push(([], [])) }
+        let last = tasks.len() - 1
+        tasks[last].1.push(known[k].clone())
+    }
+    let done = std.tasks.par_map_dynamic(tasks, 1) { t =>
+        let x = Walk { out: [], folders: t.0.clone(), odd: t.1.clone(), empty: [], closed: [] }
+        x.go(b, now, 18_446_744_073_709_551_615)
+        x
+    }
+    for p in w.closed { closed.push(p.clone()) }
+    for x in w.out { out.push(x.clone()) }
+    for k in w.empty { b.known.insert(k, 1); b.added += 1 }
+    for d in done {
+        for p in d.closed { closed.push(p.clone()) }
+        for x in d.out { out.push(x.clone()) }
+        for k in d.empty { b.known.insert(k, 1); b.added += 1 }
+    }
+}

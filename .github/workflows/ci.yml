@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sh .github/install-blood.sh
+      - run: blood check
+      - run: blood lint
+      - run: blood test
+      - run: blood build marrow.main -o ./marrow
+      # Runs the program on made-up transcripts. Replace this line when these tests are in Blood.
+      - run: python3 tests/indexing.py
+      - name: Check the scripts
+        if: runner.os == 'Linux'
+        run: shellcheck install.sh .github/*.sh packaging/*.sh

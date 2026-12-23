@@ -1,0 +1,63 @@
+namespace marrow
+
+test "words are lowercased, split on punctuation and kept once" {
+    let w = words_of("Fix the Disk-cleanup, fix a file_name.ts")
+    assert w.len() == 7
+    assert w[0] == "fix" && w[2] == "disk" && w[4] == "file" && w[5] == "name" && w[6] == "ts"
+}
+
+test "quoted text must match exactly" {
+    let q = Query.new()
+    q.ask("why \"Disk Full\" again")
+    assert q.exact.len() == 1 && q.exact[0] == "disk full"
+    assert q.words.len() == 4
+}
+
+test "finding ignores case and says when text is absent" {
+    assert find_fold("say Hello", "hello") == 4
+    assert find_fold("say", "hello") == 3
+    assert find_fold("hell", "hello") == 4
+}
+
+test "a project is the folder people name" {
+    assert project_of("/Users/a/dev/shop") == "shop"
+    assert project_of("/home/sam/code/shop/api") == "shop"
+    assert project_of("/Users/a/dev/shop/src/pages") == "shop"
+    assert project_of("/Users/a/Documents/acme/repos/api/x") == "api"
+    assert project_of("/Users/a/.codex/worktrees/abc/shop") == "shop"
+    assert project_of("/opt/shop") == "shop"
+    assert project_of("/opt/shop/.claude/worktrees/blue-fox") == "shop"
+}
+
+test "a passage is centred on the match" {
+    let q = Query { words: ["needle"], exact: [], names: [] }
+    let long = "${"hay ".repeat(200)}the needle here ${"hay ".repeat(200)}"
+    let p = passage(std.bytes.of_str(long), q, 100)
+    assert p.contains("needle") && p.starts_with("...") && p.len() < 120
+}
+
+test "a name with punctuation is kept whole as well as in words" {
+    let q = Query.new()
+    q.ask("why docker-compose failed")
+    assert q.names.len() == 1 && q.names[0] == "docker-compose"
+    assert q.words.contains("compose")
+}
+
+test "other forms of a word" {
+    assert forms_of("volumes").contains("volume")
+    assert forms_of("fix").len() == 0
+    assert forms_of("failed").contains("fail") && forms_of("failed").contains("failing")
+}
+
+test "curly quotes, dashes and escaped breaks separate words; accents do not" {
+    let w = words_of("I’ll “launch” it—now déjà a\\nPATCH 🎉done")
+    assert w.contains("ll") && w.contains("launch") && w.contains("now")
+    assert w.contains("déjà") && w.contains("patch") && w.contains("done")
+}
+
+test "the words a title holds are found in any form" {
+    let q = Query { words: ["webhook", "retry", "backoff"], exact: [], names: [] }
+    let which = query_words_map(q)
+    assert held_in("Webhook retrying", which) == 3
+    assert held_in("a Backoff", which) == 4 && held_in("nothing", which) == 0
+}

@@ -1,0 +1,22 @@
+name: Something is wrong
+description: A crash, a wrong result, or a session that is not found
+body:
+  - type: markdown
+    attributes:
+      value: Please don't paste real transcripts, keys or private text. A made-up line that shows the problem is best.
+  - type: textarea
+    id: what
+    attributes:
+      label: What did you run, what happened, and what did you expect?
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Output of `marrow --version`, and your system
+      placeholder: marrow 0.1.0, macOS 15.6
+    validations: { required: true }
+  - type: input
+    id: agent
+    attributes:
+      label: Which agent wrote the transcript, and its version
+      placeholder: Claude Code 2.1

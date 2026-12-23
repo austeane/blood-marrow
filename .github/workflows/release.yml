@@ -1,0 +1,72 @@
+name: Release
+
+# Push a tag such as v0.1.0. The binaries are built and tested on each system, then put on a draft
+# release: look at it, then publish it by hand.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { os: macos-15, name: macos-arm64, target: '' }
+          - { os: ubuntu-24.04, name: linux-x86_64, target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, name: linux-arm64, target: aarch64-unknown-linux-musl }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sh .github/install-blood.sh
+      - name: Install a static C library
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends musl-dev
+      - run: blood check && blood lint && blood test
+      - name: Build
+        env:
+          TARGET: ${{ matrix.target }}
+          # Without this, Linux programs need a processor from about 2013 (x86-64-v3) or 2018 (arm64) on.
+          BLOOD_CPU: ${{ runner.os == 'Linux' && 'generic' || '' }}
+        run: |
+          [ -n "$BLOOD_CPU" ] || unset BLOOD_CPU
+          blood build marrow.main ${TARGET:+--target "$TARGET"} -o ./marrow
+      - run: python3 tests/indexing.py
+      - name: Pack
+        env:
+          NAME: ${{ matrix.name }}
+        run: sh packaging/pack.sh "${GITHUB_REF_NAME#v}" "$NAME"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.name }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - run: cd dist && sha256sum -- *.tar.gz > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - run: sh packaging/formula.sh "${GITHUB_REF_NAME#v}" "$GITHUB_REPOSITORY" dist/SHA256SUMS.txt > dist/marrow.rb
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*.tar.gz
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes --title "Marrow ${GITHUB_REF_NAME#v}" dist/*

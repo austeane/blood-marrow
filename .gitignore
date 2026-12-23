@@ -1,0 +1,7 @@
+.blood/
+/marrow
+/dist/
+*.orig
+*.rej
+__pycache__/
+.DS_Store

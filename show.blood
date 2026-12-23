@@ -1,0 +1,129 @@
+/// Prints sessions, passages and original lines for an agent to read.
+namespace marrow
+
+priv const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+/// The local date and time at `ns`, as `2026-12-12T14:03:00Z`.
+pub fn local(ns: i64) -> str needs { std.sys.Clock } {
+    let shift = std.sys.Clock.zone_offset(std.time.Timestamp { ns }) ?? 0
+    std.time.format_rfc3339(std.time.Timestamp { ns: ns + shift * 1_000_000_000 })
+}
+
+/// `t` as a local `12 Dec 14:03`, or `12 Dec 2025 14:03` when that was another year.
+pub fn when(t: u32) -> str needs { std.sys.Clock } {
+    if t == 0 { return "undated" }
+    let s = local(t.to_i64() * 1_000_000_000)
+    let year = if local(std.sys.Clock.wall().ns)[0..4] == s[0..4] { "" } else { " ${s[0..4]}" }
+    let month = std.num.parse_u64(s[5..7]) ?? 1
+    let day = std.num.parse_u64(s[8..10]) ?? 1
+    "$day ${MONTHS[month - 1]}$year ${s[11..16]}"
+}
+
+/// `t` as a local `12 Dec`, or `12 Dec 2025` when that was another year.
+pub fn when_day(t: u32) -> str needs { std.sys.Clock } {
+    let w = when(t)
+    if w.len() > 6 { w[0..w.len() - 6].clone() } else { w }
+}
+
+/// Compact one-line session heading for search results. Returns whether the session spans multiple days.
+pub fn compact_heading(c: Catalog, sources: Vec<u64>, twin: bool, mut out: std.bytes.Bytes) -> bool needs { std.sys.Clock } {
+    let s = c.sources[lead(c, sources)].clone()
+    let from = s.from
+    let to = s.to
+    for i in sources {
+        if c.sources[i].from > 0 && (from == 0 || c.sources[i].from < from) { from = c.sources[i].from }
+        if c.sources[i].to > to { to = c.sources[i].to }
+    }
+    let last = if to > 0 { to } else { from }
+    let from_d = when_day(from)
+    let last_w = when(last)
+    let multi = from > 0 && to > from && !last_w.starts_with(from_d)
+    out.push_str("${if twin { "${s.account}/" } else { "" }}${short(s.session, s.agent is .Codex)} ")
+    if s.title.len() > 0 { out.push_str(s.title) } else { put_flat(std.bytes.of_str(s.first), 80, mut out) }
+    out.push_str(" (${project_of(s.cwd)}, ${agent_name(s)}, ")
+    if multi { out.push_str("$from_d-$last_w") } else { out.push_str(last_w) }
+    if sources.len() > 1 { out.push_str(", ${sources.len() - 1} sub") }
+    if s.auto { out.push_str(", auto") }
+    out.push_str(")\n")
+    multi
+}
+
+/// The first eight characters of an id, or the last eight when it starts with a timestamp, as
+/// Codex ids do.
+pub fn short(id: str, by_time: bool) -> str {
+    if id.len() <= 8 { return id.clone() }
+    // Ids come from the transcripts, and one can hold any letter.
+    if by_time { id[id.floor_char_boundary(id.len() - 8)..id.len()].clone() } else { id[0..id.floor_char_boundary(8)].clone() }
+}
+
+/// The source that speaks for a session: its main transcript, else its first subagent.
+pub fn lead(c: Catalog, sources: Vec<u64>) -> u64 {
+    for i in sources { if c.sources[i].sub.len() == 0 { return i } }
+    sources[0]
+}
+
+/// The agent, and the account when the person named theirs.
+priv fn agent_name(s: Source) -> str {
+    let agent = match s.agent { .Claude => "Claude", .Codex => "Codex", .Agy => "agy" }
+    if s.account.len() > 0 { "$agent ${s.account}" } else { agent.clone() }
+}
+
+/// The id that names the transcript `s` in later commands. With `twin`, another account has a session
+/// of the same id, so the account goes before it.
+pub fn id_of(s: Source, twin: bool) -> str {
+    let id = if s.sub.len() > 0 { short(s.sub, true) } else { short(s.session, s.agent is .Codex) }
+    if twin { "${s.account}/$id" } else { id }
+}
+
+/// One session's heading: id, title or first request, where, which agent, when.
+pub fn heading(c: Catalog, sources: Vec<u64>, twin: bool, mut out: std.bytes.Bytes) needs { std.sys.Clock } {
+    let s = c.sources[lead(c, sources)].clone()
+    let from = s.from
+    let to = s.to
+    for i in sources {
+        if c.sources[i].from > 0 && (from == 0 || c.sources[i].from < from) { from = c.sources[i].from }
+        if c.sources[i].to > to { to = c.sources[i].to }
+    }
+    out.push_str("${if twin { "${s.account}/" } else { "" }}${short(s.session, s.agent is .Codex)}  ")
+    if s.title.len() > 0 { out.push_str(s.title) } else { put_flat(std.bytes.of_str(s.first), 90, mut out) }
+    out.push_str("\n   ${project_of(s.cwd)} · ${agent_name(s)} · ${when(from)}")
+    if to > from { out.push_str(" to ${when(to)}") }
+    if sources.len() > 1 { out.push_str(" · ${sources.len() - 1} subagents") }
+    if s.auto { out.push_str(" · scripted") }
+    out.push_byte('\n')
+}
+
+/// Every session, as the list of its sources.
+pub fn sessions(c: Catalog) -> Vec<Vec<u64>> {
+    let at: Map<str, u64> = Map.new()
+    let out: Vec<Vec<u64>> = []
+    for i in 0..c.sources.len() {
+        if c.sources[i].dead { continue }
+        let key = session_key(c.sources[i])
+        match at.lookup(key) {
+            .Some(g) => { out[g].push(i) },
+            .None => { at.insert(key, out.len()); out.push([i]) },
+        }
+    }
+    out
+}
+
+/// The sessions whose id, or whose subagent's id, starts or ends with `what`, or with what follows
+/// the account in `account/id`.
+pub fn named(c: Catalog, what: str) -> Vec<Vec<u64>> {
+    let parts = what.split("/")
+    let id = if parts.len() == 2 { parts[1].clone() } else { what.clone() }
+    let out: Vec<Vec<u64>> = []
+    if id.len() == 0 { return out }
+    for g in sessions(c) {
+        for i in g {
+            let s = c.sources[i].clone()
+            if parts.len() == 2 && s.account != parts[0] { continue }
+            if s.session.starts_with(id) || s.session.ends_with(id) || (s.sub.len() > 0 && (s.sub.starts_with(id) || s.sub.ends_with(id))) {
+                out.push(g.clone())
+                break
+            }
+        }
+    }
+    out
+}

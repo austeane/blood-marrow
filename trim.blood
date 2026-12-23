@@ -1,0 +1,375 @@
+/// What Marrow keeps of each kind of text, and what it masks.
+namespace marrow
+
+/// Longest tool input kept. Agents rebuild lost files from these, so only huge ones are cut.
+const CALL_KEEP: u64 = 200_000
+/// How much of each end of a tool result is kept, and how many telling lines from between.
+const RESULT_KEEP: u64 = 150
+const TELLING_LINES: u64 = 3
+
+/// Openings of text the harness wrote into a user turn. Nobody typed these.
+const INJECTED: [str; 29] = [
+    "<system-reminder", "<command-", "<local-command", "<task-notification", "<artifact-content",
+    "<environment_context", "<permissions", "<user_instructions", "<INSTRUCTIONS", "<fork-boilerplate", "<collaboration",
+    "<skill", "<turn_aborted", "<subagent", "<recommended", "<codex", "[SYSTEM NOTIF", "[Workflow harness", "[Code Mode",
+    "# AGENTS.md", "Caveat: The messages below", "[Request interrupted", "<bash-stdout", "<bash-stderr",
+    "<external_codex", "<heartbeat", "<goal_context", "Warning: apply_patch was requested",
+    "This session is being continued from a previous conversation"
+]
+
+/// Openings of messages that another agent sent into a user turn.
+const HANDED: [str; 4] = ["<teammate-message", "[Cross-session", "Another Claude session sent", "<user_action"]
+
+/// Openings of what an app puts before a request: the open file, the page in view, the findings chosen.
+const WRAPPED: [str; 4] = ["# Context from my IDE setup:", "# In app browser:", "<in-app-browser-context", "# Review findings:"]
+
+/// Words that make a line of tool output worth keeping: outcomes and faults.
+const TELLING: [str; 6] = ["error", "failed", "passed", "warning", "total", "exit code"]
+
+priv fn starts_at(d: [u8], at: u64, p: str) -> bool {
+    d.len() - at >= p.len() && std.bytes.cmp(d[at..at + p.len()], p) is .Equal
+}
+
+priv fn opens_with(d: [u8], any: [str]) -> bool {
+    let i: u64 = 0
+    while i < d.len() && (d[i] == ' ' || d[i] == '\n' || d[i] == '\t') { i += 1 }
+    for p in any {
+        if starts_at(d, i, p) { return true }
+    }
+    false
+}
+
+pub fn is_injected(d: [u8]) -> bool { opens_with(d, INJECTED) }
+
+pub fn is_handed(d: [u8]) -> bool { opens_with(d, HANDED) }
+
+/// Where the request itself begins in a message, after whatever an app put before it.
+pub fn request_at(d: [u8]) -> u64 {
+    if !opens_with(d, WRAPPED) { return 0 }
+    for mark in ["\n## my request for codex:", "\n## my request:"] {
+        let at = find_fold(d, std.bytes.of_str(mark))
+        if at < d.len() { return at + mark.len() }
+    }
+    0
+}
+
+/// The largest cut at or before `at` that does not split a UTF-8 character.
+pub fn floor_cut(d: [u8], at: u64) -> u64 {
+    if at >= d.len() { return d.len() }
+    let i = at
+    while i > 0 && d[i] >= 128 && d[i] < 192 { i -= 1 }
+    i
+}
+
+/// Longest run of key characters that a cut keeps clear of. Anything longer is data, not a key.
+const LONGEST_KEY: u64 = 8192
+
+/// A cut near `at` that does not leave part of a word or a key: just before the one there, or just
+/// after it when `on` is set. Half a key would no longer be known for one.
+pub fn clear_cut(d: [u8], at: u64, on: bool) -> u64 {
+    let near = floor_cut(d, at)
+    if near == 0 || near >= d.len() || !is_key_byte(d[near]) || !is_key_byte(d[near - 1]) { return near }
+    let i = near
+    if on { while i < d.len() && i - near <= LONGEST_KEY && is_key_byte(d[i]) { i += 1 } }
+    else { while i > 0 && near - i <= LONGEST_KEY && is_key_byte(d[i - 1]) { i -= 1 } }
+    if (if on { i - near } else { near - i }) > LONGEST_KEY { near } else { i }
+}
+
+/// Appends `d`, or its first `head` and last `tail` bytes with the full size between them.
+pub fn put_ends(d: [u8], head: u64, tail: u64, mut out: std.bytes.Bytes) {
+    if d.len() <= head + tail + 32 {
+        out.push_bytes(d)
+        return
+    }
+    out.push_bytes(d[0..clear_cut(d, head, false)])
+    out.push_str("\n[... ")
+    out.push_u64(d.len())
+    out.push_str(" bytes]\n")
+    if tail > 0 { out.push_bytes(d[clear_cut(d, d.len() - tail, true)..d.len()]) }
+}
+
+/// Appends `d` on one line: runs of white space become one space, at most `max` bytes.
+pub fn put_flat(d: [u8], max: u64, mut out: std.bytes.Bytes) {
+    let end = floor_cut(d, max)
+    let gap = false
+    let any = false
+    for i in 0..end {
+        let c = d[i]
+        if c <= ' ' {
+            gap = any
+            continue
+        }
+        if gap { out.push_byte(' ') }
+        gap = false
+        any = true
+        out.push_byte(c)
+    }
+    if end < d.len() { out.push_str("...") }
+}
+
+/// Appends `d` without control codes and without the marks that turn the direction of text around.
+/// Line breaks and tabs stay.
+pub fn put_visible(d: [u8], mut out: std.bytes.Bytes) {
+    let kept: u64 = 0
+    let i: u64 = 0
+    while i < d.len() {
+        let b = d[i]
+        let n: u64 = if (b < ' ' && b != '\n' && b != '\t') || b == 127 { 1 }
+            else if b == 0xc2 && i + 1 < d.len() && d[i + 1] < 0xa0 { 2 }
+            else if b == 0xe2 && i + 2 < d.len() && (d[i + 1] == 0x80 && d[i + 2] >= 0xaa && d[i + 2] <= 0xae || d[i + 1] == 0x81 && d[i + 2] >= 0xa6 && d[i + 2] <= 0xa9) { 3 }
+            else { 0 }
+        if n > 0 {
+            out.push_bytes(d[kept..i])
+            kept = i + n
+        }
+        i += if n > 0 { n } else { 1 }
+    }
+    out.push_bytes(d[kept..d.len()])
+}
+
+priv fn is_key_byte(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || b == '_' || b == '-' || b == '.'
+}
+
+/// Openings of access keys, and whether only letters and digits may follow. That tells `npm_` keys
+/// from settings such as `npm_config_registry`.
+const OPENINGS: [(str, bool); 46] = [
+    ("sk-", false), ("sk_live_", true), ("sk_test_", true), ("rk_live_", true), ("rk_test_", true), ("whsec_", false),
+    ("ghp_", true), ("gho_", true), ("ghu_", true), ("ghs_", false), ("ghr_", true), ("github_pat_", false), ("glpat-", false),
+    ("xoxb-", false), ("xoxp-", false), ("xoxa-", false), ("xoxr-", false), ("xoxe-", false), ("xoxe.", false), ("xapp-", false),
+    ("AKIA", true), ("ASIA", true), ("AIza", false), ("ya29.", false), ("GOCSPX-", false), ("eyJ", false),
+    ("lin_api_", true), ("npm_", true), ("pypi-", false), ("hf_", true), ("SG.", false), ("dop_v1_", true), ("dckr_pat_", false),
+    ("shpat_", true), ("sntrys_", false), ("sbp_", true), ("figd_", false), ("ATATT", false), ("tskey-", false), ("pplx-", true),
+    ("gsk_", true), ("xai-", true), ("r8_", true), ("AGE-SECRET-KEY-", true), ("rnd_", true), ("ops_", true)
+]
+
+/// Endings of names whose value is a secret, in small letters.
+const SECRET_NAMES: [str; 21] = [
+    "password", "passwd", "passphrase", "pgpassword", "secret", "secret_key", "secretkey", "client_secret", "token", "authtoken",
+    "api_key", "apikey", "api-key", "access_key", "accesskey", "secretaccesskey", "accountkey", "private_key", "privatekey", "encryption_key", "auth_key"
+]
+
+const MASK: str = "[secret]"
+
+/// The end of the key that opens at `from` in the run of key characters that ends at `end`; `from`
+/// when none opens there.
+priv fn key_at(d: [u8], from: u64, end: u64) -> u64 {
+    if end - from < 20 { return from }
+    for (p, plain) in OPENINGS {
+        if d[from] != p.byte(0) || !starts_at(d, from, p) { continue }
+        if !plain { return end }
+        let i = from + p.len()
+        while i < end && is_plain(d[i]) { i += 1 }
+        if i == end && i - from >= 20 { return end }
+    }
+    from
+}
+
+priv fn is_plain(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') }
+
+/// Whether the name in `d` is one for secrets, such as `DB_PASSWORD`.
+priv fn is_secret_name(d: [u8]) -> bool {
+    let last = std.text.ascii_lower(d[d.len() - 1])
+    for p in SECRET_NAMES {
+        if last == p.byte(p.len() - 1) && d.len() >= p.len() && find_fold(d[d.len() - p.len()..d.len()], std.bytes.of_str(p)) == 0 { return true }
+    }
+    false
+}
+
+/// Where a value that begins at `from` ends: at white space, a quote or a mark that parts settings.
+priv fn value_end(d: [u8], from: u64) -> u64 {
+    let i = from
+    while i < d.len() && d[i] > ' ' && d[i] != '"' && d[i] != '\'' && d[i] != '`' && d[i] != ';' && d[i] != '&' && d[i] != ',' && d[i] != '\\' && d[i] != '<' && d[i] != ')' && d[i] != '|' { i += 1 }
+    i
+}
+
+/// Whether `v`, given to a secret name, is a secret itself and not code or a reference to one. In
+/// capitals, as in an environment file, any plain word counts; elsewhere it needs a letter and a digit.
+priv fn is_secret_value(v: [u8], capitals: bool) -> bool {
+    if v.len() < 6 || v[0] == '$' || v[0] == '%' || v[0] == '{' || v[0] == '[' || v[0] == '*' { return false }
+    let (letters, digits) = (false, false)
+    for b in v {
+        if b == '(' || b == '{' || b == '[' || b == '$' { return false }
+        if b >= '0' && b <= '9' { digits = true } else if is_plain(b) { letters = true }
+    }
+    letters && (digits || capitals)
+}
+
+/// The value given to the name that ends at `end`, as in `NAME=value` or `"name": "value"`.
+priv fn value_of(d: [u8], end: u64) -> Option<Word> {
+    let i = end
+    let quotes: u64 = 0
+    while i < d.len() && quotes < 2 && (d[i] == '"' || d[i] == '\'' || d[i] == '\\') { i += 1; quotes += 1 }
+    while i < d.len() && d[i] == ' ' { i += 1 }
+    if i >= d.len() || (d[i] != '=' && d[i] != ':') { return .None }
+    i += 1
+    while i < d.len() && d[i] == ' ' { i += 1 }
+    while i < d.len() && (d[i] == '"' || d[i] == '\'' || (d[i] == '\\' && i + 1 < d.len() && d[i + 1] == '"')) { i += 1 }
+    let stop = value_end(d, i)
+    if stop > i { .Some(Word { from: i, end: stop }) } else { .None }
+}
+
+priv fn is_private_mark(d: [u8], at: u64) -> bool {
+    let end = std.num.min(d.len(), at + 60)
+    find_fold(d[at..end], std.bytes.of_str("private key")) < end - at
+}
+
+/// The part to mask in what starts with the run of key characters `from..end`, if any.
+priv fn secret_in(d: [u8], from: u64, end: u64) -> Option<Word> {
+    // A key can follow an escaped line break, whose letter would hide its opening.
+    let start = if from > 0 && d[from - 1] == '\\' && d[from] == 'n' { from + 1 } else { from }
+    if end - start >= 20 {
+        let i = start
+        while i < end {
+            if i == start || d[i - 1] == '_' || d[i - 1] == '.' {
+                let stop = key_at(d, i, end)
+                if stop > i { return .Some(Word { from: i, end: stop }) }
+            }
+            i += 1
+        }
+    }
+    if d[from] == '-' && starts_at(d, from, "-----BEGIN ") && is_private_mark(d, from) {
+        let head = from + 11 + find_fold(d[from + 11..d.len()], std.bytes.of_str("-----"))
+        let body = std.num.min(head + 5, d.len())
+        return .Some(Word { from: body, end: body + find_fold(d[body..d.len()], std.bytes.of_str("-----end")) })
+    }
+    if d[from] == '-' && starts_at(d, from, "-----END ") && is_private_mark(d, from) {
+        // A long result is cut in the middle, and the cut can leave only the end of a private key.
+        let i = from
+        while i > 0 && (is_key_byte(d[i - 1]) || d[i - 1] == '\n' || d[i - 1] == '+' || d[i - 1] == '/' || d[i - 1] == '=') { i -= 1 }
+        return .Some(Word { from: i, end: from })
+    }
+    if from >= 3 && d[from - 1] == '/' && d[from - 2] == '/' && d[from - 3] == ':' || from >= 4 && d[from - 1] == ':' && d[from - 2] == '/' && d[from - 3] == '/' {
+        // A password in an address: `scheme://name:password@host`.
+        let i = from
+        let colon = if d[from - 1] == ':' { from } else { 0 }
+        while i < d.len() && i - from < 300 && d[i] > ' ' && d[i] != '/' && d[i] != '"' && d[i] != '\'' && d[i] != '@' {
+            if d[i] == ':' && colon == 0 { colon = i + 1 }
+            i += 1
+        }
+        if i < d.len() && d[i] == '@' && colon > 0 && i > colon && d[colon] != '$' && d[colon] != '{' { return .Some(Word { from: colon, end: i }) }
+    }
+    if end >= d.len() { return .None }
+    if d[end] == ' ' && (find_fold(d[from..end], std.bytes.of_str("bearer")) == 0 && end - from == 6) {
+        let stop = value_end(d, end + 1)
+        return if stop - end > 16 && is_secret_value(d[end + 1..stop], false) { .Some(Word { from: end + 1, end: stop }) } else { .None }
+    }
+    if d[end] == ' ' && (starts_at(d, from, "-u ") || starts_at(d, from, "--user ")) {
+        let stop = value_end(d, end + 1)
+        let colon = std.bytes.find_byte(d, end + 1, stop, ':')
+        return if colon + 4 < stop && d[colon + 1] != '$' && d[colon + 1] != '/' { .Some(Word { from: colon + 1, end: stop }) } else { .None }
+    }
+    if d[end] == '/' && starts_at(d, from, "hooks.slack.com/services/") { return .Some(Word { from: from + 25, end: value_end(d, from + 25) }) }
+    if d[end] == ':' && end - from >= 8 && end - from <= 10 && starts_at(d, end + 1, "AA") && value_end(d, end + 1) - end > 30 { return .Some(Word { from: end + 1, end: value_end(d, end + 1) }) }
+    if d[end] != '=' && d[end] != ':' && d[end] != '"' && d[end] != '\'' && d[end] != ' ' && d[end] != '\\' { return .None }
+    // Most words are followed by a space, and only a setting has a mark after it.
+    if d[end] == ' ' && d[from] != '-' && (end + 1 >= d.len() || (d[end + 1] != '=' && d[end + 1] != ':')) { return .None }
+    if end - from < 5 || end - from > 80 || !is_secret_name(d[from..end]) { return .None }
+    let .Some(v) = value_of(d, end) else {
+        // `--password value`
+        if d[from] != '-' || d[end] != ' ' { return .None }
+        let stop = value_end(d, end + 1)
+        return if is_secret_value(d[end + 1..stop], false) { .Some(Word { from: end + 1, end: stop }) } else { .None }
+    }
+    let capitals = d[end - 1] >= 'A' && d[end - 1] <= 'Z'
+    if is_secret_value(d[v.from..v.end], capitals) && !starts_at(d, v.from, MASK) { .Some(v) } else { .None }
+}
+
+/// Appends `d` with what looks like an access key, a password or a private key replaced by `[secret]`.
+pub fn put_masked(d: [u8], mut out: std.bytes.Bytes) {
+    let kept: u64 = 0
+    let i: u64 = 0
+    while i < d.len() {
+        if !is_key_byte(d[i]) {
+            i += 1
+            continue
+        }
+        let from = i
+        while i < d.len() && is_key_byte(d[i]) { i += 1 }
+        if secret_in(d, from, i) is .Some(x) {
+            if x.from < kept { continue }
+            out.push_bytes(d[kept..x.from])
+            out.push_str(MASK)
+            kept = x.end
+            i = std.num.max(i, x.end)
+        }
+    }
+    out.push_bytes(d[kept..d.len()])
+}
+
+pub fn masked(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    put_masked(std.bytes.of_str(s), mut out)
+    out.to_str() ?? ""
+}
+
+/// Appends a tool result: both ends, and between them the first few lines that say how it went.
+pub fn put_result(d: [u8], mut out: std.bytes.Bytes) {
+    if d.len() <= RESULT_KEEP * 2 + 32 {
+        out.push_bytes(d)
+        return
+    }
+    let head = clear_cut(d, RESULT_KEEP, false)
+    let tail = clear_cut(d, d.len() - RESULT_KEEP, true)
+    out.push_bytes(d[0..head])
+    out.push_str("\n[... ")
+    out.push_u64(d.len())
+    out.push_str(" bytes]\n")
+    let left = TELLING_LINES
+    let from = head
+    let stop = if tail - head > 200_000 { head + 200_000 } else { tail }
+    while from < stop && left > 0 {
+        let nl = std.bytes.find_byte(d, from, stop, '\n')
+        if nl - from <= 300 {
+            for w in TELLING {
+                if find_fold(d[from..nl], w) < nl - from {
+                    put_flat(d[from..from + clear_cut(d[from..nl], 200, false)], 200, mut out)
+                    out.push_byte('\n')
+                    left -= 1
+                    break
+                }
+            }
+        }
+        from = nl + 1
+    }
+    out.push_bytes(d[tail..d.len()])
+}
+
+/// Whether a shell command could begin right after `d[i - 1]`.
+priv fn is_break(d: [u8], i: u64) -> bool {
+    if i == 0 { return true }
+    for b in std.bytes.of_str(";|&\n(\"'`{") { if d[i - 1] == b { return true } }
+    i > 1 && d[i - 1] == 'n' && d[i - 2] == '\\'
+}
+
+const BEFORE: Vec<str> = ["time", "env", "do", "then", "else", "exec", "command", "nohup", "timeout", "if", "while", "!"]
+
+/// Whether the shell text `d` runs one of the commands `names`, as `name ...` or `path/name ...`,
+/// perhaps after settings such as `A=b` or a word such as `time`.
+pub fn runs(d: [u8], names: Vec<str>) -> bool {
+    for n in names {
+        let from: u64 = 0
+        loop {
+            let at = from + find_fold(d[from..d.len()], std.bytes.of_str(n))
+            if at >= d.len() { break }
+            let end = at + n.len()
+            from = end
+            if end >= d.len() || d[end] != ' ' { continue }
+            if at > 0 && d[at - 1] != '/' && d[at - 1] != ' ' && !is_break(d, at) { continue }
+            let i = at
+            loop {
+                while !is_break(d, i) && d[i - 1] != ' ' { i -= 1 }
+                while i > 0 && d[i - 1] == ' ' { i -= 1 }
+                if is_break(d, i) { return true }
+                let k = i
+                while !is_break(d, k) && d[k - 1] != ' ' { k -= 1 }
+                let word = std.bytes.to_str(d[k..i]) ?? ""
+                let number = (std.num.parse_u64(word) ?? 0) > 0
+                if !number && !word.contains("=") && !BEFORE.contains(word) { break }
+                i = k
+                if is_break(d, i) { return true }
+            }
+        }
+    }
+    false
+}

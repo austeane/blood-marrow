@@ -1,0 +1,6 @@
+{
+  "name": "marrow",
+  "description": "Search your past Claude Code, Codex and agy sessions. Needs the marrow program on your PATH.",
+  "homepage": "https://github.com/austeane/marrow",
+  "license": "MIT"
+}
