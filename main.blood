@@ -167,7 +167,7 @@ Search
   --commands              only commands and other tool calls, as a dated list
   --session ID            inside one session; `this` is the one that is asking
   --own                   include the session that is asking
-  --limit N               how many sessions (6), or texts with the first three (12)
+  --limit N               how many sessions (6); with --mine, --commands or --session, how many texts (12)
   --json                  print JSON
 
 Read
@@ -185,7 +185,7 @@ Search, list and again also take
 
 Look after it
   marrow setup            teach the agents on this computer to use marrow; --remove takes that back
-  marrow index            check the index; --fresh reads every transcript again
+  marrow index            read what is new now and say how much; --fresh reads every transcript again
   marrow import DIR       read copies of transcripts, such as an unpacked backup
   marrow stats            what is stored
   marrow files            every transcript as a line of JSON, for scripts
@@ -274,7 +274,7 @@ priv fn upgrade(home: str)
     for k in 0..from.len() {
         let dir = from[from.len() - 1 - k].clone()
         let kept = carry(mut c, home, dir)?
-        if kept.sources > 0 { std.sys.Stdio.eprintln("marrow: kept ${kept.texts} texts of ${kept.sources} transcripts that are gone or can't be read") }
+        if kept.sources > 0 { std.sys.Stdio.eprintln("marrow: kept ${counted(kept.texts, "text")} of ${counted(kept.sources, "transcript")} that ${if kept.sources == 1 { "is" } else { "are" }} gone or can't be read") }
         if kept.left.len() > 0 {
             let to = foreign_index(home, dir)?.aside
             std.sys.Fs.rename(dir, to)?
@@ -1264,6 +1264,7 @@ priv fn forget(home: str, move have: Option<Catalog>, f: Forget)
         if left.len() > 10 { out.push_str("  and ${left.len() - 10} more\n") }
     }
     if ids.len() > 0 { out.push_str("Another session can have repeated some of it. To check, search for a few of its words\n") }
+    if ids.len() > 0 { out.push_str("Copies you made of $home yourself, such as a backup or Time Machine, still hold the text\n") }
     say(out.to_str() ?? "")?
 }
 
@@ -1305,7 +1306,7 @@ pub struct Import {
 
 /// `marrow forget ID...`: take sessions out of the index for good.
 @derive(cli.Command)
-@cli.Command(name: "marrow forget", about: "`marrow forget ID...`: take whole sessions out of the index for good, with their subagents, and don't read them again. Transcripts are not touched. Without --yes it only shows what would go. To undo it, remove the id from ~/.marrow/forgotten and run marrow index: that reads the transcript again, if it still exists")
+@cli.Command(name: "marrow forget", about: "`marrow forget ID...`: take whole sessions out of the index for good, with their subagents, and don't read them again. Transcripts are not touched. Without --yes it only shows what would go. To undo it, remove the id from ~/.marrow/forgotten and run marrow index: that reads the transcript again, if it still exists. Copies you made of ~/.marrow yourself, such as a backup or Time Machine, still hold the text")
 pub struct Forget {
     @cli.Command(positional: true, value_name: "ID", help: "The ids of the sessions") what: Vec<str>,
     @cli.Command(help: "Do it") yes: bool,

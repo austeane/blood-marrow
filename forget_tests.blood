@@ -267,6 +267,7 @@ fn Home.forget_while_open(h: Home, mapped: bool) needs { Outside, std.test.Asser
         segs.push(if mapped { Segment.let_go(move s)? } else { s })
     }
     let done = h.run(["forget", "5ec4e7aa", "--yes"])?
+    assert done.contains("Copies you made of ${h.path} yourself")
     assert done.contains("are gone from") && !is_forgetting(h.path)? && !h.finds("xylophagous")?
     h.is_clean()?
 }
