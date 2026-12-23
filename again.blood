@@ -1,0 +1,277 @@
+/// `marrow again`: what was looked up in past sessions again and again.
+///
+/// Every search is short, so the words in it say what it was about. Words that are often looked up together
+/// name a topic, and a topic is as large as the number of separate sessions that asked for it.
+namespace marrow
+
+/// `marrow again [WORDS...]`: what your agents looked up in several sessions, the most frequent first.
+@derive(cli.Command)
+@cli.Command(name: "marrow again")
+pub struct Again {
+    @cli.Command(positional: true, help: "Only what was looked up with any of these words, as one topic with every session") words: Vec<str>,
+    @cli.Command(last_wins: true, value_name: "N", help: "Only the last N days") days: Option<u64>,
+    @cli.Command(last_wins: true, value_name: "DATE", help: "Only from this day on: 2026-12-01, or 3w, 10d, 2m ago") since: Option<str>,
+    @cli.Command(last_wins: true, value_name: "DATE", help: "Only up to the end of this day") until: Option<str>,
+    @cli.Command(last_wins: true, value_name: "NAME", help: "Only sessions whose folder contains NAME") project: Option<str>,
+    @cli.Command(last_wins: true, value_name: "NAME", help: "Only this account, as named in ~/.marrow/roots") account: Option<str>,
+    @cli.Command(last_wins: true, default: "30", value_name: "N", help: "How many topics, or sessions when WORDS are given") limit: u64,
+    @cli.Command(help: "Print JSON, with every search") json: bool,
+}
+
+/// One topic of `--json`. Times are seconds since 1970.
+@derive(std.Json)
+pub struct Topic { words: Vec<str>, sessions: u64, days: u64, from: u32, to: u32, searches: Vec<LookUp> }
+
+@derive(std.Json)
+pub struct LookUp { id: str, session: str, project: str, line: u64, at: u32, text: str }
+
+/// One search of past sessions: its words by number, and which session made it, on which day.
+struct Asked { text: str, words: Vec<u64>, session: u64, day: i64, at: u32, file: u64, line: u64 }
+
+/// The words of all searches. Different forms of one word count as the same: `ids` numbers them by what the
+/// forms have in common, `names` has the form that was met first, and `rare` says how telling each is.
+struct Lexicon { ids: Map<str, u64>, names: Vec<str>, sessions: Vec<Vec<u64>>, rare: Vec<f64> }
+
+/// Some searches that belong together, and the words that say so.
+struct Group { words: Vec<u64>, asked: Vec<u64>, sessions: u64, days: u64 }
+
+/// How telling a word has to be to count at all, to begin a topic, and to be one without another word
+/// beside it. A word that is in one of 7 texts has 2, one in 33 has 3.5, and one in 245 has 5.5.
+const COUNTS: f64 = 2.0
+const BEGINS: f64 = 3.5
+const ALONE_BEGINS: f64 = 5.5
+/// Examples shown of each topic, and bytes of each.
+const EXAMPLES: u64 = 3
+const EXAMPLE: u64 = 90
+
+/// What `w` has in common with its other forms, also when an ending changed the word before it, as in
+/// `page` and `pages` or `retry` and `retries`.
+priv fn root_of(w: str) -> str {
+    let stem = stem_of(w)
+    let n = stem.len()
+    if n > 3 && w.ends_with("ies") && stem.ends_with("i") { return "${stem[0..n - 1]}y" }
+    if n > 3 && stem.ends_with("e") { return stem[0..n - 1].clone() }
+    stem
+}
+
+/// The number that stands for `x`, which gets one when it has none.
+priv fn number(mut ids: Map<str, u64>, x: str) -> u64 {
+    if ids.lookup(x) is .Some(n) { return n }
+    let n = ids.len()
+    ids.insert(x.clone(), n)
+    n
+}
+
+/// The session at the end of a chain of copies.
+priv fn first_of(copies: Vec<u64>, session: u64) -> u64 {
+    let s = session
+    while copies[s] != s { s = copies[s] }
+    s
+}
+
+/// Every search that `q` allows, oldest first. A session that began as a copy of another one counts as
+/// that one, and what a script asked is left out.
+priv fn asked_before(c: Catalog, segs: Vec<Segment>, q: Query) -> Vec<Asked> needs { std.sys.Clock } fails { Damaged } {
+    let ok = allowed(c, q)
+    let u = Unpacked.new()
+    let all: Vec<Asked> = []
+    let ids: Map<str, u64> = Map.new()
+    for n in 0..segs.len() {
+        for p in segs[n].postings(std.bytes.of_str(SEARCHED)) {
+            let i = p.doc.to_u64()
+            let d = segs[n].doc(i)
+            if !ok[d.file] || c.sources[d.file].auto || d.at < q.since || d.at > q.until { continue }
+            segs[n].unpack(n, i, mut u)?
+            let shift = std.sys.Clock.zone_offset(std.time.Timestamp { ns: d.at.to_i64() * 1_000_000_000 }) ?? 0
+            all.push(Asked {
+                text: std.bytes.to_str(u.text(i)) ?? "", words: [], session: number(mut ids, session_key(c.sources[d.file])),
+                day: (d.at.to_i64() + shift) / 86_400, at: d.at, file: d.file, line: d.line
+            })
+        }
+    }
+    all.sort_by { x, y => if x.at < y.at { .Less } else if x.at > y.at { .Greater } else if x.session < y.session { .Less } else if x.session > y.session { .Greater } else { .Equal } }
+    // A copy has the same search at the same second, or began at the same second with the same request.
+    let copies: Vec<u64> = [n for n in 0..ids.len()]
+    let known: Map<str, u64> = Map.new()
+    for a in all {
+        let s = c.sources[a.file].clone()
+        for key in ["${a.at} ${a.text}", if s.sub.len() == 0 && s.from > 0 { "${s.from} ${s.first}" } else { "" }] {
+            if key.len() == 0 { continue }
+            let here = first_of(copies, a.session)
+            match known.lookup(key) {
+                .Some(other) => { copies[here] = first_of(copies, other) },
+                .None => { known.insert(key.clone(), here) },
+            }
+        }
+    }
+    let seen: Set<str> = Set.new()
+    let out: Vec<Asked> = []
+    for a in all {
+        let session = first_of(copies, a.session)
+        if seen.insert("$session ${a.day} ${a.text}") { out.push(Asked { session, ..a.clone() }) }
+    }
+    out
+}
+
+/// Numbers the words of every search and learns how rare each is among all texts of the index.
+priv fn Lexicon.of(mut all: Vec<Asked>, segs: Vec<Segment>) -> Lexicon {
+    let x = Lexicon { ids: Map.new(), names: [], sessions: [], rare: [] }
+    for a in mut all {
+        for w in words_of(a.text) {
+            let id = number(mut x.ids, root_of(w))
+            if id == x.names.len() { x.names.push(w.clone()); x.sessions.push([]) }
+            if !a.words.contains(id) { a.words.push(id) }
+            if !x.sessions[id].contains(a.session) { x.sessions[id].push(a.session) }
+        }
+    }
+    // What only one session asked for is no topic, so how rare it is does not matter.
+    let q = Query.new()
+    for id in 0..x.names.len() { if x.sessions[id].len() > 1 { q.words.push(x.names[id].clone()) } }
+    let rare = terms_of(segs, q).rare
+    let k: u64 = 0
+    for id in 0..x.names.len() {
+        let shared = x.sessions[id].len() > 1
+        x.rare.push(if shared { rare[k] } else { 0.0 })
+        if shared { k += 1 }
+    }
+    x
+}
+
+/// How many sessions looked for `word` and each other word at once.
+priv fn together(all: Vec<Asked>, x: Lexicon, word: u64) -> Vec<u64> {
+    let by: Vec<Vec<u64>> = [[] for _ in x.names]
+    for a in all {
+        if !a.words.contains(word) { continue }
+        for w in a.words { if !by[w].contains(a.session) { by[w].push(a.session) } }
+    }
+    [s.len() for s in by]
+}
+
+/// How many of `words` the search `a` holds.
+priv fn held(a: Asked, words: Vec<u64>) -> u64 {
+    let n: u64 = 0
+    for w in words { if a.words.contains(w) { n += 1 } }
+    n
+}
+
+/// The topic that `words` name: every search with the first of them, or with two others.
+priv fn Group.of(all: Vec<Asked>, move words: Vec<u64>, any: bool) -> Group {
+    let g = Group { words, asked: [], sessions: 0, days: 0 }
+    let sessions: Set<u64> = Set.new()
+    let days: Set<i64> = Set.new()
+    for i in 0..all.len() {
+        let n = held(all[i], g.words)
+        if n == 0 || (n == 1 && !any && !all[i].words.contains(g.words[0])) { continue }
+        g.asked.push(i)
+        let _ = sessions.insert(all[i].session)
+        let _ = days.insert(all[i].day)
+    }
+    g.sessions = sessions.len()
+    g.days = days.len()
+    g
+}
+
+/// The topics of `all`, those from most sessions first. The most telling word that most sessions looked for
+/// begins one, and a word belongs to it when half the sessions that looked for that looked for both at once.
+priv fn topics(all: Vec<Asked>, x: Lexicon) -> Vec<Group> {
+    let order: Vec<u64> = [w for w in 0..x.names.len() if x.sessions[w].len() > 1 && x.rare[w] >= COUNTS]
+    let weight: Vec<f64> = [(x.sessions[w].len().to_f64() * x.rare[w]) for w in 0..x.names.len()]
+    order.sort_by { a, b => if weight[a] > weight[b] { .Less } else if weight[a] < weight[b] { .Greater } else if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    let used: Vec<bool> = Vec.filled(x.names.len(), false)
+    let out: Vec<Group> = []
+    for w in order {
+        if used[w] || x.rare[w] < BEGINS { continue }
+        let both = together(all, x, w)
+        let words: Vec<u64> = [w]
+        for o in order { if o != w && !used[o] && both[o] > 1 && both[o] * 2 >= x.sessions[o].len() { words.push(o) } }
+        if words.len() == 1 && x.rare[w] < ALONE_BEGINS { continue }
+        for o in words { used[o] = true }
+        out.push(Group.of(all, words, false))
+    }
+    out.sort_by { a, b => if a.sessions > b.sessions { .Less } else if a.sessions < b.sessions { .Greater } else if a.days > b.days { .Less } else if a.days < b.days { .Greater } else { .Equal } }
+    out
+}
+
+/// Up to `most` searches of `g` that show best what it is about, each from another session, newest first.
+priv fn examples(all: Vec<Asked>, x: Lexicon, g: Group, most: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let sessions: Vec<u64> = []
+    let shown: Vec<u64> = []
+    while out.len() < most {
+        let best: Option<u64> = .None
+        let top: f64 = -1.0
+        for i in g.asked {
+            if sessions.contains(all[i].session) { continue }
+            let sum: f64 = 0.0
+            for w in g.words { if all[i].words.contains(w) { sum += x.rare[w] * (if shown.contains(w) { 0.3 } else { 1.0 }) } }
+            sum /= all[i].words.len().to_f64() + 3.0
+            if sum > top { top = sum; best = .Some(i) }
+        }
+        let .Some(i) = best else { break }
+        out.push(i)
+        sessions.push(all[i].session)
+        for w in all[i].words { shown.push(w) }
+    }
+    out.sort_by { a, b => if a > b { .Less } else if a < b { .Greater } else { .Equal } }
+    out
+}
+
+priv fn put_topic(c: Catalog, all: Vec<Asked>, x: Lexicon, g: Group, most: u64, mut out: std.bytes.Bytes) needs { std.sys.Clock } {
+    let names: Vec<str> = [x.names[g.words[k]].clone() for k in 0..std.num.min(g.words.len(), 8u64)]
+    let (first, last) = (when_day(all[g.asked[0]].at), when_day(all[g.asked[g.asked.len() - 1]].at))
+    out.push_str("${std.text.join(names, ", ")}: ${g.sessions} ${if g.sessions == 1 { "session" } else { "sessions" }} on ${g.days} ${if g.days == 1 { "day" } else { "days" }}, ${if first == last { first.clone() } else { "$first to $last" }}\n")
+    for i in examples(all, x, g, most) {
+        let a = all[i].clone()
+        out.push_str("  ${id_of(c.sources[a.file], false)} ${a.line} (${when_day(a.at)}) ")
+        put_flat(std.bytes.of_str(a.text), EXAMPLE, mut out)
+        out.push_byte('\n')
+    }
+}
+
+priv fn as_topic(c: Catalog, all: Vec<Asked>, x: Lexicon, g: Group) -> Topic {
+    let searches: Vec<LookUp> = []
+    for i in g.asked {
+        let a = all[i].clone()
+        let s = c.sources[a.file].clone()
+        searches.push(LookUp { id: id_of(s, false), session: s.session.clone(), project: project_of(s.cwd), line: a.line, at: a.at, text: a.text })
+    }
+    Topic {
+        words: [x.names[w].clone() for w in g.words], sessions: g.sessions, days: g.days,
+        from: all[g.asked[0]].at, to: all[g.asked[g.asked.len() - 1]].at, searches
+    }
+}
+
+fn again(home: str, move have: Option<Catalog>, a: Again)
+    needs { Machine } fails { std.sys.IoError, std.Malformed, Damaged, marrow.Refused } {
+    if a.limit == 0 { fail Refused { why: "--limit must be at least 1" } }
+    let q = Query.new()
+    narrow(mut q, a.days, a.since, a.until, a.project, a.account)?
+    q.own_session = own_session()
+    let segs: Vec<Segment> = []
+    defer close_all(move segs)
+    let c = open_index(home, move have, mut segs)?
+    if c.sources.len() == 0 { fail no_transcripts(home)? }
+    if a.account is .Some(name) { check_account(c, name)? }
+    let all = asked_before(c, segs, q)?
+    let x = Lexicon.of(mut all, segs)
+    let found: Vec<Group> = []
+    if a.words.len() > 0 {
+        let words: Vec<u64> = []
+        for w in words_of(std.text.join(a.words, " ")) { if x.ids.lookup(root_of(w)) is .Some(id) { words.push(id) } }
+        if words.len() > 0 { found.push(Group.of(all, words, true)) }
+    } else {
+        for g in topics(all, x) { if found.len() < a.limit { found.push(g.clone()) } }
+    }
+    if a.json {
+        say("${std.json.encode([as_topic(c, all, x, g) for g in found])}\n")?
+        return
+    }
+    let out = std.bytes.Bytes.new()
+    let most = if a.words.len() > 0 { a.limit } else { EXAMPLES }
+    for g in found {
+        put_topic(c, all, x, g, most, mut out)
+        if a.words.len() > 0 && g.sessions > most { out.push_str("  and ${g.sessions - most} more; --limit N shows more\n") }
+    }
+    if found.len() == 0 { out.push_str(if all.len() == 0 { "No searches of past sessions there.\n" } else { "Nothing there was looked up in more than one session.\n" }) }
+    say(out.to_str() ?? "")?
+}

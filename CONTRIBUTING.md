@@ -32,6 +32,8 @@ The tests run the whole program on made-up transcripts. They make their own home
 | `writer.blood`, `segment.blood` | write and read the files of the index |
 | `search.blood` | ranks sessions and picks passages |
 | `show.blood` | prints sessions |
+| `asked.blood` | reads out of a command what it looked up in past sessions |
+| `again.blood` | groups those searches for `marrow again` |
 | `upgrade.blood` | carries the text of an older index over |
 | `setup.blood` | adds the skill to the agents on this computer; it holds the same text as `skills/marrow/SKILL.md`, so change both |
 
@@ -40,6 +42,6 @@ A change to what is read, kept or masked needs a test. If you change how the ind
 - If the files are laid out as before, there is nothing more to do.
 - If the layout of the catalog or the segments changes, first copy the code that reads the old one into `upgrade.blood`, and use it in `old_catalog` and `old_texts` for that number.
 
-`tests/format-6` is a small index of made-up sessions, and the tests check that every later version can still search it. When you raise the number, add one of the new format next to it. Never change one that is there.
+`tests/format-6` and `tests/format-7` are small indexes of made-up sessions, and the tests check that every later version can still search them. When you raise the number, add one of the new format next to them. Never change one that is there.
 
 To add an agent, you need to know where it keeps its transcripts and what one line looks like. Put a made-up example of each kind of line in the issue.

@@ -80,9 +80,18 @@ marrow docker volumes prune disk full --commands     # only commands and other t
 marrow show 1f0c9a52                                 # each request in a session and its answer
 marrow show 1f0c9a52 cookie login                    # the same, with what fits these words first
 marrow list --project shop --since 3w                # recent sessions
+marrow again                                         # what your agents keep looking up
 ```
 
 `marrow help` lists the rest. With `--json`, a search prints JSON.
+
+`marrow again` shows which questions about the past keep coming back, so you can write the answer down once, for example in `CLAUDE.md` or `AGENTS.md`:
+
+```
+webhook, retry, backoff: 6 sessions on 5 days, 3 Nov to 20 Dec
+  1f0c9a52 41 (20 Dec) webhook retry policy payment failed
+  83be07d1 12 (2 Dec) retry backoff webhook decided
+```
 
 ## What it reads and what it keeps
 
@@ -106,7 +115,7 @@ On Windows you can write folders as `C:\Users\sam\...` too; results show them wi
 
 Two more files are optional, with one name on each line:
 
-- `~/.marrow/ignore`: other commands whose calls and results should stay out, such as another history search.
+- `~/.marrow/ignore`: other commands whose calls and results should stay out, such as another history search. What they searched for counts in `marrow again`.
 - `~/.marrow/programs`: your own programs that start Codex sessions, so that what they send isn't taken for something you typed.
 
 It does not copy whole transcripts:
@@ -118,7 +127,7 @@ It does not copy whole transcripts:
 | Tool calls, including the files it wrote | whole, up to 200 KB each |
 | Tool results | the first and last 150 bytes, and up to three lines between them that say how it went |
 | Thinking, images, and text the program added by itself | no |
-| Marrow's own searches | no |
+| Searches of past sessions | only the words searched for, which only `marrow again` and `marrow show` print |
 
 The text stays in the index when the transcript is deleted later. Claude Code deletes transcripts after 30 days unless you change that, so Marrow may hold the only copy.
 

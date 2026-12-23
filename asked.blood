@@ -1,0 +1,129 @@
+/// Reads out of a shell command what it looked up in past sessions.
+namespace marrow
+
+/// The other commands of marrow. Anything else after its name is a search.
+const NOT_SEARCHES: [str; 10] = ["show", "list", "raw", "index", "import", "files", "stats", "setup", "help", "again"]
+
+/// What the search command of another history tool is called.
+const SEARCHES: [str; 3] = ["search", "find", "query"]
+
+/// Options that have no value after them. Of any other, the next word is taken for its value.
+const ALONE: [str; 4] = ["--mine", "--commands", "--own", "--json"]
+
+/// Bytes kept of one search. A longer one is a pasted text.
+const ASKED_MAX: u64 = 300
+
+/// One word of a shell command, without the quotes that were around it.
+struct Arg { text: str, quoted: bool }
+
+/// Whether `d[i]` ends a command: a mark of the shell, or a line break, also one written as `\n` when the
+/// command stands in the text of a script.
+priv fn is_end(d: [u8], i: u64) -> bool {
+    for b in std.bytes.of_str(";|&\n)`<>}") { if d[i] == b { return true } }
+    d[i] == '\\' && i + 1 < d.len() && d[i + 1] == 'n'
+}
+
+priv fn is_quote(d: [u8], i: u64) -> bool { i < d.len() && (d[i] == '"' || d[i] == '\'') }
+
+/// The words of the shell command that goes on at `from`, up to where it ends.
+priv fn args_at(d: [u8], from: u64) -> Vec<Arg> {
+    let out: Vec<Arg> = []
+    let i = from
+    loop {
+        // A backslash at the end of a line carries the command on.
+        while i < d.len() && (d[i] == ' ' || (d[i] == '\\' && i + 1 < d.len() && d[i + 1] == '\n')) { i += if d[i] == ' ' { 1 } else { 2 } }
+        if i >= d.len() || is_end(d, i) || d[i] == '#' { return out }
+        let one = std.bytes.Bytes.new()
+        // Within the text of a script the quotes have a backslash before them.
+        let inner = d[i] == '\\' && is_quote(d, i + 1)
+        let quoted = inner || is_quote(d, i)
+        if quoted {
+            let mark = d[if inner { i + 1 } else { i }]
+            i += if inner { 2 } else { 1 }
+            loop {
+                if i >= d.len() || d[i] == '\n' { return out }
+                if inner && d[i] == '\\' && i + 1 < d.len() && d[i + 1] == mark { i += 2; break }
+                if !inner && d[i] == mark { i += 1; break }
+                // A quote within the quotes, whatever number of backslashes it took.
+                let k = i
+                while k < d.len() && d[k] == '\\' { k += 1 }
+                if k > i && is_quote(d, k) && (mark == '"' || d[k] == '"') { i = k }
+                one.push_byte(d[i])
+                i += 1
+            }
+        } else {
+            while i < d.len() && d[i] != ' ' && !is_quote(d, i) && !(d[i] == '\\' && is_quote(d, i + 1)) && !is_end(d, i) {
+                one.push_byte(d[i])
+                i += 1
+            }
+            // `2>/dev/null`
+            if i < d.len() && d[i] == '>' { return out }
+        }
+        out.push(Arg { text: one.to_str() ?? "", quoted })
+        // What follows without a space is the end of the text that the command stands in.
+        if i < d.len() && d[i] != ' ' && d[i] != '\\' { return out }
+    }
+}
+
+/// What a call with these words looked for; nothing when it did something else.
+priv fn wanted(args: Vec<Arg>, own: bool) -> str {
+    let k: u64 = 0
+    if args.len() == 0 { return "" }
+    if !args[0].quoted {
+        if own { for name in NOT_SEARCHES { if args[0].text == name { return "" } } }
+        else {
+            for name in SEARCHES { if args[0].text == name { k = 1 } }
+            if k == 0 { return "" }
+        }
+    }
+    let words: Vec<str> = []
+    while k < args.len() {
+        let a = args[k].clone()
+        k += 1
+        if a.quoted || !a.text.starts_with("-") { words.push(a.text); continue }
+        let alone = a.text.contains("=") || (for name in ALONE { if a.text == name { break true } } else { false })
+        if !alone && k < args.len() && !args[k].text.starts_with("-") { k += 1 }
+    }
+    asked_in(words).trim().clone()
+}
+
+/// The values that a loop before `at` gives to the variable that `text` is, as in
+/// `for q in "disk full" "docker prune"; do marrow "$q"; done`.
+priv fn looped(d: [u8], at: u64, text: str) -> Vec<str> {
+    let name = text.replace("\"", "").replace("{", "").replace("}", "").trim().clone()
+    let start = std.bytes.of_str("for ${name[1..name.len()]} in ")
+    let from = at
+    let i: u64 = 0
+    while i < at {
+        i += find_fold(d[i..at], start)
+        if i >= at { break }
+        i += start.len()
+        from = i
+    }
+    if from == at { return [] }
+    [(a.text.clone()) for a in args_at(d[0..at], from)]
+}
+
+/// What the calls of the commands `names` in the shell text `d` looked for, each search once.
+pub fn searches_in(d: [u8], names: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in names {
+        let at: u64 = 0
+        loop {
+            at = next_run(d, n, at)
+            if at >= d.len() { break }
+            // At the start of a sentence the name has a capital, and no command does.
+            let name = d[at - n.len()..at]
+            if find_fold(name, std.bytes.of_str(n)) == 0 && !(std.bytes.cmp(name, n) is .Equal) { continue }
+            let text = wanted(args_at(d, at), n == "marrow")
+            let all: Vec<str> = if text.replace("\"", "").trim().starts_with("$") { looped(d, at, text) } else { [text] }
+            for s in all {
+                // `<words>` stands for words in an example.
+                if s.contains("$") || s.starts_with("<") || words_of(s).len() == 0 { continue }
+                let cut = s[0..floor_cut(std.bytes.of_str(s), ASKED_MAX)].clone()
+                if !out.contains(cut) { out.push(cut) }
+            }
+        }
+    }
+    out
+}

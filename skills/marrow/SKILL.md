@@ -1,6 +1,6 @@
 ---
 name: marrow
-description: Search the person's past agent sessions (Claude Code, Codex and agy) on this machine. Use before asking them something they may already have answered, and to find what they said they like or dislike, how something was done before, the exact command that worked, what was decided and why, where a session, file or number is, or the text of a lost file. Also finds what was said earlier in this session after its context was summarised.
+description: Search the person's past agent sessions (Claude Code, Codex and agy) on this machine. Use before asking them something they may already have answered, and to find what they said they like or dislike, how something was done before, the exact command that worked, what was decided and why, where a session, file or number is, or the text of a lost file. Also finds what was said earlier in this session after its context was summarised, and what agents keep having to look up.
 license: MIT
 metadata:
   source: https://github.com/austeane/blood-marrow
@@ -45,6 +45,15 @@ marrow show 1f0c9a52 cookie login    # the same, with what fits these words firs
 marrow list --project shop           # recent sessions; also --since, --until, --account
 marrow raw 1f0c9a52 2                # the original transcript line, as JSON
 ```
+
+## What keeps being looked up
+
+```bash
+marrow again                         # what agents searched past sessions for in several sessions, most often first
+marrow again webhook retry           # every session that searched for one of these words
+```
+
+Use it when the person asks what keeps coming up, or what is worth writing down so that nobody has to look it up again. Each topic has the words that were searched for together, how many sessions and days, and three searches with the session and line to open with `marrow show`. Topics are grouped by words alone: one matter can stand in several rows, so join those that belong together. Don't add up their counts, since one session can be in more than one; `marrow again WORDS` counts them once. It counts every session that searched for any of the words, so give it only telling ones. The filters work here too, and `--json` gives every search. In `marrow show`, `looked up` marks such a search.
 
 Tool results are stored as their two ends plus a few telling lines. `raw` has the middle, while the transcript is still on this machine. Tool inputs, including written files, are stored whole up to 200 KB.
 
