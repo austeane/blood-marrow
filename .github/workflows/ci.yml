@@ -29,8 +29,7 @@ jobs:
       - run: blood lint
       - run: blood test
       - run: blood build marrow.main -o ./marrow
-      # Runs the program on made-up transcripts. Replace this line when these tests are in Blood.
-      - run: python3 tests/indexing.py
+      - run: sh .github/try.sh
       - name: Check the scripts
         if: runner.os == 'Linux'
         run: shellcheck install.sh .github/*.sh packaging/*.sh

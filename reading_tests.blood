@@ -1,0 +1,340 @@
+/// Whether the right words are taken from each kind of line that Claude Code, Codex and agy write.
+namespace marrow
+
+test "lines that make no sense are passed over" {
+    provide { Real } { at_home { mut h =>
+        let odd = "not json\n\n{}\n[]\n"
+        let more = "{\"type\":\"user\",\"message\":5}\n"
+        put(h.file(), "$odd${said("the walrus sings")}$more${said("naïve – “quoted” 🎉 badger")}")?
+        assert h.finds("walrus")? && h.finds("quoted")? && h.finds("badger")?
+        put(h.file("empty"), "")?
+        let _ = h.run(["index"])?
+    }? }
+}
+
+test "searches of history are left out, work in a folder of that name is not" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), called("t1", "cd ~/dev/oldsearch && build badger"))?
+        add(h.file(), called("t2", "HOMEDIR=/x timeout 30 oldsearch walrus"))?
+        add(h.file(), called("t3", "for q in a; do oldsearch heron; done"))?
+        add(h.file(), called("t4", "echo hi | /usr/bin/oldsearch lemur"))?
+        assert h.finds("badger")?
+        assert !h.finds("walrus")? && !h.finds("heron")? && !h.finds("lemur")?
+    }? }
+}
+
+test "what a search of history gave is left out when it comes in a later run" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), "${said("please look")}${called("t1", "oldsearch walrus")}${called("t2", "ls heron")}")?
+        h.run(["index"])?
+        add(h.file(), "${gave("t2", "heron.txt")}${gave("t1", "walrus everywhere")}")?
+        assert h.finds("heron")? && !h.finds("walrus")?
+    }? }
+}
+
+test "calls are told apart by odd ids" {
+    provide { Real } { at_home { mut h =>
+        let id = "one\ttwo\nthree four"
+        put(h.file(), "${said("hello")}${called(id, "oldsearch walrus")}")?
+        h.run(["index"])?
+        add(h.file(), "${gave(id, "a walrus was here")}${said("the heron")}")?
+        assert h.finds("heron")? && !h.finds("walrus")?
+    }? }
+}
+
+/// A message, already JSON, that was sent while the agent worked. `from` is JSON for who sent it.
+fn queued(message: str, from: str = "\"origin\": {\"kind\": \"human\"}", mode: str = "prompt") -> str {
+    row("""
+        "type": "attachment", "attachment": {"type": "queued_command", "prompt": $message, "commandMode": "$mode", $from}
+        """)
+}
+
+test "messages sent while the agent worked are the person's" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("the walrus sings"))?
+        add(h.file(), queued(js("use the heron instead")))?
+        add(h.file(), queued("[{\"type\": \"text\", \"text\": \"and two plovers\"}]"))?
+        add(h.file(), queued(js("an older badger"), "\"origin\": null"))?
+        add(h.file(), queued(js("from the otter session"), "\"origin\": {\"kind\": \"peer\"}"))?
+        let done = js("<task-notification>the newt finished</task-notification>")
+        add(h.file(), queued(done, "\"origin\": {\"kind\": \"task-notification\"}", "task-notification"))?
+        for mine in ["heron", "plovers", "badger"] { assert !h.run([mine.clone(), "--mine"])?.contains("Nothing") }
+        assert h.finds("otter")? && h.run(["otter", "--mine"])?.contains("Nothing")
+        assert !h.finds("newt")?
+    }? }
+}
+
+test "text after a slash command is kept" {
+    provide { Real } { at_home { mut h =>
+        let plan = "<command-message>plan</command-message>\n<command-name>/plan</command-name>\n<command-args>move the walrus north</command-args>"
+        put(h.file(), "${said(plan)}${said("<command-name>/model</command-name>\n<command-args>heron</command-args>")}")?
+        assert h.run(["walrus", "--mine"])?.contains("/plan move the walrus north")
+        // A setting is not a request.
+        assert !h.finds("heron")?
+    }? }
+}
+
+/// The person answered the agent's questions: `answers` and `notes` are JSON.
+fn answered(content: str, answers: str, notes: str = "{}") -> str {
+    row("""
+        "type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "q", "content": ${js(content)}}]}, "toolUseResult": {"questions": [], "answers": $answers, "annotations": $notes}
+        """)
+}
+
+test "answers to questions are kept whole" {
+    provide { Real } { at_home { mut h =>
+        let long = js("Should the walrus ${"really ".repeat(80)}stay?")
+        put(h.file(), said("hello"))?
+        add(h.file(), answered("", "{$long: ${js("Send it \"north\"")}}", "{$long: {\"notes\": \"but keep the heron\"}}"))?
+        add(h.file(), answered("The user answered: ${"x".repeat(900)}", "{\"Which bird?\": \"The plover\"}"))?
+        let out = h.run(["walrus north", "--mine"])?
+        assert out.contains("Send it") && out.contains("north")
+        assert h.run(["show", "a", "2"])?.contains("heron")
+        assert !h.run(["plover", "--mine"])?.contains("Nothing")
+        assert !h.finds("xxxx")?
+    }? }
+}
+
+test "the reason for turning a tool down is kept" {
+    provide { Real } { at_home { mut h =>
+        let no = "The user doesn't want to proceed with this tool use. The tool use was rejected."
+        let why = " To tell you how to proceed, the user said:\nleave the walrus nest alone\n\nNote: The user's next message may differ"
+        put(h.file(), "${said("hello")}${called("c1", "rm nest")}${gave("c1", "$no$why")}${gave("c2", no)}")?
+        let out = h.run(["walrus", "--mine"])?
+        assert out.contains("leave the walrus nest alone") && !out.contains("Note")
+    }? }
+}
+
+test "nested tool input is kept as text" {
+    provide { Real } { at_home { mut h =>
+        let first = "{\"old_string\": \"${"x".repeat(5000)}\", \"new_string\": ${js("say \"walrus\"\tnow")}}"
+        put(h.file(), said("hello"))?
+        add(h.file(), row("""
+            "type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "e", "name": "MultiEdit", "input": {"file_path": "/tmp/a", "edits": [$first, {"old_string": "a", "new_string": "the heron"}], "port": 8123}}]}
+            """))?
+        assert h.finds("heron")? && h.finds("walrus")?
+        assert h.run(["show", "a", "2"])?.contains("port=8123")
+    }? }
+}
+
+test "keys never reach the index" {
+    provide { Real } { at_home { mut h =>
+        let key = "ghp_${"Zq7".repeat(12)}"
+        let texts = [
+            "walrus ${"x".repeat(400)} $key${" ".repeat(114)}",
+            "walrus ${"y ".repeat(65)}$key ${"z ".repeat(300)}",
+            "walrus ${"x ".repeat(200)}\nerror ${"w ".repeat(92)}$key\n${"z ".repeat(300)}",
+        ]
+        for k in 0..3 { put(h.file("s$k"), "${said("hello", session: "s$k")}${gave("c", texts[k], "s$k")}")? }
+        put(h.file("t"), "${said("the heron", session: "t")}${row("\"type\": \"custom-title\", \"customTitle\": \"use $key\"")}")?
+        h.run(["index"])?
+        for k in 0..3 {
+            let out = h.run(["show", "s$k", "2"])?
+            assert out.contains("walrus") && !out.contains("Zq7")
+        }
+        assert !std.sys.Fs.read_text("${h.path}/catalog")?.contains("Zq7")
+    }? }
+}
+
+/// A line of a Codex transcript; `payload` is JSON.
+fn codex_row(kind: str, payload: str) -> str { "{\"timestamp\": \"$STAMP\", \"type\": \"$kind\", \"payload\": $payload}\n" }
+
+/// The first line of a Codex transcript; `fields` is JSON for what it says of the session.
+fn codex_start(fields: str) -> str { codex_row("session_meta", "{\"cwd\": \"/tmp/demo\", $fields}") }
+
+/// A Codex transcript with these `items`, each JSON.
+fn codex(items: Vec<str>) -> str {
+    let out = codex_start("\"id\": \"0199-codex-one\"")
+    for i in items { out.push(codex_row("response_item", i)) }
+    out
+}
+
+fn typed(text: str) -> str {
+    codex_row("response_item", """
+        {"type": "message", "role": "user", "content": [{"type": "input_text", "text": ${js(text)}}]}
+        """)
+}
+
+fn turn(id: str) -> str { codex_row("turn_context", "{\"turn_id\": \"$id\"}") }
+
+/// Ids of Codex sessions and turns, the oldest first. They begin with the time they were made.
+const FIRST: str = "019d6b85-5b51-7d30-a701-d5c108fef99e"
+const SECOND: str = "019d6fe2-4cd3-7d21-b716-23449db223ca"
+const THIRD: str = "019d6fe3-aaaa-7d21-b716-23449db223ca"
+
+test "a Codex message behind an added block is the person's" {
+    provide { Real } { at_home { mut h =>
+        h.roots([("me", "codex", h.src.clone())])?
+        put(h.file(), codex(["""
+            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "<environment_context>the newt</environment_context>"}, {"type": "input_text", "text": "count the walrus"}]}
+            """]))?
+        let out = h.run(["walrus", "--mine"])?
+        assert out.contains("count the walrus") && !out.contains("newt")
+    }? }
+}
+
+test "old Codex output is unwrapped" {
+    provide { Real } { at_home { mut h =>
+        h.roots([("me", "codex", h.src.clone())])?
+        let filler = "filler\n".repeat(90)
+        let text = "{\"output\": ${js("start\n${filler}3 walrus tests failed\n$filler")}, \"metadata\": {\"exit_code\": 1}}"
+        put(h.file(), codex(["{\"type\": \"function_call_output\", \"call_id\": \"c\", \"output\": ${js(text)}}"]))?
+        assert h.finds("walrus")?
+    }? }
+}
+
+test "the oldest Codex format is read" {
+    provide { Real } { at_home { mut h =>
+        h.roots([("me", "codex", h.src.clone())])?
+        let folder = js("<environment_context>\n  <cwd>/tmp/dev/demo</cwd>\n</environment_context>")
+        put(h.file("rollout-1"), """
+            {"id": "abc", "timestamp": "$STAMP", "instructions": null}
+            {"record_type": "state"}
+            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": $folder}]}
+            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "find the walrus"}]}
+            {"type": "function_call", "name": "shell", "call_id": "c1", "arguments": ${js("{\"command\":[\"ls\",\"heron\"]}")}}
+            {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "the badger has it"}]}\n
+            """)?
+        let hit = h.hits(["badger"])?[0]
+        assert hit.session == "abc" && hit.project == "demo" && hit.to == 1_796_119_200
+        assert h.hits(["walrus", "--mine"])?.len() > 0
+        assert h.finds("heron")? && !h.finds("environment")?
+    }? }
+}
+
+/// A line of an agy transcript; `more` is JSON for other fields.
+fn step(kind: str, content: str, more: str = "\"x\": 0") -> str {
+    """
+    {"step_index": 0, "source": "MODEL", "type": "$kind", "status": "DONE", "created_at": "2026-12-01T10:00:00Z", "content": ${js(content)}, $more}\n
+    """
+}
+
+/// The agent's step that runs `command` in `folder`.
+fn step_running(content: str, command: str, folder: str) -> str {
+    let place = if folder.len() > 0 { ", \"Cwd\": \"$folder\"" } else { "" }
+    step("PLANNER_RESPONSE", content, "\"tool_calls\": [{\"name\": \"run_command\", \"args\": {\"CommandLine\": \"$command\"$place}}]")
+}
+
+test "agy conversations are read" {
+    provide { Real } { at_home { mut h =>
+        let brain = "${h.path}/agy/brain"
+        h.roots([("me", "agy", brain.clone())])?
+        for (id, ask) in [("aaaa1111-typed", "count the walrus"), ("bbbb2222-script", "count the badger")] {
+            let logs = "$brain/$id/.system_generated/logs"
+            std.sys.Fs.make_dir_all(logs)?
+            std.sys.Fs.make_dir_all("$brain/$id/scratch")?
+            let text = step("USER_INPUT", "<USER_REQUEST>\n$ask\n</USER_REQUEST>\n<ADDITIONAL_METADATA>newt</ADDITIONAL_METADATA>")
+            text.push(step_running("I will look for herons", "ls nest", "/tmp/dev/zoo"))
+            text.push(step("GENERIC", "Created At: 1\nCompleted At: 2\nplover missing", "\"exit_code\": 2"))
+            text.push(step_running("", "marrow otter", ""))
+            text.push(step("GENERIC", "an otter from history"))
+            text.push(step("SYSTEM_MESSAGE", "newt"))
+            put("$logs/transcript_full.jsonl", text)?
+            put("$brain/$id/scratch/x.jsonl", said("the newt"))?
+        }
+        put("${h.path}/agy/history.jsonl", "{\"display\": \"count the walrus\", \"workspace\": \"/tmp/dev/pond\"}\n")?
+        assert h.run(["walrus", "--mine"])?.contains("count the walrus")
+        assert h.run(["badger", "--mine"])?.contains("Nothing")
+        let found = h.hits(["walrus"])?
+        assert found.len() == 1
+        assert found[0].agent == "agy" && found[0].session == "aaaa1111-typed" && found[0].project == "pond"
+        assert h.hits(["badger"])?[0].project == "zoo" && h.hits(["herons"])?.len() == 2
+        let out = h.run(["show", "aaaa1111", "3"])?
+        assert out.contains("[error] plover missing") && !out.contains("Created At")
+        assert !h.finds("newt")? && !h.finds("otter")?
+        add("$brain/aaaa1111-typed/.system_generated/logs/transcript_full.jsonl", step("PLANNER_RESPONSE", "the puffin"))?
+        assert h.finds("puffin")?
+    }? }
+}
+
+test "history copied from another session is left out" {
+    provide { Real } { at_home { mut h =>
+        h.roots([("me", "codex", h.src.clone())])?
+        let old = "${turn(FIRST)}${typed("count the walrus")}"
+        put(h.file("one"), "${codex_start("\"id\": \"$FIRST\"")}$old")?
+        put(h.file("two"), "${codex_start("\"id\": \"$SECOND\", \"forked_from_id\": \"$FIRST\"")}$old${turn(THIRD)}${typed("now the heron")}")?
+        let found = h.hits(["walrus"])?
+        assert found.len() == 1 && found[0].session == FIRST
+        assert h.hits(["heron"])?.len() == 1
+    }? }
+}
+
+test "a fork that copies nothing is kept whole" {
+    provide { Real } { at_home { mut h =>
+        h.roots([("me", "codex", h.src.clone())])?
+        put(h.file(), "${codex_start("\"id\": \"$SECOND\", \"forked_from_id\": \"$FIRST\"")}${typed("count the walrus")}${turn(THIRD)}${typed("now the heron")}")?
+        assert h.finds("walrus")? && h.finds("heron")?
+    }? }
+}
+
+test "older Codex subagents belong to their parent" {
+    provide { Real } { at_home { mut h =>
+        h.roots([("me", "codex", h.src.clone())])?
+        put(h.file("one"), "${codex_start("\"id\": \"$FIRST\", \"session_id\": \"$FIRST\"")}${typed("count the walrus")}")?
+        let from = "\"source\": {\"subagent\": {\"thread_spawn\": {\"parent_thread_id\": \"$FIRST\"}}}"
+        put(h.file("two"), "${codex_start("\"id\": \"$SECOND\", \"session_id\": \"$SECOND\", $from")}${typed("look for the heron")}")?
+        for word in ["walrus", "heron"] { assert h.hits([word.clone()])?[0].session == FIRST }
+        assert h.hits(["heron", "--mine"])?.len() == 0 && h.hits(["walrus", "--mine"])?.len() > 0
+    }? }
+}
+
+test "sessions that programs started hold nothing typed" {
+    provide { Real } { at_home { mut h =>
+        h.roots([("me", "codex", h.src.clone())])?
+        let by = ["\"originator\": \"repoprompt\"", "\"source\": \"exec\"", "\"source\": {\"subagent\": \"review\"}"]
+        for n in 0..by.len() {
+            put(h.file("f$n"), "${codex_start("\"id\": \"${FIRST[..35]}$n\", ${by[n]}")}${typed("count walrus number$n")}")?
+            assert h.finds("number$n")? && h.hits(["number$n", "--mine"])?.len() == 0
+        }
+    }? }
+}
+
+test "what an app puts before a request is left out" {
+    provide { Real } { at_home { mut h =>
+        h.roots([("me", "codex", h.src.clone())])?
+        put(h.file(), codex_start("\"id\": \"$FIRST\""))?
+        add(h.file(), typed("# Context from my IDE setup:\n\n## Open tabs:\n- newt.ts\n\n## My request for Codex:\ncount the walrus\n"))?
+        add(h.file(), typed("\n<in-app-browser-context source=\"x\">\nthe badger page\n</in-app-browser-context>\n\n## My request:\nnow the heron"))?
+        add(h.file(), typed("# My plan\nask an otter\n## My request:\nis kept"))?
+        let out = h.run(["walrus", "heron", "otter", "--mine"])?
+        for mine in ["count the walrus", "now the heron", "ask an otter"] { assert out.contains(mine) }
+        assert !h.finds("newt")? && !h.finds("badger")?
+    }? }
+}
+
+test "replies to questions of Codex are the person's" {
+    provide { Real } { at_home { mut h =>
+        h.roots([("me", "codex", h.src.clone())])?
+        let reply = "[{\"answer\": \"Only the walrus\", \"question\": \"Which animals should I count?\", \"questionItemId\": \"x\"}]"
+        put(h.file(), "${codex_start("\"id\": \"$FIRST\"")}${typed("<send_user_message_question_reply>\n$reply\n</send_user_message_question_reply>")}")?
+        let out = h.run(["walrus", "--mine"])?
+        assert out.contains("Answered: Only the walrus") && out.contains("Which animals") && !out.contains("questionItemId")
+    }? }
+}
+
+test "what scripts type into agy is not the person's" {
+    provide { Real } { at_home { mut h =>
+        let brain = "${h.path}/agy/brain"
+        h.roots([("me", "agy", brain.clone())])?
+        let asks: Vec<str> = [("Your whole job is written in /tmp/runs/$n/prompt.md and nowhere else, walrus") for n in 0..9]
+        asks.push("count the walrus by the river before the heron arrives, then tell me how many")
+        let history = ""
+        for n in 0..asks.len() {
+            let logs = "$brain/c$n/.system_generated/logs"
+            std.sys.Fs.make_dir_all(logs)?
+            put("$logs/transcript_full.jsonl", step("USER_INPUT", "<USER_REQUEST>\n${asks[n]}\n</USER_REQUEST>"))?
+            history.push("{\"display\": ${js(asks[n])}, \"conversationId\": \"c$n\", \"workspace\": \"/tmp/demo\"}\n")
+        }
+        put("${h.path}/agy/history.jsonl", history)?
+        let out = h.run(["walrus", "--mine", "--limit", "20"])?
+        assert out.contains("by the river") && !out.contains("whole job")
+        assert h.hits(["walrus", "--limit", "20"])?.len() == 10
+    }? }
+}
+
+test "commands the person ran are commands" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("<bash-input> walrus --count 3</bash-input>"))?
+        assert h.run(["walrus", "--commands"])?.contains("walrus --count 3") && h.hits(["walrus", "--mine"])?.len() == 0
+    }? }
+}
