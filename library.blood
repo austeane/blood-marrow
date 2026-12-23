@@ -546,52 +546,119 @@ priv fn mark_lost(mut c: Catalog, home: str) needs { std.sys.Fs } fails { std.sy
     for i in 0..counts.len() { if !c.sources[i].dead && counts[i] < c.sources[i].said { c.sources[i].fault = true } }
 }
 
+priv struct StaleRes { count: u64 = 0, fault: u8 = 0, kind: std.sys.IoKind = .Invalid, path: str = "", at: u64 = 0 }
+
+priv fn stale_one(path: str, dead: Vec<bool>) -> StaleRes needs { std.sys.Fs } {
+    try {
+        let s = Segment.open(path)?
+        defer Segment.close(move s)
+        let n = s.stale(dead)?
+        StaleRes { count: n }
+    } catch {
+        std.sys.IoError { kind, path: err_path } => StaleRes { fault: 1, kind, path: err_path },
+        std.Malformed { at } => StaleRes { fault: 2, at },
+    }
+}
+
+priv struct MergeRes { part: Option<Part> = .None, fault: u8 = 0, kind: std.sys.IoKind = .Invalid, path: str = "", at: u64 = 0 }
+
+priv fn merge_one(parts: Vec<Part>, dead: Vec<bool>, home: str, name: str, parallel_pack: bool) -> MergeRes
+    needs { std.sys.Fs, std.tasks.Tasks } {
+    try {
+        let part = merge_group(parts, dead, home, name, parallel_pack)?
+        MergeRes { part }
+    } catch {
+        std.sys.IoError { kind, path } => MergeRes { fault: 1, kind, path },
+        std.Malformed { at } => MergeRes { fault: 2, at },
+        Damaged {} => MergeRes { fault: 3 },
+    }
+}
+
 /// Folds small segments into larger ones and rewrites segments that are a quarter stale.
 /// `replaced` says that some source was read again, so that old text is to be looked for.
-priv fn fold(mut c: Catalog, home: str, again: bool, replaced: bool) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Damaged } {
+priv fn fold(mut c: Catalog, home: str, again: bool, replaced: bool)
+    needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged } {
     let kinds: Vec<u64> = Vec.filled(KINDS.len() + 1, 0)
     for p in c.parts { kinds[kind_of(p.text)] += 1 }
     // What was read from these was replaced by a later reading.
     let dead: Vec<bool> = [x.dead for x in c.sources]
     let any_dead = (replaced || again) && dead.contains(true)
+    let stale_counts: Vec<u64> = []
+    if any_dead {
+        let names: Vec<str> = ["$home/$SEGMENTS/${p.name}" for p in c.parts]
+        let res = std.tasks.for_n_bounded(names.len(), WORKERS) { i => stale_one(names[i], dead) }
+        for r in res {
+            if r.fault == 1 { fail std.sys.io(r.kind, r.path) }
+            if r.fault == 2 { fail std.Malformed { at: r.at } }
+            stale_counts.push(r.count)
+        }
+    }
     let kept: Vec<Part> = []
-    let old: Vec<str> = []
+    let old: Vec<Part> = []
+    let old_stale: Vec<u64> = []
     let size: u64 = 0
-    for p in c.parts {
+    for idx in 0..c.parts.len() {
+        let p = c.parts[idx].clone()
         let k = kind_of(p.text)
         let take = kinds[k] >= 8 && (k < 3 || (k == 3 && again)) && (again || size + p.text <= FOLD_MOST)
         if take { size += p.text }
+        let st: u64 = 0
         if any_dead {
-            let s = Segment.open("$home/$SEGMENTS/${p.name}")?
-            defer Segment.close(move s)
-            let n = s.stale(dead)?
-            if n == p.count { continue }
-            if n * 4 > p.count { take = true }
+            st = stale_counts[idx]
+            if st == p.count { continue }
+            if st * 4 > p.count { take = true }
         }
-        if take { old.push(p.name.clone()) } else { kept.push(p.clone()) }
+        if take { old.push(move p); old_stale.push(st) } else { kept.push(move p) }
     }
     c.parts = kept
     if old.len() == 0 { return }
-    let w = Writer.new()
-    let u = Unpacked.new()
-    let fresh: Vec<Part> = []
-    let tag = "${c.next}f"
-    c.next += 1
-    for k in 0..old.len() {
-        let s = Segment.open("$home/$SEGMENTS/${old[k]}")?
-        defer Segment.close(move s)
-        let v = s.view()?
-        defer View.close(move v)
-        for i in 0..s.count() {
-            let d = v.doc(i)
-            if dead[d.file] { continue }
-            v.unpack(s, k, i, mut u)?
-            w.add(d.file, d.line, d.at, d.role, d.began, u.text(i))
-            if w.text >= SEGMENT_TEXT { cut(mut w, mut fresh, home, tag)? }
+
+    // Partition into output groups of at most SEGMENT_TEXT and MAX_MERGE_WAY segments each.
+    let groups: Vec<Vec<Part>> = []
+    let cur: Vec<Part> = []
+    let cur_text: u64 = 0
+    let cur_stale: u64 = 0
+    let max_way: u64 = 1
+    for i in 0..old.len() {
+        let p = old[i].clone()
+        if cur.len() > 0 && (cur_text + p.text > SEGMENT_TEXT || cur.len() >= MAX_MERGE_WAY) {
+            if cur.len() == 1 && cur_stale == 0 {
+                c.parts.push(cur[0].clone())
+                cur.clear()
+            } else {
+                if cur.len() > max_way { max_way = cur.len() }
+                groups.push(std.mem.replace(mut cur, []))
+            }
+            cur_text = 0
+            cur_stale = 0
+        }
+        cur_text += p.text
+        cur_stale += old_stale[i]
+        cur.push(move p)
+    }
+    if cur.len() > 0 {
+        if cur.len() == 1 && cur_stale == 0 {
+            c.parts.push(cur[0].clone())
+        } else {
+            if cur.len() > max_way { max_way = cur.len() }
+            groups.push(move cur)
         }
     }
-    cut(mut w, mut fresh, home, tag)?
-    for p in fresh { c.parts.push(p.clone()) }
+    if groups.len() == 0 { return }
+
+    let tag = "${c.next}f"
+    c.next += 1
+    let parallel_pack = groups.len() == 1
+    let conc = std.num.max(1u64, std.num.min(WORKERS, 160 / max_way))
+    let done = std.tasks.for_n_bounded(groups.len(), conc) { g =>
+        merge_one(groups[g].clone(), dead, home, "$tag-$g", parallel_pack)
+    }
+    for r in done {
+        if r.fault == 1 { fail std.sys.io(r.kind, r.path) }
+        if r.fault == 2 { fail std.Malformed { at: r.at } }
+        if r.fault == 3 { fail Damaged {} }
+        if r.part is .Some(p) { c.parts.push(p.clone()) }
+    }
 }
 
 /// Whether `name` is one that `cut` gives, such as `12w0-3` or `7f-0`. The folder can be one that the

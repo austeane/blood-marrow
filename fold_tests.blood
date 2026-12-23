@@ -1,0 +1,297 @@
+/// Tests direct segment merging during `fold()`: parity with fresh builds, large clean block copies,
+/// small block coalescing, high-tf postings, cross-segment runs, stale-doc dropping, checksum checks
+/// on damaged packed blocks and postings, `Held.File`/`Held.Map` block reads, and partial reads.
+namespace marrow
+
+fn repeat_str(unit: str, times: u64) -> str {
+    let b = std.bytes.Bytes.with_capacity(unit.len() * times)
+    for _ in 0..times { b.push_str(unit) }
+    b.to_str() ?? ""
+}
+
+/// Fails `read_at` with EOF once `at` is inside the compressed text section (`at >= cap && at < cut`),
+/// allowing the segment footer and `is_whole()` to work on one read path? Actually `is_whole` maps the
+/// file via `mmap_ro_fd` (not `read_at`), so `ShortBlockEof` intercepts only `read_packed`'s `read_at`.
+layer ShortBlockEof(cap: u64, cut: u64): std.sys.Fs needs { std.sys.Fs } {
+    fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        if at >= cap && at < cut { return 0 }
+        let want = if at < cap { std.num.min(len, cap - at) } else { len }
+        std.sys.Fs.read_at(fd, at, want, mut into)?
+    }
+    ..
+}
+
+test "direct merge matches fresh index across large clean blocks, small blocks, high tf, and appended runs" {
+    provide { Real } { at_home { mut h =>
+        let filler = repeat_str("padding commonword zebra alpha beta gamma delta ", 3500)
+        for n in 0..16 {
+            let sid = "m$n"
+            let day = "2026-11-${10 + n}"
+            let body = if n % 2 == 0 {
+                let big = "narwhal narwhal narwhal narwhal narwhal unique$n $filler"
+                "${said(big, session: sid.clone())}${said("reply narwhal reply$n done", role: "assistant", session: sid.clone())}"
+            } else {
+                "${said("narwhal small$n sharedword sharedword sharedword sharedword", session: sid.clone())}${said("smallreply$n sharedword", role: "assistant", session: sid.clone())}"
+            }
+            put(h.file(sid), body.replace("2026-12-01", day))?
+            if n == 0 || n == 5 || n == 14 {
+                let prev = if n == 0 { "" } else { std.sys.Fs.read_text(h.file("growing"))? }
+                let add = said("growing step$n narwhal phrase mark$n", session: "growing").replace("2026-12-01", "2026-10-${10 + n}")
+                put(h.file("growing"), "$prev$add")?
+            }
+            let _ = h.run(["find", "narwhal"])?
+        }
+
+        let segs_after = h.segments()?
+        assert segs_after.len() <= 4
+        for seg_path in segs_after {
+            let s = Segment.open(seg_path)?
+            defer Segment.close(move s)
+            assert s.is_whole()
+        }
+
+        let folded_find = h.run(["find", "narwhal", "--limit", "10"])?
+        let folded_tf = h.run(["find", "sharedword", "--limit", "10"])?
+        let folded_quote = h.run(["find", "\"phrase mark14\""])?
+        let folded_uniq = h.run(["find", "unique8"])?
+        let folded_show = h.run(["show", "growing"])?
+
+        let _ = h.run(["index", "--fresh"])?
+        assert h.run(["find", "narwhal", "--limit", "10"])? == folded_find
+        assert h.run(["find", "sharedword", "--limit", "10"])? == folded_tf
+        assert h.run(["find", "\"phrase mark14\""])? == folded_quote
+        assert h.run(["find", "unique8"])? == folded_uniq
+        assert h.run(["show", "growing"])? == folded_show
+    }? }
+}
+
+test "direct merge drops dead docs, removes dead-only terms, and remaps live postings" {
+    provide { Real } { at_home { mut h =>
+        let big_live = repeat_str("liveblock keepword intact ", 6500)
+        put(h.file("keep1"), "${said("keepword $big_live", session: "keep1").replace("2026-12-01", "2026-11-11")}${said("keepword keepword keepword keepword keepword keep1end", role: "assistant", session: "keep1").replace("2026-12-01", "2026-11-11")}")?
+        put(h.file("rew"), "${said("ghostonly1 ghostonly1 ghostonly1 ghostonly1 keepword", session: "rew").replace("2026-12-01", "2026-11-12")}${said("ghostonly2 vanishedword", role: "assistant", session: "rew").replace("2026-12-01", "2026-11-12")}${said("ghostonly3 keepword", session: "rew").replace("2026-12-01", "2026-11-12")}")?
+        put(h.file("keep2"), said("keepword survivor2", session: "keep2").replace("2026-12-01", "2026-11-13"))?
+        let _ = h.run(["index"])?
+
+        put(h.file("rew"), said("rebornword keepword", session: "rew").replace("2026-12-01", "2026-11-14"))?
+        let _ = h.run(["find", "keepword"])?
+
+        for seg_path in h.segments()? {
+            let s = Segment.open(seg_path)?
+            defer Segment.close(move s)
+            assert s.is_whole()
+        }
+
+        assert h.hits(["ghostonly1"])?.len() == 0
+        assert h.hits(["vanishedword"])?.len() == 0
+        let keep_find = h.run(["find", "keepword", "--limit", "10"])?
+        assert keep_find.contains("keep1") && keep_find.contains("keep2") && keep_find.contains("rew")
+        assert h.hits(["rebornword"])?.len() == 1
+        assert h.hits(["keep1end"])?.len() == 1
+        assert h.hits(["survivor2"])?.len() == 1
+        let show_keep1 = h.run(["show", "keep1"])?
+        let show_rew = h.run(["show", "rew"])?
+
+        let _ = h.run(["index", "--fresh"])?
+        assert h.run(["find", "keepword", "--limit", "10"])? == keep_find
+        assert h.run(["show", "keep1"])? == show_keep1
+        assert h.run(["show", "rew"])? == show_rew
+    }? }
+}
+
+test "direct merge handles short preads and rejects truncated blocks cleanly" {
+    provide { Real } { at_home { mut h =>
+        let big = repeat_str("shortreadcheck blockdata ", 6500)
+        put(h.file("a"), said("shortreadcheck first $big", session: "a").replace("2026-12-01", "2026-11-10"))?
+        let _ = h.run(["index"])?
+        put(h.file("b"), said("shortreadcheck second tiny", session: "b").replace("2026-12-01", "2026-11-11"))?
+        let _ = h.run(["index"])?
+        put(h.file("c"), said("shortreadcheck third tiny", session: "c").replace("2026-12-01", "2026-11-12"))?
+        let _ = h.run(["index"])?
+
+        let c = Catalog.load(h.path)?
+        assert c.parts.len() == 3
+        let dead: Vec<bool> = Vec.filled(c.sources.len(), false)
+
+        let merged = provide { std.sys.Fs = ShortRead(19) } {
+            merge_group(c.parts, dead, h.path, "99f-0", false)?
+        }
+        assert merged is .Some(_)
+        let s = Segment.open("${h.path}/$SEGMENTS/99f-0")?
+        defer Segment.close(move s)
+        assert s.is_whole()
+        assert s.count() == 3
+
+        let first_s = Segment.open("${h.path}/$SEGMENTS/${c.parts[0].name}")?
+        let docs_off = first_s.docs
+        Segment.close(move first_s)
+        let bad = provide { std.sys.Fs = ShortBlockEof(16, docs_off) } {
+            try { let _ = merge_group(c.parts, dead, h.path, "99f-bad", false)?; false } catch {
+                Damaged {} => true,
+                std.sys.IoError { .. } => false,
+                std.Malformed { .. } => false,
+            }
+        }
+        assert bad
+    }? }
+}
+
+test "read_packed works identically for open file and kept map segments" {
+    provide { Real } { at_home { mut h =>
+        let body = "packcheck ${repeat_str("delta echo foxtrot ", 400)}"
+        put(h.file("m"), said(body, session: "m"))?
+        let _ = h.run(["index"])?
+        let seg_path = h.segments()?[0].clone()
+        let via_file = std.bytes.Bytes.new()
+        let off: u64 = 0
+        let zsize: u64 = 0
+        {
+            let s = Segment.open(seg_path)?
+            defer Segment.close(move s)
+            let v = s.view()?
+            off = v.map.read_le(v.blocks, 8)
+            zsize = v.map.read_le(v.blocks + 8, 4)
+            View.close(move v)
+            s.read_packed(off, zsize, mut via_file)?
+        }
+        let s2 = Segment.open(seg_path)?
+        let mapped = Segment.let_go(move s2)?
+        defer Segment.close(move mapped)
+        let via_map = std.bytes.Bytes.new()
+        mapped.read_packed(off, zsize, mut via_map)?
+        assert std.bytes.cmp(via_file, via_map) is .Equal
+        let u = Unpacked.new()
+        mapped.unpack(0, 0, mut u)?
+        assert (std.bytes.to_str(u.text(0))?).starts_with("packcheck ")
+    }? }
+}
+
+test "fold refuses a flipped byte in a packed block without deleting segments, and index --fresh repairs it" {
+    provide { Real } { at_home { mut h =>
+        // Build 7 large-block kind-1 segments (> 160 KB so their blocks take the raw-copy path on fold).
+        let pad = repeat_str("damageguard alpha beta gamma delta epsilon ", 4000)
+        for n in 0..7 {
+            let sid = "d$n"
+            put(h.file(sid), said("damageguard item$n $pad", session: sid.clone()).replace("2026-12-01", "2026-11-${10 + n}"))?
+            let _ = h.run(["index"])?
+        }
+        let c0 = Catalog.load(h.path)?
+        assert c0.parts.len() == 7 && c0.parts[0].text >= COPY_BLOCK_MIN
+        let target = "${h.path}/$SEGMENTS/${c0.parts[0].name}"
+        let s0 = Segment.open(target)?
+        let blk_flip = s0.docs / 2
+        Segment.close(move s0)
+        assert blk_flip > 0
+
+        // Flip one byte in the middle of the packed block, then add an 8th kind-1 segment to trigger fold.
+        let bytes = std.sys.Fs.read(target)?
+        bytes[blk_flip] = bytes[blk_flip] ^ 1
+        std.sys.Fs.write(target, bytes)?
+        put(h.file("d7"), said("damageguard item7 $pad", session: "d7").replace("2026-12-01", "2026-11-17"))?
+        let before_segs = h.segments()?
+        before_segs.sort()
+
+        let r_search = h.ran(["find", "damageguard"])?
+        assert r_search.code == 2 && r_search.err.contains("damaged")
+        // None of the existing segments may be removed when fold detects damage.
+        let after_search = h.segments()?
+        for p in before_segs { assert after_search.contains(p) }
+
+        // Direct `merge_group` (as called by `fold` during `marrow index`) must also fail with `Malformed`
+        // and leave every input segment intact.
+        let c_mid = Catalog.load(h.path)?
+        let dead_none: Vec<bool> = Vec.filled(c_mid.sources.len(), false)
+        let fold_failed = try { let _ = merge_group(c_mid.parts, dead_none, h.path, "999f-0", false)?; false } catch {
+            std.Malformed { .. } => true,
+            std.sys.IoError { .. } => false,
+            Damaged {} => false,
+        }
+        assert fold_failed
+        let after_merge = h.segments()?
+        for p in before_segs { assert after_merge.contains(p) }
+
+        // `marrow index --fresh` must repair the damaged segment from the transcript.
+        let _ = h.run(["index", "--fresh"])?
+        for seg_path in h.segments()? {
+            let s = Segment.open(seg_path)?
+            defer Segment.close(move s)
+            assert s.is_whole()
+        }
+        assert h.hits(["item0"])?.len() == 1 && h.hits(["item7"])?.len() == 1
+    }? }
+}
+
+test "fold refuses a flipped byte in postings without deleting segments, and index --fresh repairs it" {
+    provide { Real } { at_home { mut h =>
+        let pad = repeat_str("postguard kappa lambda mu nu ", 5500)
+        for n in 0..7 {
+            let sid = "p$n"
+            put(h.file(sid), said("postguard pitem$n $pad", session: sid.clone()).replace("2026-12-01", "2026-10-${10 + n}"))?
+            let _ = h.run(["index"])?
+        }
+        let c0 = Catalog.load(h.path)?
+        assert c0.parts.len() == 7 && c0.parts[0].text >= COPY_BLOCK_MIN
+        let target = "${h.path}/$SEGMENTS/${c0.parts[0].name}"
+        let sp = Segment.open(target)?
+        let p_flip = sp.post + (sp.end - sp.post) / 2
+        let p_start = sp.post
+        Segment.close(move sp)
+        assert p_flip >= p_start
+
+        let p_bytes = std.sys.Fs.read(target)?
+        p_bytes[p_flip] = p_bytes[p_flip] ^ 1
+        std.sys.Fs.write(target, p_bytes)?
+        put(h.file("p7"), said("postguard pitem7 $pad", session: "p7").replace("2026-12-01", "2026-10-17"))?
+        let before_p = h.segments()?
+
+        let r_psearch = h.ran(["find", "postguard"])?
+        assert r_psearch.code == 2 && r_psearch.err.contains("damaged")
+        let after_psearch = h.segments()?
+        for p in before_p { assert after_psearch.contains(p) }
+
+        // Direct `merge_group` must also refuse the damaged postings with `Malformed`.
+        let c_mid = Catalog.load(h.path)?
+        let dead_none: Vec<bool> = Vec.filled(c_mid.sources.len(), false)
+        let fold_failed = try { let _ = merge_group(c_mid.parts, dead_none, h.path, "998f-0", false)?; false } catch {
+            std.Malformed { .. } => true,
+            std.sys.IoError { .. } => false,
+            Damaged {} => false,
+        }
+        assert fold_failed
+        let after_merge = h.segments()?
+        for p in before_p { assert after_merge.contains(p) }
+
+        // `marrow index --fresh` repairs from the transcript, and `marrow index` also catches flipped
+        // bytes via `is_whole` rather than copying them into a re-checksummed segment.
+        let _ = h.run(["index", "--fresh"])?
+        for seg_path in h.segments()? {
+            let s = Segment.open(seg_path)?
+            defer Segment.close(move s)
+            assert s.is_whole()
+        }
+        assert h.hits(["pitem0"])?.len() == 1 && h.hits(["pitem7"])?.len() == 1
+    }? }
+}
+
+test "multi-generation fold coalesces many small segments without pileup" {
+    provide { Real } { at_home { mut h =>
+        let pad = repeat_str("coalesce multi generation test line ", 1200)
+        for n in 0..24 {
+            let sid = "g$n"
+            let body = said("beacon$n $pad", session: sid.clone()).replace("2026-12-01", "2026-11-${10 + (n % 20)}")
+            put(h.file(sid), body)?
+            let _ = h.run(["find", "beacon$n"])?
+        }
+        let segs = h.segments()?
+        assert segs.len() <= 8
+        for seg_path in segs {
+            let s = Segment.open(seg_path)?
+            defer Segment.close(move s)
+            assert s.is_whole()
+        }
+        for n in [0u64, 7, 15, 23] {
+            let hits = h.hits(["beacon$n"])?
+            assert hits.len() == 1 && hits[0].session == "g$n"
+        }
+    }? }
+}

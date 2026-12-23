@@ -1,0 +1,452 @@
+/// Merges existing segments directly without re-tokenizing text, re-sorting terms, or
+/// recompressing full clean blocks.
+namespace marrow
+
+/// Clean blocks at least this large are copied compressed without unpacking or recompressing.
+const COPY_BLOCK_MIN: u64 = BLOCK_RAW / 2
+/// Maximum segments merged in one group so file descriptors stay bounded even under `ulimit -n 256`.
+pub const MAX_MERGE_WAY: u64 = 64
+
+@derive(Copy)
+priv enum BlockJob {
+    Copy { seg: u64, off: u64, zsize: u64, end_doc: u32 },
+    Pack { raw_idx: u64, end_doc: u32 },
+}
+
+@derive(Copy)
+priv struct MergeHit { seg: u64, post_at: u64, post_size: u64, df: u64 }
+
+priv struct DictCursor {
+    at: u64
+    d_len: u64
+    post_at: u64
+    df: u64
+    post_size: u64
+    term: std.bytes.Bytes
+    done: bool
+}
+
+priv fn close_segs(move segs: Vec<Segment>) needs { std.sys.Fs } {
+    for s in move segs { Segment.close(move s) }
+}
+
+priv fn close_views(move views: Vec<View>) {
+    for v in move views { View.close(move v) }
+}
+
+priv fn read_block_raw(s: Segment, off: u64, zsize: u64, mut zbuf: std.bytes.Bytes) -> Vec<u8>
+    needs { std.sys.Fs } fails { Damaged } {
+    zbuf.clear()
+    s.read_packed(off, zsize, mut zbuf)?
+    try { std.compress.zstd.decompress(zbuf, 1_000_000_000)? } catch { _ => fail Damaged {} }
+}
+
+priv fn seg_has_any_dead(v: View, dead: Vec<bool>) -> bool {
+    let n = (v.dict - v.runs) / 8
+    for k in 0..n {
+        if dead[v.map.read_le(v.runs + k * 8, 4)] { return true }
+    }
+    false
+}
+
+priv fn advance_cursor(mut c: DictCursor, d: [u8]) {
+    if c.at >= c.d_len {
+        c.done = true
+        return
+    }
+    let shared = d[c.at].to_u64()
+    let n = d[c.at + 1].to_u64()
+    c.term.resize(shared, 0)
+    c.term.push_bytes(d[c.at + 2..c.at + 2 + n])
+    c.at += 2 + n
+    c.df = varint(d, mut c.at)
+    c.post_size = varint(d, mut c.at)
+}
+
+@inline
+priv fn cursor_less(cursors: Vec<DictCursor>, a: u64, b: u64) -> bool {
+    match std.bytes.cmp(cursors[a].term, cursors[b].term) {
+        .Less => true,
+        .Greater => false,
+        .Equal => a < b,
+    }
+}
+
+priv fn sift_down(mut heap: Vec<u64>, cursors: Vec<DictCursor>, start: u64) {
+    let n = heap.len()
+    let i = start
+    loop {
+        let l = i * 2 + 1
+        if l >= n { break }
+        let r = l + 1
+        let best = if r < n && cursor_less(cursors, heap[r], heap[l]) { r } else { l }
+        if !cursor_less(cursors, heap[best], heap[i]) { break }
+        let tmp = heap[i]
+        heap[i] = heap[best]
+        heap[best] = tmp
+        i = best
+    }
+}
+
+priv fn flush_pending(
+    mut pending_one: Option<(u64, u64, u64, u32)>,
+    mut pending_raw: std.bytes.Bytes,
+    mut pending_has: bool,
+    pending_end: u32,
+    mut jobs: Vec<BlockJob>,
+    mut raws: Vec<std.bytes.Bytes>
+) {
+    if pending_one is .Some(p) {
+        jobs.push(.Copy { seg: p.0, off: p.1, zsize: p.2, end_doc: p.3 })
+        pending_one = .None
+    } else if pending_has {
+        let slab = std.mem.replace(mut pending_raw, std.bytes.Bytes.new())
+        let idx = raws.len()
+        raws.push(move slab)
+        jobs.push(.Pack { raw_idx: idx, end_doc: pending_end })
+        pending_has = false
+    }
+}
+
+priv fn materialize_one(
+    mut pending_one: Option<(u64, u64, u64, u32)>,
+    segs: Vec<Segment>,
+    mut zbuf: std.bytes.Bytes,
+    mut pending_raw: std.bytes.Bytes,
+    mut pending_has: bool,
+    mut pending_end: u32
+) needs { std.sys.Fs } fails { Damaged } {
+    if pending_one is .Some(p) {
+        let raw = read_block_raw(segs[p.0], p.1, p.2, mut zbuf)?
+        pending_raw.push_bytes(raw)
+        pending_has = true
+        pending_end = p.3
+        pending_one = .None
+    }
+}
+
+/// Merges `parts` directly into one new segment at `$home/$SEGMENTS/$name`, dropping any documents
+/// whose source is marked in `dead`. Verifies `is_whole()` on every input before merging so damage
+/// on disk is never copied along under a fresh checksum. Returns `.None` if every document was dead.
+pub fn merge_group(parts: Vec<Part>, dead: Vec<bool>, home: str, name: str, parallel_pack: bool) -> Option<Part>
+    needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged } {
+    let m_count = parts.len()
+    if m_count == 0 { return .None }
+    let segs: Vec<Segment> = Vec.with_capacity<Segment>(m_count)
+    defer close_segs(move segs)
+    let views: Vec<View> = Vec.with_capacity<View>(m_count)
+    defer close_views(move views)
+    let sum_store: u64 = 0
+    let sum_docs: u64 = 0
+    let sum_dict: u64 = 0
+    let sum_post: u64 = 0
+    for p in parts {
+        let s = Segment.open("$home/$SEGMENTS/${p.name}")?
+        if !s.is_whole() {
+            Segment.close(move s)
+            fail std.Malformed { at: 0 }
+        }
+        let v = s.view() catch { e => { Segment.close(move s); fail e } }
+        sum_store += s.docs
+        sum_docs += v.runs - v.docs
+        sum_dict += v.sparse - v.dict
+        sum_post += v.end - v.post
+        segs.push(move s)
+        views.push(move v)
+    }
+
+    // Phase 1: merge docs, runs, doc-id remap (for stale segments only), and plan text blocks.
+    let out_docs = std.bytes.Bytes.with_capacity(sum_docs)
+    let out_runs = std.bytes.Bytes.new()
+    let last_file: u64 = 18_446_744_073_709_551_615
+    let out_count: u64 = 0
+    let out_text: u64 = 0
+    let base_doc: Vec<u64> = Vec.with_capacity<u64>(m_count)
+    let seg_dead: Vec<bool> = Vec.with_capacity<bool>(m_count)
+    let remaps: Vec<Vec<u32>> = Vec.with_capacity<Vec<u32>>(m_count)
+    let jobs: Vec<BlockJob> = []
+    let raws: Vec<std.bytes.Bytes> = []
+    let pending_one: Option<(u64, u64, u64, u32)> = .None
+    let pending_raw = std.bytes.Bytes.new()
+    let pending_has = false
+    let pending_end: u32 = 0
+    let zbuf = std.bytes.Bytes.new()
+
+    for m in 0..m_count {
+        let v = views[m]
+        let has_dead = seg_has_any_dead(v, dead)
+        let base = out_count
+        base_doc.push(base)
+        seg_dead.push(has_dead)
+        let n_docs = v.count()
+        let rm: Vec<u32> = []
+        if !has_dead {
+            out_docs.push_bytes(v.map.view_of()[v.docs..v.runs])
+            let n_runs = (v.dict - v.runs) / 8
+            for r in 0..n_runs {
+                let file = v.map.read_le(v.runs + r * 8, 4)
+                if file != last_file {
+                    let first = v.map.read_le(v.runs + r * 8 + 4, 4)
+                    out_runs.push_u32_le(file.to_u32())
+                    out_runs.push_u32_le((base + first).to_u32())
+                    last_file = file
+                }
+            }
+            out_count += n_docs
+        } else {
+            rm = Vec.filled(n_docs, std.u32.MAX)
+            let dview = v.map.view_of()
+            for i in 0..n_docs {
+                let d = v.doc(i)
+                if dead[d.file] { continue }
+                let nid = out_count
+                rm[i] = nid.to_u32()
+                let row = v.docs + i * DOC_ROW
+                out_docs.push_bytes(dview[row..row + DOC_ROW])
+                if d.file != last_file {
+                    out_runs.push_u32_le(d.file.to_u32())
+                    out_runs.push_u32_le(nid.to_u32())
+                    last_file = d.file
+                }
+                out_count += 1
+            }
+        }
+
+        let nb = (v.post - v.blocks) / 16
+        for b in 0..nb {
+            let first_in: u64 = if b == 0 { 0 } else { v.map.read_le(v.blocks + b * 16 - 4, 4) }
+            let end_in = v.map.read_le(v.blocks + b * 16 + 12, 4)
+            let off = v.map.read_le(v.blocks + b * 16, 8)
+            let zsize = v.map.read_le(v.blocks + b * 16 + 8, 4)
+            let live_count: u64 = 0
+            let live_raw: u64 = 0
+            let blk_end: u32 = 0
+            if !has_dead {
+                live_count = end_in - first_in
+                for i in first_in..end_in { live_raw += v.doc(i).len }
+                blk_end = (base + end_in).to_u32()
+            } else {
+                for i in first_in..end_in {
+                    if rm[i] != std.u32.MAX {
+                        live_count += 1
+                        live_raw += v.doc(i).len
+                        blk_end = rm[i] + 1
+                    }
+                }
+            }
+            if live_count == 0 { continue }
+            out_text += live_raw
+            let all_live = !has_dead || live_count == end_in - first_in
+            if all_live && live_raw >= COPY_BLOCK_MIN {
+                flush_pending(mut pending_one, mut pending_raw, mut pending_has, pending_end, mut jobs, mut raws)
+                jobs.push(.Copy { seg: m, off, zsize, end_doc: blk_end })
+            } else if all_live {
+                if !pending_has && pending_one is .None {
+                    pending_one = .Some((m, off, zsize, blk_end))
+                } else {
+                    materialize_one(mut pending_one, segs, mut zbuf, mut pending_raw, mut pending_has, mut pending_end)?
+                    let raw = read_block_raw(segs[m], off, zsize, mut zbuf)?
+                    if live_raw > raw.len() { fail Damaged {} }
+                    pending_raw.push_bytes(raw.view_of()[0..live_raw])
+                    pending_has = true
+                    pending_end = blk_end
+                    if pending_raw.len() >= BLOCK_RAW {
+                        let slab = std.mem.replace(mut pending_raw, std.bytes.Bytes.new())
+                        let idx = raws.len()
+                        raws.push(move slab)
+                        jobs.push(.Pack { raw_idx: idx, end_doc: pending_end })
+                        pending_has = false
+                    }
+                }
+            } else {
+                materialize_one(mut pending_one, segs, mut zbuf, mut pending_raw, mut pending_has, mut pending_end)?
+                let raw = read_block_raw(segs[m], off, zsize, mut zbuf)?
+                let pos: u64 = 0
+                for i in first_in..end_in {
+                    let dlen = v.doc(i).len
+                    if pos + dlen > raw.len() { fail Damaged {} }
+                    if rm[i] != std.u32.MAX { pending_raw.push_bytes(raw.view_of()[pos..pos + dlen]) }
+                    pos += dlen
+                }
+                pending_has = true
+                pending_end = blk_end
+                if pending_raw.len() >= BLOCK_RAW {
+                    let slab = std.mem.replace(mut pending_raw, std.bytes.Bytes.new())
+                    let idx = raws.len()
+                    raws.push(move slab)
+                    jobs.push(.Pack { raw_idx: idx, end_doc: pending_end })
+                    pending_has = false
+                }
+            }
+        }
+        remaps.push(move rm)
+    }
+    flush_pending(mut pending_one, mut pending_raw, mut pending_has, pending_end, mut jobs, mut raws)
+    if out_count == 0 { return .None }
+
+    // Compress any coalesced small or stale blocks (in parallel when there are several).
+    let packed: Vec<Vec<u8>> = if parallel_pack && raws.len() >= 4 {
+        std.tasks.for_n_bounded(raws.len(), WORKERS) { i =>
+            let zs = std.compress.zstd.CompressScratch.new()
+            std.compress.zstd.compress_with_scratch(raws[i], mut zs)
+        }
+    } else {
+        let out: Vec<Vec<u8>> = Vec.with_capacity<Vec<u8>>(raws.len())
+        let zs = std.compress.zstd.CompressScratch.new()
+        for r in raws { out.push(std.compress.zstd.compress_with_scratch(r, mut zs)) }
+        out
+    }
+
+    let out_store = std.bytes.Bytes.with_capacity(sum_store + sum_docs + sum_dict + sum_post + 4096)
+    let out_blocks = std.bytes.Bytes.with_capacity(jobs.len() * 16)
+    for j in jobs {
+        let start = out_store.len()
+        match j {
+            .Copy { seg, off, zsize, end_doc } => {
+                segs[seg].read_packed(off, zsize, mut out_store)?
+                out_blocks.push_u64_le(start)
+                out_blocks.push_u32_le(zsize.to_u32())
+                out_blocks.push_u32_le(end_doc)
+            },
+            .Pack { raw_idx, end_doc } => {
+                let z = packed[raw_idx].view_of()
+                out_store.push_bytes(z)
+                out_blocks.push_u64_le(start)
+                out_blocks.push_u32_le(z.len().to_u32())
+                out_blocks.push_u32_le(end_doc)
+            },
+        }
+    }
+
+    // Phase 2: K-way merge of already-sorted dictionaries and doc-sorted postings.
+    let cursors: Vec<DictCursor> = Vec.with_capacity<DictCursor>(m_count)
+    let heap: Vec<u64> = Vec.with_capacity<u64>(m_count)
+    for m in 0..m_count {
+        let v = views[m]
+        let c = DictCursor { at: 0, d_len: v.sparse - v.dict, post_at: 0, df: 0, post_size: 0, term: std.bytes.Bytes.with_capacity(WORD_MAX), done: false }
+        advance_cursor(mut c, v.map.view_of()[v.dict..v.sparse])
+        if !c.done { heap.push(m) }
+        cursors.push(move c)
+    }
+    let build_i = heap.len() / 2
+    while build_i > 0 {
+        build_i -= 1
+        sift_down(mut heap, cursors, build_i)
+    }
+
+    let out_dict = std.bytes.Bytes.with_capacity(sum_dict)
+    let out_sparse = std.bytes.Bytes.new()
+    let out_post = std.bytes.Bytes.with_capacity(sum_post)
+    let cur_term = std.bytes.Bytes.with_capacity(WORD_MAX)
+    let prev_term = std.bytes.Bytes.with_capacity(WORD_MAX)
+    let hits: Vec<MergeHit> = Vec.with_capacity<MergeHit>(m_count)
+    let out_nt: u64 = 0
+
+    while heap.len() > 0 {
+        cur_term.clear()
+        cur_term.push_bytes(cursors[heap[0]].term)
+        hits.clear()
+        loop {
+            let m = heap[0]
+            hits.push(MergeHit { seg: m, post_at: cursors[m].post_at, post_size: cursors[m].post_size, df: cursors[m].df })
+            cursors[m].post_at += cursors[m].post_size
+            let vm = views[m]
+            advance_cursor(mut cursors[m], vm.map.view_of()[vm.dict..vm.sparse])
+            if cursors[m].done {
+                let last = heap.pop() catch { std.NotFound {} => break }
+                if heap.len() == 0 { break }
+                heap[0] = last
+            }
+            sift_down(mut heap, cursors, 0)
+            if !(std.bytes.cmp(cursors[heap[0]].term, cur_term) is .Equal) { break }
+        }
+
+        let post_from = out_post.len()
+        let out_df: u64 = 0
+        let prev_doc: u64 = 0
+        let nh = hits.len()
+        for hi in 0..nh {
+            let h = hits[hi]
+            let m = h.seg
+            let vm = views[m]
+            let p = vm.map.view_of()[vm.post..vm.end]
+            if !seg_dead[m] {
+                let base = base_doc[m]
+                let pos = h.post_at
+                let x0 = varint(p, mut pos)
+                let doc0 = x0 >> 2
+                let tf_bits = x0 & 3
+                let first_doc = base + doc0
+                put_varint(mut out_post, ((first_doc - prev_doc) << 2) | tf_bits)
+                out_post.push_bytes(p[pos..h.post_at + h.post_size])
+                out_df += h.df
+                if hi + 1 < nh {
+                    let doc = doc0
+                    if tf_bits == 0 { let _ = varint(p, mut pos) }
+                    for _ in 1..h.df {
+                        let x = varint(p, mut pos)
+                        doc += x >> 2
+                        if (x & 3) == 0 { let _ = varint(p, mut pos) }
+                    }
+                    prev_doc = base + doc
+                }
+            } else {
+                let pos = h.post_at
+                let in_doc: u64 = 0
+                for _ in 0..h.df {
+                    let x = varint(p, mut pos)
+                    in_doc += x >> 2
+                    let tf: u64 = if (x & 3) > 0 { x & 3 } else { varint(p, mut pos) }
+                    let mapped = remaps[m][in_doc]
+                    if mapped == std.u32.MAX { continue }
+                    let out_doc = mapped.to_u64()
+                    put_varint(mut out_post, ((out_doc - prev_doc) << 2) | (if tf < 4 { tf } else { 0 }))
+                    if tf > 3 { put_varint(mut out_post, tf) }
+                    prev_doc = out_doc
+                    out_df += 1
+                }
+            }
+        }
+        if out_df == 0 { continue }
+
+        let shared: u64 = 0
+        if out_nt % TERMS_PER_BLOCK == 0 {
+            out_sparse.push_u32_le(out_dict.len().to_u32())
+            out_sparse.push_u32_le(post_from.to_u32())
+        } else {
+            shared = std.bytes.common_prefix_len(prev_term, cur_term)
+        }
+        out_dict.push_byte(shared.to_u8())
+        out_dict.push_byte((cur_term.len() - shared).to_u8())
+        out_dict.push_bytes(cur_term.view_of()[shared..cur_term.len()])
+        put_varint(mut out_dict, out_df)
+        put_varint(mut out_dict, out_post.len() - post_from)
+        prev_term.clear()
+        prev_term.push_bytes(cur_term)
+        out_nt += 1
+    }
+
+    // Release input mappings and file descriptors before assembling and writing the output segment.
+    let done_views = std.mem.replace(mut views, [])
+    close_views(move done_views)
+    let done_segs = std.mem.replace(mut segs, [])
+    close_segs(move done_segs)
+
+    let docs = out_store.len()
+    out_store.push_bytes(out_docs)
+    let runs = out_store.len()
+    out_store.push_bytes(out_runs)
+    let at_dict = out_store.len()
+    out_store.push_bytes(out_dict)
+    let at_sparse = out_store.len()
+    out_store.push_bytes(out_sparse)
+    let blocks = out_store.len()
+    out_store.push_bytes(out_blocks)
+    let at_post = out_store.len()
+    out_store.push_bytes(out_post)
+    for x in [docs, runs, at_dict, at_sparse, blocks, at_post] { out_store.push_u64_le(x) }
+    out_store.push_u64_le(std.hash.wyhash(out_store, 0))
+    out_store.push_u64_le(out_store.len() + 8)
+    std.sys.Fs.write_atomic("$home/$SEGMENTS/$name", out_store)?
+    .Some(Part { name: name.clone(), count: out_count, text: out_text, size: out_store.len() })
+}

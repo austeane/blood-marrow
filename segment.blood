@@ -124,7 +124,7 @@ pub fn Segment.is_whole(s: Segment) -> bool needs { std.sys.Fs } {
     ok
 }
 
-priv fn varint(d: [u8], mut at: u64) -> u64 {
+pub fn varint(d: [u8], mut at: u64) -> u64 {
     let x: u64 = 0
     let s: u64 = 0
     loop {
@@ -303,6 +303,23 @@ priv fn View.block_of(v: View, i: u64) -> u64 {
     lo
 }
 
+/// Appends `size` bytes of a packed block at `off` from `s` onto `into`, handling both open files
+/// and kept maps.
+pub fn Segment.read_packed(s: Segment, off: u64, size: u64, mut into: std.bytes.Bytes) needs { std.sys.Fs } fails { Damaged } {
+    if off > s.docs || size > s.docs - off { fail Damaged {} }
+    match s.held {
+        .Map(all) => { into.push_bytes(all.view_of()[off..off + size]) },
+        .File(fd) => {
+            let got_tot: u64 = 0
+            while got_tot < size {
+                let got = std.sys.Fs.read_at(fd, off + got_tot, size - got_tot, mut into) catch { _ => fail Damaged {} }
+                if got == 0 { fail Damaged {} }
+                got_tot += got
+            }
+        },
+    }
+}
+
 /// Makes `u` hold the block with document `i` of this segment, reading the packed block with `pread`
 /// so the text section never enters mmap RSS.
 pub fn View.unpack(v: View, s: Segment, seg: u64, i: u64, mut u: Unpacked) needs { std.sys.Fs } fails { Damaged } {
@@ -312,15 +329,8 @@ pub fn View.unpack(v: View, s: Segment, seg: u64, i: u64, mut u: Unpacked) needs
     let end = v.map.read_le(v.blocks + lo * 16 + 12, 4)
     let off = v.map.read_le(v.blocks + lo * 16, 8)
     let size = v.map.read_le(v.blocks + lo * 16 + 8, 4)
-    if off > s.docs || size > s.docs - off { fail Damaged {} }
     u.zbuf.clear()
-    match s.held {
-        .Map(all) => { u.zbuf.push_bytes(all.view_of()[off..off + size]) },
-        .File(fd) => while u.zbuf.len() < size {
-            let got = std.sys.Fs.read_at(fd, off + u.zbuf.len(), size - u.zbuf.len(), mut u.zbuf) catch { _ => fail Damaged {} }
-            if got == 0 { fail Damaged {} }
-        },
-    }
+    s.read_packed(off, size, mut u.zbuf)?
     u.raw = try { std.compress.zstd.decompress(u.zbuf, 1_000_000_000)? } catch { _ => fail Damaged {} }
     u.starts.clear()
     let at: u64 = 0
