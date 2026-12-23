@@ -68,3 +68,34 @@ test "an index that a search has open can be set aside" {
         assert h.finds("walrus")? && names_in("${h.path}/old-3/segments")?.len() == 1
     }? }
 }
+
+/// Runs `body` while nothing can be written in the folder `at`.
+@inline
+fn while_closed(at: str, body: () -> () fails E) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno, E } {
+    let raw = std.os.into_raw(std.sys.Fs.open(at, .Read)?)
+    defer std.sys.close_quiet(std.os.from_raw(raw))
+    std.os.fchmod(raw, 0o500)?
+    defer { try { std.os.fchmod(raw, 0o700)? } catch { std.os.Errno { .. } => {} } }
+    body()?
+}
+
+test "an index that can't be written is searched as it is" {
+    provide { Real } { at_home { mut h =>
+        // Windows has no such rights on a folder.
+        if std.os.windows() { return }
+        put(h.file(), said("the walrus sings"))?
+        while_closed(h.path) {
+            let why = h.refused(["walrus"])?
+            assert why.contains("cannot make the index") && why.contains("run `marrow index` once outside it")
+        }?
+        h.run(["index"])?
+        put(h.file("b"), said("the heron came", session: "b"))?
+        while_closed(h.path) {
+            let r = h.ran(["walrus"])?
+            assert r.code == 0 && r.out.contains("the walrus sings")
+            assert r.err.contains("so the newest may be missing")
+            assert h.run(["show", "a"])?.contains("the walrus sings") && h.run(["list", "--since", "1y"])?.contains("the walrus sings")
+        }?
+        assert h.finds("heron")?
+    }? }
+}

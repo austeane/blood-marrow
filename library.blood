@@ -67,6 +67,9 @@ const PARALLEL_FROM: u64 = 50_000_000
 /// Bytes to read from which it takes long enough to say so.
 const SLOW_FROM: u64 = 1_000_000_000
 const WORKERS: u64 = 6
+/// What is read is saved in this many steps, unless they get smaller than so many bytes.
+const STEPS: u64 = 12
+const STEP_MIN: u64 = 500_000_000
 
 /// The longest line read. A longer one is counted as unreadable and skipped.
 const MAX_LINE: u64 = 268_435_456
@@ -578,7 +581,8 @@ priv fn publish(mut c: Catalog, home: str) needs { std.sys.Fs } fails { std.sys.
 /// The catalog and its open segments, safe from a refresh running at the same time. `have` is the
 /// catalog a refresh just gave, used when it is still the current one.
 pub fn open_index(home: str, move have: Option<Catalog>, mut segs: Vec<Segment>) -> Catalog needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    let lock = std.sys.Fs.open("$home/opening", .ReadWriteCreate)?
+    // Where nothing may be written, the lock can still be held for reading.
+    let lock = std.sys.Fs.open("$home/opening", .ReadWriteCreate) catch { _ => std.sys.Fs.open("$home/opening", .Read)? }
     defer std.sys.close_quiet(move lock)
     std.sys.Fs.lock(lock, .Shared)?
     let c = match have {
@@ -614,13 +618,12 @@ priv fn drop_damaged(mut c: Catalog, home: str, closely: bool) -> bool needs { s
 /// Shares `work` (source, bytes to read) out, reads it, and puts the results into `c`. Returns the
 /// sources that turned out to be rewritten.
 priv fn read_all(mut c: Catalog, move work: Vec<(u64, u64)>, home: str, how: Reading, mut sum: Added) -> Vec<u64>
-    needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+    needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
     let total: u64 = 0
     for x in work { total += x.1 }
     // The largest first, each to the worker with the least so far.
     work.sort_by { x, y => if x.1 > y.1 { .Less } else if x.1 < y.1 { .Greater } else { .Equal } }
     let count: u64 = if total >= PARALLEL_FROM { WORKERS } else { 1 }
-    if total >= SLOW_FROM { std.sys.Stdio.eprintln("marrow: reading ${work.len()} transcripts; this takes a while the first time") }
     let shares: Vec<Share> = []
     let loads: Vec<u64> = Vec.filled(count, 0)
     for k in 0..count { shares.push(Share { tag: "${c.next}w$k", at: [], sources: [] }) }
@@ -644,6 +647,76 @@ priv fn read_all(mut c: Catalog, move work: Vec<(u64, u64)>, home: str, how: Rea
         sum.bad += d.sum.bad
         sum.docs += d.sum.docs
         sum.failed += d.sum.failed
+    }
+    rewritten
+}
+
+/// How a transcript stood in the catalog before this run looked at it.
+@derive(Copy)
+pub struct Before { at: u64, size: u64, mtime: i64, fault: bool }
+
+/// Saves what is read so far, so that a run that is stopped was not in vain. The transcripts in `open` are
+/// not done: they are saved as they were before, and the next run finds them changed again.
+fn save_step(mut c: Catalog, home: str, open: Vec<Before>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let now: Vec<Before> = []
+    for b in open {
+        let s = c.sources[b.at].clone()
+        now.push(Before { at: b.at, size: s.size, mtime: s.mtime, fault: s.fault })
+        c.sources[b.at].size = b.size
+        c.sources[b.at].mtime = b.mtime
+        c.sources[b.at].fault = b.fault || s.offset == 0
+    }
+    publish(mut c, home)?
+    for b in now {
+        c.sources[b.at].size = b.size
+        c.sources[b.at].mtime = b.mtime
+        c.sources[b.at].fault = b.fault
+    }
+}
+
+/// How many transcripts were found and not read yet, by a run that was stopped or that goes on now.
+pub fn Catalog.unread(c: Catalog) -> u64 {
+    let n: u64 = 0
+    for s in c.sources { if !s.dead && s.fault && s.size == 0 && s.mtime == 0 { n += 1 } }
+    n
+}
+
+/// Reads `work` in steps, the newest transcripts first, and saves after each but the last. `before` has all
+/// that this run is to read. Returns the sources that turned out to be rewritten.
+priv fn read_in_steps(mut c: Catalog, move work: Vec<(u64, u64)>, before: Map<u64, Before>, home: str, how: Reading, least: u64, mut sum: Added) -> Vec<u64>
+    needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+    let total: u64 = 0
+    for x in work { total += x.1 }
+    if total >= SLOW_FROM {
+        let tenths = total / 100_000_000
+        let all = "${work.len()} transcripts (${tenths / 10}.${tenths % 10} GB)"
+        std.sys.Stdio.eprintln("marrow: reading $all, the newest first. This can take some minutes. If it is stopped, the next command goes on from there")
+    }
+    work.sort_by { x, y => {
+        let (a, b) = (c.sources[x.0].mtime, c.sources[y.0].mtime)
+        if a > b { .Less } else if a < b { .Greater } else if x.0 < y.0 { .Less } else if x.0 > y.0 { .Greater } else { .Equal }
+    } }
+    let step = std.num.max(total / STEPS, least)
+    let live = total >= SLOW_FROM && std.sys.Stdio.is_tty(2)
+    let rewritten: Vec<u64> = []
+    let open: Map<u64, Before> = before.clone()
+    let from: u64 = 0
+    let done: u64 = 0
+    while from < work.len() {
+        let part: Vec<(u64, u64)> = []
+        let size: u64 = 0
+        while from < work.len() && size < step { part.push(work[from]); size += work[from].1; from += 1 }
+        let ats: Vec<u64> = [x.0 for x in part]
+        let again = read_all(mut c, move part, home, how, mut sum)?
+        for i in ats { if !again.contains(i) { let _ = open.remove(i) } }
+        for i in again { rewritten.push(i) }
+        done += size
+        if live { std.sys.Stdio.write_err_bytes("\rmarrow: ${done * 100 / std.num.max(total, 1u64)}% read${if from == work.len() { "\n" } else { "" }}")? }
+        if from < work.len() {
+            let left: Vec<Before> = []
+            open.for_each { _, b => left.push(b) }
+            save_step(mut c, home, left)?
+        }
     }
     rewritten
 }
@@ -674,7 +747,7 @@ pub enum Effort { Quick, Full, Fresh }
 /// Brings the index up to date with every root.
 /// The new catalog is the only thing that makes new segments count, so an interrupted run leaves the
 /// previous state in force.
-pub fn refresh(home: str, roots: Vec<Root>, named: Named, now: u64, effort: Effort, copies: Copies) -> (Added, Catalog)
+pub fn refresh(home: str, roots: Vec<Root>, named: Named, now: u64, effort: Effort, copies: Copies, least: u64 = STEP_MIN) -> (Added, Catalog)
     needs { std.sys.Fs, std.sys.Stdio, Bulk, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged } {
     std.sys.Fs.make_dir_all("$home/$SEGMENTS")?
     let c = Catalog.load(home)?
@@ -713,6 +786,7 @@ pub fn refresh(home: str, roots: Vec<Root>, named: Named, now: u64, effort: Effo
         keys.push(key)
     }
     let work: Vec<(u64, u64)> = []
+    let were: Map<u64, Before> = Map.new()
     for k in 0..seen.len() {
         if chosen.lookup(keys[k]) is .Some(j) { if j != k { continue } }
         let f = seen[k].clone()
@@ -730,6 +804,7 @@ pub fn refresh(home: str, roots: Vec<Root>, named: Named, now: u64, effort: Effo
         let had = c.sources[at].offset
         // The same length with a new date can be other text, and only reading it all would show that.
         let again = had > 0 && c.sources[at].size == f.size && c.sources[at].mtime != f.mtime && c.sources[at].path == f.path
+        were.insert(at, Before { at, size: c.sources[at].size, mtime: c.sources[at].mtime, fault: c.sources[at].fault })
         c.sources[at].path = f.path.clone()
         c.sources[at].size = f.size
         c.sources[at].mtime = f.mtime
@@ -742,7 +817,8 @@ pub fn refresh(home: str, roots: Vec<Root>, named: Named, now: u64, effort: Effo
     if work.len() == 0 && before.len() == 0 && c.next > 0 && !renamed { return (sum, c) }
     let how = Reading { named: named.clone(), copies: copies.clone(), typed: Map.new() }
     for x in work { if c.sources[x.0].agent is .Agy { how.typed = typed_in(roots, copies); break } }
-    let rewritten = read_all(mut c, move work, home, how, mut sum)?
+    // After damage, or when all is read again, the old text counts until everything new is there.
+    let rewritten = if whole { read_all(mut c, move work, home, how, mut sum)? } else { read_in_steps(mut c, move work, were, home, how, least, mut sum)? }
     for i in before { rewritten.push(i) }
     if rewritten.len() > 0 {
         // Read again from the start as a new source; the old text counts until that has worked.

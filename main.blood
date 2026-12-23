@@ -188,9 +188,13 @@ priv fn update(home: str, effort: Effort, copies: Copies) -> Option<(Added, Cata
         let got = try { std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?; true } catch { std.sys.IoError { .. } => false }
         if !got {
             if !std.sys.Fs.exists("$home/catalog")? || !(kind_at(home)? is .Own) {
-                fail Refused { why: "another run is making the index; try again when it is done" }
+                fail Refused { why: "another run has just begun to make the index; try again in a minute" }
             }
-            std.sys.Stdio.eprintln("marrow: another run is reading new transcripts, so the newest messages may be missing")
+            let c = Catalog.load(home)?
+            let left = c.unread()
+            std.sys.Stdio.eprintln(if left > 0 {
+                "marrow: another run is making the index, the newest transcripts first. $left of ${c.sources.len()} are not read yet, so older sessions may be missing"
+            } else { "marrow: another run is reading new transcripts, so the newest messages may be missing" })
             return .None
         }
     }
@@ -243,10 +247,22 @@ priv fn another(home: str, f: Foreign) -> str {
     "the index in $home was made by ${if f.newer { "a newer version of marrow. Update this one, or run" } else { "another version of marrow. Run" }} `marrow index --fresh`: it puts that index into ${f.aside} and makes a new one from the transcripts. $gone"
 }
 
-/// The catalog as it is after reading what is new, unless another run is busy with that.
+/// The catalog as it is after reading what is new. When another run is busy with that, or nothing can be
+/// written, there is none, and the index is used as it is.
 priv fn current(home: str) -> Option<Catalog>
     needs { Machine, std.os.Libc, Bulk, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged, marrow.Refused } {
-    match update(home, .Quick, Copies {})? { .Some(r) => .Some(r.1), .None => .None }
+    try { return match update(home, .Quick, Copies {})? { .Some(r) => .Some(r.1), .None => .None } } catch {
+        std.sys.IoError { kind, path } => {
+            if !path.starts_with(home) { fail std.sys.IoError { kind, path } }
+            let why = "${kind.message()}: $path"
+            if !(std.sys.Fs.exists("$home/catalog") ?? false) || !(kind_at(home)? is .Own) {
+                fail Refused { why: "cannot make the index ($why). If this runs in a sandbox, run `marrow index` once outside it, or let it write in $home" }
+            }
+            std.sys.Stdio.eprintln("marrow: cannot write in $home (${kind.message()}), so the newest messages may be missing. Outside a sandbox they are included")
+            return .None
+        },
+        _ => ?
+    }
 }
 
 /// What the person named in `$MARROW_HOME/ignore` and `$MARROW_HOME/programs`. This command's own
@@ -1207,7 +1223,7 @@ priv fn answer(args: Vec<str>)
 pub fn run(args: Vec<str>) -> u8 needs { Machine, std.os.Libc, Bulk, std.tasks.Tasks } {
     try { answer(args)?; 0u8 } catch {
         marrow.Refused { why } => { std.sys.Stdio.eprintln("marrow: $why"); 1u8 },
-        std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("marrow: cannot read or write $path"); 1u8 },
+        std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("marrow: ${kind.message()}: $path"); 1u8 },
         std.Malformed { .. } => { std.sys.Stdio.eprintln("marrow: a stored file is damaged; run marrow index --fresh"); 2u8 },
         cli.Usage { message, usage, code, kind } => cli.report(cli.Usage { message, usage, code, kind }),
         Damaged {} => { std.sys.Stdio.eprintln("marrow: a stored text is damaged; run marrow index --fresh"); 2u8 },

@@ -607,3 +607,48 @@ test "a second folder by way of a link is the same one" {
         }
     }? }
 }
+
+/// Reads what is new in steps of one transcript each.
+fn Home.step(h: Home) -> Catalog needs { Outside, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Damaged } {
+    let named = Named { ignore: ["marrow"], programs: [] }
+    refresh(h.path, [Root { account: "me", agent: .Claude, path: std.path.parent(h.src) ?? "" }], named, seconds_now(), .Quick, Copies {}, 1)?.1
+}
+
+test "reading in steps gives the same as reading at once" {
+    provide { Real } { at_home { mut h =>
+        for (name, text) in [("a", "the walrus sings"), ("b", "the heron came"), ("c", "the badger digs")] { put(h.file(name), said(text, session: name.clone()))? }
+        let c = h.step()?
+        assert c.unread() == 0 && c.sources.len() == 3
+        assert h.segments()?.len() == 3
+        for word in ["walrus", "heron", "badger"] { assert h.hits([word.clone()])?.len() == 1 }
+        add(h.file("a"), said("and an otter", session: "a"))?
+        assert h.step()?.unread() == 0
+        assert h.hits(["otter"])?.len() == 1 && h.hits(["walrus"])?.len() == 1
+    }? }
+}
+
+test "what was read before a run was stopped counts, and the next one reads the rest" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("a"), said("the walrus sings", session: "a"))?
+        put(h.file("b"), said("the heron came", session: "b"))?
+        let c = h.step()?
+        // The catalog as it stands after a first step that read only one of them, and a new one found too.
+        let b: u64 = if c.sources[0].session == "b" { 0 } else { 1 }
+        c.sources[b] = Source { path: c.sources[b].path.clone(), account: "me", size: c.sources[b].size, mtime: c.sources[b].mtime }
+        c.parts = [p.clone() for p in c.parts if p.name != c.parts[b].name]
+        save_step(mut c, h.path, [Before { at: b, size: 0, mtime: 0, fault: false }])?
+        let saved = Catalog.load(h.path)?
+        assert saved.unread() == 1 && saved.sources[b].fault && saved.sources[1 - b].said == 1
+        assert h.locked_out(["walrus"])?.err.contains("1 of 2 are not read yet")
+        assert h.finds("walrus")? && h.finds("heron")?
+        assert Catalog.load(h.path)?.unread() == 0
+    }? }
+}
+
+/// What a run gives while another one is reading transcripts.
+fn Home.locked_out(h: Home, args: Vec<str>) -> Ran needs { Outside } fails { std.sys.IoError, std.Malformed } {
+    let lock = std.sys.Fs.open("${h.path}/lock", .ReadWriteCreate)?
+    defer std.sys.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .Exclusive)?
+    h.ran(args)?
+}
