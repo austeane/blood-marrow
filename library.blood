@@ -515,6 +515,8 @@ priv fn read_share(s: Share, home: str, how: Reading) -> Done needs { std.sys.Fs
 /// Upper bounds of the text in segments that are folded together, once eight are of a kind. A search
 /// folds the first three kinds, about a second's work at most; `marrow index` also does the last.
 const KINDS: Vec<u64> = [65_536, 524_288, 4_194_304, 33_554_432]
+/// The most text that one search folds, so that a short time limit can't stop the same work again and again.
+const FOLD_MOST: u64 = 33_554_432
 
 priv fn kind_of(text: u64) -> u64 {
     for k in 0..KINDS.len() { if text < KINDS[k] { return k } }
@@ -543,9 +545,11 @@ priv fn fold(mut c: Catalog, home: str, again: bool, replaced: bool) needs { std
     let any_dead = (replaced || again) && dead.contains(true)
     let kept: Vec<Part> = []
     let old: Vec<str> = []
+    let size: u64 = 0
     for p in c.parts {
         let k = kind_of(p.text)
-        let take = kinds[k] >= 8 && (k < 3 || (k == 3 && again))
+        let take = kinds[k] >= 8 && (k < 3 || (k == 3 && again)) && (again || size + p.text <= FOLD_MOST)
+        if take { size += p.text }
         if any_dead {
             let s = Segment.open("$home/$SEGMENTS/${p.name}")?
             defer Segment.close(move s)
@@ -749,7 +753,8 @@ priv fn read_in_steps(mut c: Catalog, move work: Vec<(u64, u64)>, before: Map<u6
         for i in again { rewritten.push(i) }
         done += size
         if live { std.sys.Stdio.write_err_bytes("\rmarrow: ${done * 100 / std.num.max(total, 1u64)}% read${if from == work.len() { "\n" } else { "" }}")? }
-        if from < work.len() {
+        // The last step is saved with the rest, unless rewritten transcripts are still to be read again.
+        if from < work.len() || (open.len() > 0 && total >= least) {
             let left: Vec<Before> = []
             open.for_each { _, b => left.push(b) }
             save_step(mut c, home, left)?
@@ -854,6 +859,8 @@ pub fn refresh(home: str, roots: Vec<Root>, named: Named, now: u64, effort: Effo
     if work.len() == 0 && before.len() == 0 && c.next > 0 && !renamed { return (sum, c) }
     let how = Reading { named: named.clone(), copies: copies.clone(), typed: Map.new() }
     for x in work { if c.sources[x.0].agent is .Agy { how.typed = typed_in(roots, copies); break } }
+    let total: u64 = 0
+    for x in work { total += x.1 }
     // After damage, or when all is read again, the old text counts until everything new is there.
     let rewritten = if whole { read_all(mut c, move work, home, how, mut sum)? } else { read_in_steps(mut c, move work, were, home, how, least, mut sum)? }
     for i in before { rewritten.push(i) }
@@ -874,7 +881,8 @@ pub fn refresh(home: str, roots: Vec<Root>, named: Named, now: u64, effort: Effo
             if failed { c.sources[rewritten[k]].fault = true }
         }
     }
-    fold(mut c, home, !(effort is .Quick), rewritten.len() > 0)?
+    // After reading much, a search saves that at once and leaves the folding to a later one.
+    if !(effort is .Quick) || whole || total < least || rewritten.len() > 0 { fold(mut c, home, !(effort is .Quick), rewritten.len() > 0)? }
     c.checked = now
     publish(mut c, home)?
     (sum, c)

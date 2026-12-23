@@ -627,6 +627,28 @@ test "reading in steps gives the same as reading at once" {
     }? }
 }
 
+test "a run that reads much leaves the folding to a later one" {
+    provide { Real } { at_home { mut h =>
+        for n in 0..9 { put(h.file("f$n"), said("the walrus sings $n", session: "f$n"))? }
+        assert h.step()?.parts.len() == 9
+        assert Catalog.load(h.path)?.unread() == 0
+        put(h.file("g"), said("the heron came", session: "g"))?
+        assert h.finds("heron")? && Catalog.load(h.path)?.parts.len() == 1
+        assert h.hits(["walrus", "--limit", "20"])?.len() == 9
+    }? }
+}
+
+test "a rewritten transcript is read again after reading in steps" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("a"), "${said("the walrus sings", session: "a")}${said("and the seal", session: "a")}")?
+        h.step()?
+        put(h.file("a"), "${said("now the otter dives", session: "a")}${said("and the crab walks off", session: "a")}${said("with a shell", session: "a")}")?
+        put(h.file("b"), said("the heron came", session: "b"))?
+        assert h.step()?.unread() == 0
+        assert h.finds("otter")? && h.finds("heron")? && !h.finds("walrus")?
+    }? }
+}
+
 test "what was read before a run was stopped counts, and the next one reads the rest" {
     // Parts are written newest first and transcripts are found in the order of their folder, which is another one on each system.
     for names in [["a", "b"], ["b", "a"]] {
