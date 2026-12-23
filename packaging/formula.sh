@@ -6,7 +6,7 @@ sum() { grep " marrow-$version-$1.tar.gz\$" "$sums" | cut -d' ' -f1 | grep -E '^
 mac=$(sum macos-arm64) x64=$(sum linux-x86_64) arm=$(sum linux-arm64)
 at=https://github.com/$repo/releases/download/v$version/marrow-$version
 cat <<EOF
-class Marrow < Formula
+class BloodMarrow < Formula
   desc "Search your past coding-agent sessions, made for agents to use"
   homepage "https://github.com/$repo"
   version "$version"

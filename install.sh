@@ -3,7 +3,7 @@
 #   sh install.sh [--version 0.1.0] [--bin DIR] [--no-skill]
 # Nothing needs root, and no shell settings are changed.
 set -eu
-repo=${MARROW_REPO:-austeane/marrow}
+repo=${MARROW_REPO:-austeane/blood-marrow}
 version='' bin=$HOME/.local/bin skill=yes
 
 say() { printf '%s\n' "$*"; }
@@ -19,6 +19,12 @@ while [ $# -gt 0 ]; do
     *) die "unknown option $1" ;;
   esac
 done
+
+# Other tools are called marrow too. Only an earlier version of this one is replaced.
+ours() { "$1" --help 2> /dev/null < /dev/null | grep -q '^Finds past sessions'; }
+if [ -e "$bin/marrow" ] && ! ours "$bin/marrow"; then
+  die "$bin/marrow is a different program. Nothing was changed. Choose another folder with --bin DIR"
+fi
 
 case "$(uname -sm)" in
   'Darwin arm64') name=macos-arm64 ;;
@@ -66,5 +72,7 @@ if [ "$skill" = yes ]; then
   if [ -d "${CODEX_HOME:-$HOME/.codex}" ]; then put_skill "$HOME/.agents/skills"; fi
 fi
 
+first=$(command -v marrow || true)
+if [ -n "$first" ] && [ "$first" != "$bin/marrow" ] && ! ours "$first"; then say "a different marrow comes first on your PATH: $first"; fi
 case ":$PATH:" in *":$bin:"*) ;; *) say "add $bin to your PATH to run it as: marrow" ;; esac
 say 'try: marrow list'

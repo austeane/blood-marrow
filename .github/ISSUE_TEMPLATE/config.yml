@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
   - name: Security problem
-    url: https://github.com/austeane/marrow/security/advisories/new
+    url: https://github.com/austeane/blood-marrow/security/advisories/new
     about: Please report these in private.

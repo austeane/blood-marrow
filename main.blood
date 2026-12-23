@@ -277,8 +277,10 @@ const SNIP_RATIO: f64 = 0.55
 const FIND_BUDGET: u64 = 2500
 const QUOTE_BUDGET: u64 = 2400
 const NORM_FULL: f64 = 0.35
-/// Max bytes per passage: primary agent prose, runner-up prose, user text, other, closing.
+/// Max bytes per passage: primary agent prose, secondary/third/runner-up prose, user text, other, closing.
 const PROSE: u64 = 1200
+const SECOND_PROSE: u64 = 1000
+const THIRD_PROSE: u64 = 500
 const RUNNER_PROSE: u64 = 650
 const USER_PROSE: u64 = 750
 const OTHER: u64 = 300
@@ -378,12 +380,17 @@ priv fn find(home: str, move have: Option<Catalog>, f: Find)
 @derive(Copy)
 struct Slot { prio: f64, sess: u64, order: u64, seg: u64, doc: u64, width: u64, hit_here: bool }
 
-/// Max bytes for a matched passage of role `r`, depending on whether it is in session 0.
-priv fn slot_width(r: u8, top_sess: bool, primary: bool) -> u64 {
-    if r == 'a' { if top_sess { PROSE } else { RUNNER_PROSE } }
-    else if r == 'm' { if top_sess { USER_PROSE } else { 550 } }
-    else if primary { OTHER } else { 250 }
+/// Max bytes for a matched passage of role `r`: tier 0 = primary top, 1 = secondary top, 2 = extra top, 3 = runner-up.
+priv fn slot_width(r: u8, tier: u64) -> u64 {
+    if r == 'a' {
+        if tier == 0 { PROSE } else if tier == 1 { SECOND_PROSE } else if tier == 2 { THIRD_PROSE } else { RUNNER_PROSE }
+    } else if r == 'm' {
+        if tier == 0 { USER_PROSE } else if tier == 2 { 450 } else { 550 }
+    } else if tier == 0 || tier == 3 { OTHER } else { 250 }
 }
+
+/// Display priority multiplier by role: agent answers and user messages outrank tool noise in secondary slots.
+priv fn display_role(r: u8) -> f64 { if r == 'a' || r == 'm' { 1.0 } else { 0.60 } }
 
 /// Shows all matches inside a single `--session` search.
 priv fn show_within(c: Catalog, segs: Vec<Segment>, found: Vec<Found>, q: Query, mut u: Unpacked, mut out: std.bytes.Bytes)
@@ -401,7 +408,7 @@ priv fn show_within(c: Catalog, segs: Vec<Segment>, found: Vec<Found>, q: Query,
             used.push((p.seg, p.doc))
             segs[p.seg].unpack(p.seg, p.doc, mut u)?
             let role = segs[p.seg].doc(p.doc).role
-            let text = passage(u.text(p.doc), q, slot_width(role, n == 0, true))
+            let text = passage(u.text(p.doc), q, slot_width(role, if n == 0 { 0 } else { 3 }))
             line_of(c, segs, p.seg, p.doc, hit.twin, lead_id, multi, mut out)
             out.push_str(text)
             out.push_byte('\n')
@@ -426,21 +433,35 @@ priv fn show_budgeted(c: Catalog, segs: Vec<Segment>, found: Vec<Found>, q: Quer
         if k > 0 && sr < SNIP_RATIO { continue }
         let m0 = hit.matches[0].clone()
         let p0 = m0.picks[0]
-        slots.push(Slot { prio: sr, sess: k, order: 0, seg: p0.seg, doc: p0.doc, width: slot_width(segs[p0.seg].doc(p0.doc).role, k == 0, true), hit_here: true })
+        let p0_role = segs[p0.seg].doc(p0.doc).role
+        slots.push(Slot { prio: sr, sess: k, order: 0, seg: p0.seg, doc: p0.doc, width: slot_width(p0_role, if k == 0 { 0 } else { 3 }), hit_here: true })
         if k == 0 || sr >= 0.85 {
-            if m0.picks.len() > 1 {
-                let p1 = m0.picks[1]
-                let pr = if p0.score > 0.0 { p1.score / p0.score } else { 0.5 }
-                slots.push(Slot { prio: sr * 0.60 * (0.4 + 0.6 * pr), sess: k, order: 1, seg: p1.seg, doc: p1.doc, width: slot_width(segs[p1.seg].doc(p1.doc).role, k == 0, false), hit_here: true })
+            let sec_base = if k == 0 { 0.78 } else { sr * 0.55 }
+            for pi in 1..m0.picks.len() {
+                if k > 0 && pi > 1 { break }
+                let px = m0.picks[pi]
+                let pr = if p0.score > 0.0 { px.score / p0.score } else { 0.5 }
+                if pi >= 2 && pr < 0.50 { continue }
+                let r = segs[px.seg].doc(px.doc).role
+                let step = if pi == 1 { 1.0 } else { 0.80 }
+                let tier: u64 = if k > 0 { 3 } else if pi == 1 { 1 } else { 2 }
+                slots.push(Slot { prio: sec_base * step * (0.4 + 0.6 * pr) * display_role(r), sess: k, order: pi, seg: px.seg, doc: px.doc, width: slot_width(r, tier), hit_here: true })
             }
             if closing(segs, m0, q.until) is .Some(cp) {
-                slots.push(Slot { prio: sr * 0.30, sess: k, order: 2, seg: cp.0, doc: cp.1, width: CLOSE, hit_here: false })
+                slots.push(Slot { prio: sr * 0.30, sess: k, order: 10, seg: cp.0, doc: cp.1, width: CLOSE, hit_here: false })
             }
             if hit.matches.len() > 1 {
                 let m1 = hit.matches[1].clone()
-                let mp = m1.picks[0]
                 let mr = if m0.score > 0.0 { m1.score / m0.score } else { 0.5 }
-                slots.push(Slot { prio: sr * 0.60 * (0.4 + 0.6 * mr), sess: k, order: 3, seg: mp.seg, doc: mp.doc, width: slot_width(segs[mp.seg].doc(mp.doc).role, k == 0, false), hit_here: true })
+                for pi in 0..std.num.min(if k == 0 { 2u64 } else { 1u64 }, m1.picks.len()) {
+                    let mp = m1.picks[pi]
+                    let pr = if m1.picks[0].score > 0.0 { mp.score / m1.picks[0].score } else { 0.5 }
+                    if pi >= 1 && mr * pr < 0.50 { continue }
+                    let r = segs[mp.seg].doc(mp.doc).role
+                    let step = if pi == 0 { 1.0 } else { 0.75 }
+                    let tier: u64 = if k > 0 { 3 } else if pi == 0 { 1 } else { 2 }
+                    slots.push(Slot { prio: sec_base * step * (0.4 + 0.6 * mr * pr) * display_role(r), sess: k, order: 20 + pi, seg: mp.seg, doc: mp.doc, width: slot_width(r, tier), hit_here: true })
+                }
             }
         }
     }

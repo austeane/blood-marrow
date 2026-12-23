@@ -22,18 +22,20 @@ $ marrow webhook retry policy payment failed backoff decided
 On a Mac with Apple silicon (macOS 15 or later) or on Linux (x86-64 or arm64):
 
 ```bash
-brew install austeane/tap/marrow
+brew install austeane/tap/blood-marrow
 ```
 
 or, without Homebrew:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/austeane/marrow/main/install.sh
+curl -fsSLO https://raw.githubusercontent.com/austeane/blood-marrow/main/install.sh
 less install.sh      # have a look first
 sh install.sh
 ```
 
 The script checks the download against its checksum, puts one program into `~/.local/bin`, and adds the skill for the agents it finds. There is no Windows version yet, and none for Macs with an Intel processor.
+
+The package is called `blood-marrow` because other tools are called Marrow too; the command is `marrow`. If you already have a different `marrow`, the script stops and changes nothing. `sh install.sh --bin DIR` puts this one somewhere else.
 
 To check that it works, run `marrow list`. It shows your sessions of the last seven days. The first run reads all your transcripts, which can take a minute or more when there are many. After that, each command reads only what is new.
 
@@ -41,7 +43,7 @@ To check that it works, run `marrow list`. It shows your sessions of the last se
 
 An agent uses Marrow by itself once it has the skill, a short text file that says when and how to search. `install.sh` adds it for you. To add it by hand:
 
-- **Claude Code:** `/plugin marketplace add austeane/marrow`, then `/plugin install marrow@marrow`. Or copy `skills/marrow` into `~/.claude/skills`.
+- **Claude Code:** `/plugin marketplace add austeane/blood-marrow`, then `/plugin install blood-marrow@blood-marrow`. Or copy `skills/marrow` into `~/.claude/skills`.
 - **Codex:** copy `skills/marrow` into `~/.agents/skills`.
 - **Any other agent that can run commands:** tell it, for example in `AGENTS.md`, "To look up earlier sessions, run `marrow help`."
 
