@@ -25,7 +25,7 @@ marrow docker volumes prune disk full --commands             # only commands and
 marrow disk cleanup docker volumes --session this            # only inside this session
 ```
 
-**Write 6 to 12 words, not 2 or 3.** Name the thing, add other names it may have gone by, and say what happened to it. Every word that fits helps and one that doesn't costs little, since a session need not hold them all. On 170 test questions, ten words put the right session first 163 times and five words 143 times.
+**Write 6 to 12 words, not 2 or 3.** Name the thing, add other names it may have gone by, and say what happened to it. Every word that fits helps and one that doesn't costs little, since a session need not hold them all. On 170 test questions, ten words put the right session first 161 times and five words 143 times.
 
 - Quoted text must appear exactly, so use quotes only for text you know, such as an error message: `marrow redis "connection refused"`. Don't quote ordinary phrases. Quotes around the whole search do nothing.
 - Names such as `docker-compose` or `build.zig` rank higher when they appear whole. They need no quotes.
