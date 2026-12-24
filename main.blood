@@ -1049,7 +1049,7 @@ priv fn show_line(segs: Vec<Segment>, mut cache: ViewCache, all: Vec<(u64, u64, 
     let lo = first - std.num.min(first, around)
     let hi = end + std.num.min(all.len() - end, around)
     let d_mid = all[mid].2
-    let (ask_k, ans_k): (u64, u64) = (u64.MAX, u64.MAX)
+    let ask_k = u64.MAX
     if around > 0 && lo > 0 && !(for k in lo..(mid + 1) { if is_request(all[k].2.role) { break true } } else { false }) {
         let k = lo
         while k > (if lo > 20 { lo - 20 } else { 0 }) {
@@ -1059,33 +1059,40 @@ priv fn show_line(segs: Vec<Segment>, mut cache: ViewCache, all: Vec<(u64, u64, 
             if is_request(e.role) { ask_k = k; break }
         }
     }
-    if around > 0 && hi < all.len() {
-        let last_r = all[hi - 1].2.role
-        if is_tool(last_r) || !(for k in (mid + 1)..hi { if all[k].2.role == 'a' { break true } } else { false }) {
-            for k in hi..std.num.min(all.len(), hi + 20) {
-                let e = all[k].2
-                if is_request(e.role) { break }
-                if e.role == 'a' && e.len >= 12 { ans_k = k; break }
-            }
-        }
-    }
     let (near_l, near_r): (u64, u64) = (u64.MAX, u64.MAX)
     let kl = mid
     while kl > lo { kl -= 1; let r = all[kl].2.role; if r == 'a' || r == 'm' || r == 'b' { near_l = kl; break } }
     for kr in (mid + 1)..hi { let r = all[kr].2.role; if r == 'a' || r == 'm' || r == 'b' { near_r = kr; break } }
     if ask_k < all.len() {
         put_show_entry(segs, mut cache, all[ask_k], false, true, focus, mut u, mut out)?
-        if ask_k + 1 < lo { out.push_str("[... ${lo - ask_k - 1} tool steps]\n\n") }
+        put_gap(all, ask_k + 1, lo, mut out)
     }
     for k in lo..hi {
         let d = all[k].2
         let dist = if k >= mid { k - mid } else { mid - k }
         put_show_entry(segs, mut cache, all[k], d.line == line, dist <= 2 || k == near_l || k == near_r || d.began == d_mid.began, focus, mut u, mut out)?
     }
-    if ans_k < all.len() {
-        if ans_k > hi { out.push_str("[... ${ans_k - hi} tool steps]\n\n") }
-        put_show_entry(segs, mut cache, all[ans_k], false, true, focus, mut u, mut out)?
+    if around == 0 || hi == all.len() { return }
+    if !is_tool(all[hi - 1].2.role) && (for k in (mid + 1)..hi { if all[k].2.role == 'a' { break true } } else { false }) { return }
+    // A short answer can stand alone or precede an explanation.
+    let next = hi
+    for k in hi..std.num.min(all.len(), hi + 20) {
+        let e = all[k].2
+        if is_request(e.role) { break }
+        if e.role != 'a' { continue }
+        put_gap(all, next, k, mut out)
+        put_show_entry(segs, mut cache, all[k], false, true, focus, mut u, mut out)?
+        if e.len >= 12 { break }
+        next = k + 1
     }
+}
+
+priv fn put_gap(all: Vec<(u64, u64, Doc)>, start: u64, end: u64, mut out: std.bytes.Bytes) {
+    if start >= end { return }
+    let n = end - start
+    let what = for k in start..end { if !is_tool(all[k].2.role) { break "skipped" } }
+        else { if n == 1 { "tool step" } else { "tool steps" } }
+    out.push_str("[... $n $what]\n\n")
 }
 
 /// A brief can start another request within the same search stretch.

@@ -555,3 +555,48 @@ test "a focused outline still pairs a request with its reply across tool calls" 
         assert blocks[0].contains("4 agent: The lid is open.")
     }? }
 }
+
+test "show keeps a short reply past the tool steps and stops before a different request" {
+    provide { Real } { at_home { mut h =>
+        let work = "${said("Was the copper box sent?")}${called("1", "inspect")}${gave("1", "pending")}"
+        put(h.file(), "${work}${called("2", "inspect")}${gave("2", "refused")}${said("No.", role: "assistant")}")?
+        let one = h.run(["show", "a", "2", "--around", "1"])?
+        assert one.contains("6 agent: No.") && one.contains("2 tool steps")
+        add(h.file(), "${said("And the silver one?")}${said("That one was sent.", role: "assistant")}")?
+        let more = h.run(["show", "a", "2", "--around", "1"])?
+        assert more.contains("6 agent: No.") && !more.contains("That one was sent.")
+        assert !h.run(["show", "a", "2", "--around", "0"])?.contains("6 agent:")
+    }? }
+}
+
+test "show keeps a short answer and the explanation that follows it" {
+    provide { Real } { at_home { mut h =>
+        let work = "${said("Was the parcel sent?")}${called("1", "inspect")}${gave("1", "pending")}"
+        let answer = "${said("No.", role: "assistant")}${said("It still needs a new label.", role: "assistant")}"
+        put(h.file(), "$work$answer")?
+        let out = h.run(["show", "a", "2", "--around", "1"])?
+        assert out.contains("4 agent: No.") && out.contains("5 agent: It still needs a new label.")
+        assert !out.contains("tool steps")
+    }? }
+}
+
+test "the gap before the selected line does not label an agent message as a tool step" {
+    provide { Real } { at_home { mut h =>
+        let work = "${said("check both boxes")}${said("I checked the copper one first.", role: "assistant")}"
+        put(h.file(), "${work}${called("1", "check silver")}${gave("1", "open")}${said("The silver box is open.", role: "assistant")}")?
+        let out = h.run(["show", "a", "5", "--around", "1"])?
+        assert out.contains("1 you:") && out.contains("5 agent:") && out.contains("2 skipped") && !out.contains("2 tool steps")
+    }? }
+}
+
+test "short replies do not extend the twenty-entry look ahead" {
+    provide { Real } { at_home { mut h =>
+        let work = "${said("check the cabinet")}${called("1", "inspect")}${gave("1", "pending")}"
+        for k in 0..9 { work.push("${called("next$k", "check")}${gave("next$k", "waiting")}") }
+        work.push("${said("Wait.", role: "assistant")}${said("No.", role: "assistant")}${said("Beyond the boundary.", role: "assistant")}")
+        put(h.file(), work)?
+        let out = h.run(["show", "a", "2", "--around", "1"])?
+        assert out.contains("18 tool steps") && out.contains("22 agent: Wait.") && out.contains("23 agent: No.")
+        assert !out.contains("Beyond the boundary.")
+    }? }
+}
