@@ -1,0 +1,168 @@
+/// Abbreviations from the result page are also input to show, raw and --session.
+namespace marrow
+
+test "the short id of a session cannot silently open a helper with the same suffix" {
+    provide { Real } { at_home { mut h =>
+        let session = "a0010101-aaaa-4000-8000-000000000001"
+        let helper = "abcdef11a0010101"
+        put(h.file(session), said("send the blue flowers", session: session.clone()))?
+        put(h.file("agent-$helper"), from_sub("order green ribbons", session, helper))?
+        assert h.run(["show", session.clone(), "1"])?.contains("1 you: send the blue flowers")
+        assert h.run(["show", helper.clone(), "1"])?.contains("1 brief: order green ribbons")
+        let main = h.hits(["flowers"])?
+        assert main.len() == 1 && main[0].id == "a0010101"
+        for cmd in ["show", "raw"] {
+            let attempt = h.ran([cmd.clone(), main[0].id.clone(), "1"])?
+            std.test.assert_msg(attempt.code == 1 && !attempt.out.contains("green ribbons"), attempt.out)
+            assert attempt.err.contains(session) && attempt.err.contains(helper)
+        }
+        let why = h.refused(["flowers", "--session", main[0].id.clone()])?
+        assert why.contains(session) && why.contains(helper)
+    }? }
+}
+
+test "an alternate session must not take a helper's printed line" {
+    provide { Real } { at_home { mut h =>
+        let session = "a0010101-aaaa-4000-8000-000000000001"
+        let helper = "abcdef11b0020202"
+        let other = "b0020202-bbbb-4000-8000-000000000002"
+        put(h.file(session), said("send blue flowers", session: session.clone()))?
+        put(h.file(other), said("sell yellow paper", session: other.clone()))?
+        put(h.file("agent-$helper"), from_sub("order green ribbons", session, helper))?
+        let results = h.run(["ribbons"])?
+        assert results.contains("b0020202 1 brief: order green ribbons")
+        for cmd in ["raw", "show"] {
+            let attempt = h.ran([cmd.clone(), "b0020202", "1"])?
+            std.test.assert_msg(attempt.code == 1 && !attempt.out.contains("yellow paper"), attempt.out)
+            assert attempt.err.contains(other) && attempt.err.contains(helper)
+            assert h.run([cmd.clone(), other.clone(), "1"])?.contains("yellow paper")
+            assert h.run([cmd.clone(), helper.clone(), "1"])?.contains("green ribbons")
+        }
+        assert h.refused(["ribbons", "--session", "b0020202"])?.contains(helper)
+        assert h.run(["ribbons", "--session", helper.clone()])?.contains("green ribbons")
+        assert h.run(["show", "a0010101/b0020202", "1"])?.contains("1 brief: order green ribbons")
+        assert h.run(["raw", "b0020202/b0020202", "1"])?.contains("yellow paper")
+    }? }
+}
+
+test "two helpers that end alike give a choice instead of the last file" {
+    provide { Real } { at_home { mut h =>
+        let session = "a0010101-aaaa-4000-8000-000000000001"
+        let first = "11111111c0030303"
+        let last = "22222222c0030303"
+        put(h.file(session), said("sort the goods", session: session.clone()))?
+        put(h.file("agent-$first"), from_sub("sort shoes", session, first))?
+        put(h.file("agent-$last"), from_sub("sort coats", session, last))?
+        let why = h.refused(["show", "c0030303", "1"])?
+        assert why.contains(first) && why.contains(last)
+        assert h.run(["show", first.clone(), "1"])?.contains("1 brief: sort shoes")
+        assert h.run(["show", last.clone(), "1"])?.contains("1 brief: sort coats")
+        assert h.run(["show", "a0010101", "1"])?.contains("1 you: sort the goods")
+    }? }
+}
+
+test "two continuation files with the same prefix remain individually accessible" {
+    provide { Real } { at_home { mut h =>
+        let session = "a0010101-aaaa-4000-8000-000000000001"
+        let first = "f0060606-bbbb-4000-8000-000000000002"
+        let last = "f0060606-cccc-4000-8000-000000000003"
+        put(h.file(session), said("first request", session: session.clone()))?
+        put(h.file(first), said("second request", session: session.clone()))?
+        put(h.file(last), said("third request", session: session.clone()))?
+        let why = h.refused(["show", "f0060606", "1"])?
+        assert why.contains(first) && why.contains(last)
+        assert h.run(["show", first.clone(), "1"])?.contains("1 you: second request")
+        assert h.run(["show", last.clone(), "1"])?.contains("1 you: third request")
+    }? }
+}
+
+test "a session and a continuation with different full names cannot trade lines" {
+    provide { Real } { at_home { mut h =>
+        let session = "a0010101-aaaa-4000-8000-000000000001"
+        let part = "a0010101-bbbb-4000-8000-000000000002"
+        put(h.file(session), said("choose blue paper", session: session.clone()))?
+        put(h.file(part), said("choose red paper", session: session.clone()))?
+        let page = h.run(["red"])?
+        assert page.contains("1. a0010101 ") && page.contains("\n  1 you: choose red paper")
+        let why = h.refused(["show", "a0010101", "1"])?
+        assert why.contains(session) && why.contains(part)
+        assert h.run(["show", session.clone(), "1"])?.contains("1 you: choose blue paper")
+        assert h.run(["show", part.clone(), "1"])?.contains("1 you: choose red paper")
+    }? }
+}
+
+test "an unrelated session does not mask a continuation with the same prefix" {
+    provide { Real } { at_home { mut h =>
+        let session = "a0010101-aaaa-4000-8000-000000000001"
+        let part = "b0020202-bbbb-4000-8000-000000000002"
+        let other = "b0020202-cccc-4000-8000-000000000003"
+        put(h.file(session), said("choose blue paper", session: session.clone()))?
+        put(h.file(part), said("choose red paper", session: session.clone()))?
+        put(h.file(other), said("choose green paper", session: other.clone()))?
+        assert h.run(["red"])?.contains("b0020202 1 you: choose red paper")
+        let why = h.refused(["raw", "b0020202", "1"])?
+        assert why.contains(other) && why.contains(part)
+        assert h.run(["raw", other.clone(), "1"])?.contains("choose green paper")
+        assert h.run(["raw", part.clone(), "1"])?.contains("choose red paper")
+    }? }
+}
+
+test "all three overlapping helper names can be copied from the refusal" {
+    provide { Real } { at_home { mut h =>
+        let other = "${h.path}/other/-tmp-demo"
+        std.sys.Fs.make_dir_all(other)?
+        h.roots([("me", "claude", std.path.parent(h.src)?), ("work", "claude", std.path.parent(other)?)])?
+        let session = "d0040404-aaaa-4000-8000-000000000004"
+        let first = "11111111c0030303"
+        let last = "22222222c0030303"
+        put(h.file("agent-$first"), from_sub("blue ribbon", session, first))?
+        put(h.file("agent-$last"), from_sub("red ribbon", session, last))?
+        put("$other/agent-$first.jsonl", from_sub("green ribbon", session, first))?
+        let why = h.refused(["show", "c0030303", "1"])?
+        for (id, text) in [("me/$session/$first", "blue"), ("me/$session/$last", "red"), ("work/$session/$first", "green")] {
+            std.test.assert_msg(why.contains(id), why)
+            assert h.run(["show", id.clone(), "1"])?.contains("1 brief: $text ribbon")
+            assert h.run(["raw", id.clone(), "1"])?.contains("$text ribbon")
+        }
+    }? }
+}
+
+test "a session name alone does not select between several surviving helpers" {
+    provide { Real } { at_home { mut h =>
+        let session = "a0010101-aaaa-4000-8000-000000000001"
+        let first = "11111111b0020202"
+        let last = "22222222c0030303"
+        put(h.file("agent-$first"), from_sub("sort shoes", session, first))?
+        put(h.file("agent-$last"), from_sub("sort coats", session, last))?
+        let why = h.refused(["show", session.clone(), "1"])?
+        assert why.contains(first) && why.contains(last)
+        assert h.run(["show", "b0020202", "1"])?.contains("1 brief: sort shoes")
+        assert h.run(["show", "c0030303", "1"])?.contains("1 brief: sort coats")
+    }? }
+}
+
+test "the unnamed account has a usable address in a choice" {
+    provide { Real } { at_home { mut h =>
+        let other = "${h.path}/other/-tmp-demo"
+        std.sys.Fs.make_dir_all(other)?
+        h.roots([("", "claude", std.path.parent(h.src)?), ("work", "claude", std.path.parent(other)?)])?
+        put(h.file(), said("green ribbon", session: "sharedid"))?
+        put("$other/a.jsonl", said("blue ribbon", session: "sharedid"))?
+        let why = h.refused(["show", "sharedid", "1"])?
+        assert why.contains("\n  /sharedid  green ribbon") && why.contains("\n  work/sharedid  blue ribbon")
+        assert h.run(["raw", "/sharedid", "1"])?.contains("green ribbon")
+        assert h.run(["raw", "work/sharedid", "1"])?.contains("blue ribbon")
+    }? }
+}
+
+test "two files with the same full helper name are still a refusal" {
+    provide { Real } { at_home { mut h =>
+        let session = "a0010101-aaaa-4000-8000-000000000001"
+        let helper = "abcdef11b0020202"
+        put(h.file("agent-$helper"), from_sub("first note", session, helper))?
+        std.sys.Fs.make_dir_all("${h.src}/$session/subagents")?
+        put("${h.src}/$session/subagents/agent-$helper.jsonl", from_sub("second note", session, helper))?
+        let why = h.refused(["show", helper.clone(), "1"])?
+        std.test.assert_msg(why.contains("same full id") && why.contains("marrow files"), why)
+    }? }
+}

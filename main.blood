@@ -877,16 +877,29 @@ priv fn as_hit(c: Catalog, segs: Vec<Segment>, mut cache: ViewCache, hit: Found,
     }
 }
 
-/// Names the sessions that `id` can stand for.
-priv fn several(c: Catalog, all: Vec<Vec<u64>>, id: str) -> marrow.Refused {
+/// The possible session names for forget, or the full transcript addresses for reading.
+priv fn several(c: Catalog, all: Vec<Vec<u64>>, id: str, files: Vec<u64> = []) -> marrow.Refused {
+    let reading = files.len() > 0
+    let total = if reading { files.len() } else { all.len() }
     let which = ""
-    for k in 0..std.num.min(all.len(), 5u64) {
-        let s = c.sources[lead(c, all[k])].clone()
+    let names: Vec<str> = []
+    let repeated = false
+    for k in 0..std.num.min(total, 5u64) {
+        let i = if reading { files[k] } else { lead(c, all[k]) }
+        let s = c.sources[i].clone()
+        let address = if reading || s.account.len() > 0 { "${s.account}/${s.session}" } else { s.session.clone() }
+        if reading && s.sub.len() > 0 { address.push("/${s.sub}") }
+        else if reading && s.part { address.push("/${file_id(s)}") }
+        if names.contains(address) { repeated = true }
+        names.push(address.clone())
         let name = std.bytes.Bytes.new()
         put_flat(std.bytes.of_str(if s.title.len() > 0 { s.title } else { asked_first(s) }), 60, mut name)
-        which = "$which\n  ${if s.account.len() > 0 { "${s.account}/" } else { "" }}${s.session}  ${name.to_str() ?? ""}"
+        which = "$which\n  $address  ${name.to_str() ?? ""}"
     }
-    Refused { why: "${all.len()} sessions have an id with $id. Write more of the one you mean:$which${if all.len() > 5 { "\n  ..." } else { "" }}" }
+    let reason = if !reading { "$total sessions have an id with $id. Write more of the one you mean" }
+        else if repeated { "some transcripts matching $id have the same full id. Check their paths with marrow files" }
+        else { "$total transcripts match $id. Use the full id of the one you mean" }
+    Refused { why: "$reason:$which${if total > 5 { "\n  ..." } else { "" }}" }
 }
 
 /// The one session `id` names, and the transcript within it.
@@ -895,23 +908,31 @@ priv fn locate(mut c: Catalog, id: str) -> (Vec<u64>, u64) fails { marrow.Refuse
     if all.len() == 0 { fail Refused { why: "no session has the id $id. Ids stand at the start of each result: marrow list shows recent sessions, marrow WORDS finds others" } }
     let parts = id.split("/")
     let bare = parts[parts.len() - 1].clone()
-    if all.len() > 1 {
-        // The session of that name goes first. When it holds nothing but subagents, the file of that name does.
-        let own: Vec<Vec<u64>> = [g.clone() for g in all if (for i in g { if c.sources[i].sub.len() == 0 && fits(c.sources[i].session, bare) { break true } } else { false })]
-        if own.len() == 0 { own = [g.clone() for g in all if (for i in g { if is_file_id(c.sources[i], bare) { break true } } else { false })] }
-        if own.len() == 1 { all = own }
+    // When a continuation has the exact name of a session, results qualify it with its own session.
+    // Keep that convention. Sharing just a prefix or suffix does not give either file priority.
+    let mains: Set<str> = Set.new()
+    for g in all { for i in g {
+        if c.sources[i].sub.len() == 0 { let _ = mains.insert(c.sources[i].session.clone()); break }
+    } }
+    let files: Vec<u64> = []
+    let group: u64 = 0
+    for k in 0..all.len() {
+        tell_apart(mut c, all[k])
+        for i in all[k] {
+            let s = c.sources[i].clone()
+            if fits(s.sub, bare) || s.sub.len() == 0 && !s.part && fits(s.session, bare)
+                || is_file_id(s, bare) && !mains.contains(file_id(s)) {
+                files.push(i)
+                group = k
+            }
+        }
     }
-    if all.len() > 1 {
-        fail several(c, all, id)
+    if files.len() == 0 {
+        // A session can survive only in its helpers.
+        for g in all { for i in g { files.push(i) } }
     }
-    let g = all[0].clone()
-    tell_apart(mut c, g)
-    let at = lead(c, g)
-    for i in g {
-        let s = c.sources[i].clone()
-        if s.sub.len() > 0 && (s.sub.starts_with(bare) || s.sub.ends_with(bare)) || s.part && is_file_id(s, bare) && (parts.len() > 1 || !fits(s.session, bare)) { at = i }
-    }
-    (g, at)
+    if files.len() > 1 { fail several(c, all, id, files) }
+    (all[group].clone(), files[0])
 }
 
 /// The transcript that a line past the end of transcript `at` belongs to: the one of `others`, the transcripts
