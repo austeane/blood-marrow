@@ -600,3 +600,19 @@ test "short replies do not extend the twenty-entry look ahead" {
         assert !out.contains("Beyond the boundary.")
     }? }
 }
+
+test "the closing reply also honors the start date" {
+    provide { Real } { at_home { mut h =>
+        let old = "${said("inspect the hinge")}${said("The brass order was canceled.", role: "assistant")}"
+        let later = called("1", "inspect acacia cabinet").replace("2026-12-01", "2026-12-05")
+        put(h.file(), "$old$later")?
+        assert h.run(["acacia"])?.contains("brass order")
+        let narrow = h.run(["acacia", "--since", "2026-12-03"])?
+        assert narrow.contains("acacia") && !narrow.contains("brass order")
+        add(h.file(), said("No further work is needed.", role: "assistant").replace("2026-12-01", "2026-12-05"))?
+        assert h.run(["acacia", "--since", "2026-12-03"])?.contains("No further work")
+        add(h.file(), said("We need more parts.", role: "assistant").replace("2026-12-01", "2026-12-09"))?
+        let bounded = h.run(["acacia", "--since", "2026-12-03", "--until", "2026-12-07"])?
+        assert bounded.contains("No further work") && !bounded.contains("brass order") && !bounded.contains("more parts")
+    }? }
+}
