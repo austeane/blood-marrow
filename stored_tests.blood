@@ -1,0 +1,26 @@
+/// A recovered block can be longer than the ordinary view of a line.
+namespace marrow
+
+fn saved_command() -> str {
+    "start here\n${"read each label\n".repeat(300)}copperleaf stays blue\n${"sort each ribbon\n".repeat(300)}fernseed stays green\n${"fold each sheet\n".repeat(200)}last line"
+}
+
+test "the ordinary and focused views can each omit parts of a saved command" {
+    provide { Real } { at_home { mut h =>
+        let text = saved_command()
+        put(h.file(), "${said("make the labels")}${called("write", text)}${said("labels made", role: "assistant")}")?
+        let hits = h.hits(["copperleaf", "--commands"])?
+        assert hits.len() == 1 && hits[0].passages[0].line == 2
+        assert h.run(["raw", "a", "2"])?.contains("fernseed")
+        std.sys.Fs.remove(h.file())?
+        let usual = h.run(["show", "a", "2", "--around", "0"])?
+        assert usual.contains("start here") && usual.contains("last line") && usual.contains(" bytes]")
+        assert !usual.contains("copperleaf") && !usual.contains("fernseed")
+        let focused = h.run(["show", "a", "2", "copperleaf", "--around", "0"])?
+        assert focused.contains("copperleaf") && !focused.contains("fernseed")
+        assert h.run(["show", "a", "2", "fernseed"])?.contains("fernseed")
+        assert !h.run(["files"])?.contains("copperleaf")
+        assert !h.run(["copperleaf", "--commands", "--json"])?.contains("fernseed")
+        assert h.refused(["raw", "a", "2"])?.contains("no longer")
+    }? }
+}

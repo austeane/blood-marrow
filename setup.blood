@@ -45,12 +45,15 @@ The first result shows its best passages and how the work ended; the others show
 ## Read
 
 ```bash
-marrow show 1f0c9a52 2               # that text whole, with what stands around it
+marrow show 1f0c9a52 2               # that line and the texts around it
+marrow show 1f0c9a52 2 retry limit --around 0  # look near these words on a long line
 marrow show 1f0c9a52                 # each request and the last answer to it
 marrow show 1f0c9a52 cookie login    # the same, with what fits these words first
 marrow list --project shop           # recent sessions; also --since, --until, --account
 marrow raw 1f0c9a52 2                # the original transcript line, as JSON
 ```
+
+On long lines, `show` prints the two ends. Give words after the line number to see the part around a match too. Use `--around 0` to leave out neighboring texts.
 
 Tool results are stored as their two ends plus a few telling lines. `raw` has the middle, while the transcript is still on this machine. Tool inputs, including written files, are stored whole up to 200 KB.
 
