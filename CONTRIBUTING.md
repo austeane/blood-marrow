@@ -8,14 +8,14 @@ Transcripts hold private text and sometimes keys. In issues, tests and pull requ
 
 ## Build and test
 
-You need [Blood](https://github.com/anomalyco/blood) 0.0.19 and Clang 16 or later. Blood is young and changes often, so use exactly this version.
+You need [Blood](https://github.com/anomalyco/blood) 0.0.22 and Clang 16 or later. Blood is young and changes often, so use exactly this version.
 
 ```bash
 blood check && blood lint && blood test
 blood build marrow.main -o ./marrow
 ```
 
-Blood has no download for Windows yet, so the Windows program is made in two steps: `.github/windows-objects.sh` compiles it on a Mac or on Linux, and `.github/link-windows.ps1` links it on Windows. `.github/workflows/windows.yml` does both, builds Blood itself for Windows the same way, and runs the tests with that.
+The Windows program is made in two steps: `.github/windows-objects.sh` compiles it on a Mac or on Linux, and `.github/link-windows.ps1` links it on Windows, with the C library inside, so that it runs where Visual C++ isn't installed. `.github/workflows/windows.yml` does both and runs the tests on Windows, where Blood is still experimental.
 
 The tests run the whole program on made-up transcripts. They make their own home folder and never read yours. To try your build by hand without touching your real index, set `MARROW_HOME` to an empty folder.
 

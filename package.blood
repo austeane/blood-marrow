@@ -2,4 +2,5 @@ Package {
     name: "marrow",
     entry: "marrow.main",
     ffi: Ffi { symbols: ["getattrlistbulk", "fstatfs", "GetVolumeInformationW"] },
+    toolchain: "0.0.22",
 }

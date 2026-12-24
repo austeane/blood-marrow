@@ -151,6 +151,6 @@ The [guide](docs/guide.md) has the rest: settings, privacy, how it works, and an
 
 ## Build it yourself
 
-Marrow is written in [Blood](https://github.com/anomalyco/blood) 0.0.19, a new programming language, and uses only its standard library. [CONTRIBUTING.md](CONTRIBUTING.md) says how to build and test it.
+Marrow is written in [Blood](https://github.com/anomalyco/blood) 0.0.22, a new programming language, and uses only its standard library. [CONTRIBUTING.md](CONTRIBUTING.md) says how to build and test it.
 
 [MIT license](LICENSE)

@@ -1,8 +1,8 @@
 #!/bin/sh
 # Compiles a Blood program to Windows object files, on any system that Blood runs on:
 #   .github/windows-objects.sh ENTRY OUT_FOLDER
-# Blood 0.0.19 has no Windows download. It can write the program as LLVM IR for Windows, and Clang makes
-# objects of that without anything from Microsoft. Only linking them needs Windows: see link-windows.ps1.
+# Blood writes the program as LLVM IR for Windows, and Clang makes objects of that without anything from
+# Microsoft. Only linking them needs Windows: see link-windows.ps1.
 set -eu
 entry=$1 out=$2
 ir=$(mktemp -d)
