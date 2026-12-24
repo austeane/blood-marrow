@@ -55,7 +55,7 @@ Marrow's author had the questions written and ran every tool. See [all results](
 
 ⁴ Codex's sandbox needs [one setting](docs/guide.md#questions) for this. ⁵ Its copy of the transcripts still holds them.
 
-A dash means no, or that we found nothing about it in the tool's documents. Corrections are welcome.
+Marrow reads Claude Code, Codex and agy (Google's Antigravity command line). A dash means no, or that we found nothing about it in the tool's documents. Corrections are welcome.
 
 ## What it looks like
 
