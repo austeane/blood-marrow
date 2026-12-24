@@ -88,15 +88,15 @@ marrow setup
 Without Homebrew:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/austeane/blood-marrow/main/install.sh
-sh install.sh
+curl -fsSL https://raw.githubusercontent.com/austeane/blood-marrow/main/install.sh -o install-marrow.sh
+sh install-marrow.sh
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
-curl.exe -fsSLO https://raw.githubusercontent.com/austeane/blood-marrow/main/install.ps1
-powershell -ExecutionPolicy Bypass -File install.ps1
+curl.exe -fsSL https://raw.githubusercontent.com/austeane/blood-marrow/main/install.ps1 -o install-marrow.ps1
+powershell -ExecutionPolicy Bypass -File install-marrow.ps1
 ```
 
 `marrow setup`, which both scripts run for you, adds a skill that tells your agents when and how to search. To check that it works, run `marrow list`. The first run reads all your transcripts. That took up to about a minute for 10 GB on an M4 Max, and can take several on a slower computer. Codex runs commands in a sandbox, so it needs [one setting](docs/guide.md#questions) before it can read the newest messages.

@@ -20,12 +20,12 @@ To check that it works, run `marrow list`. It shows your sessions of the last se
 
 If `~/.local/bin` is not on your `PATH`, the script says how to add it. Your agents can't run `marrow` before that is done.
 
-The package is called `blood-marrow` because other tools are called Marrow too; the command is `marrow`. If you already have a different `marrow`, the script stops and changes nothing, and `sh install.sh --bin DIR` (`install.ps1 -Bin DIR` on Windows) puts this one somewhere else. `marrow setup` leaves another tool's skill alone.
+The package is called `blood-marrow` because other tools are called Marrow too; the command is `marrow`. If you already have a different `marrow`, the script stops and changes nothing, and `sh install-marrow.sh --bin DIR` (`install-marrow.ps1 -Bin DIR` on Windows) puts this one somewhere else. `marrow setup` leaves another tool's skill alone.
 
 ## Update
 
 - **Homebrew:** `brew upgrade blood-marrow`, then `marrow setup`, which brings the skill up to date.
-- **The script:** fetch `install.sh` or `install.ps1` again, as above, and run it. It also runs `marrow setup`.
+- **The script:** fetch it again as in the README, and run it. It also runs `marrow setup`.
 
 The index stays. After some updates the next command reads all your transcripts once more, which takes as long as the first run.
 

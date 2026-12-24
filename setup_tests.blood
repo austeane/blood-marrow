@@ -53,7 +53,7 @@ test "setup replaces its older skill, and leaves a link and another tool's skill
             let out = h.run(["setup"])?
             assert out.contains("Claude Code: brought the skill up to date")
             assert out.contains("Codex: left")
-            assert out.contains("agy: left")
+            assert out.contains("agy: left") && out.contains("from now on in Claude Code will use it")
             assert skill_in(h, ".claude/skills") == SKILL
             assert skill_in(h, ".agents/skills") == "name: marrow, from another tool"
             assert std.sys.Fs.list("${h.path}/mine")?.len() == 0

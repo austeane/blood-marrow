@@ -54,22 +54,28 @@ if command -v sha256sum > /dev/null; then got=$(sha256sum "$tmp/$file"); else go
 tar -xzf "$tmp/$file" -C "$tmp"
 from=$tmp/marrow-$version-$name
 
+is=$("$from/marrow" --version) || die 'the program does not start on this computer. Nothing was changed'
+
 mkdir -p "$bin"
 # A new file and a rename, so that a running marrow is not disturbed.
-cp "$from/marrow" "$bin/.marrow.new"
-chmod 755 "$bin/.marrow.new"
-mv -f "$bin/.marrow.new" "$bin/marrow"
-say "installed $("$bin/marrow" --version) as $bin/marrow"
+new=$(mktemp "$bin/.marrow.XXXXXX")
+trap 'rm -rf "$tmp" "$new"' EXIT
+cp "$from/marrow" "$new"
+chmod 755 "$new"
+mv -f "$new" "$bin/marrow"
+say "installed $is as $bin/marrow"
 
 # This says itself what it did, also when there is no agent here yet.
 if [ "$skill" = yes ]; then "$bin/marrow" setup || true; fi
 
 first=$(command -v marrow || true)
-if [ -n "$first" ] && [ "$first" != "$bin/marrow" ] && ! ours "$first"; then say "a different marrow comes first on your PATH: $first"; fi
 run=marrow
+if [ -n "$first" ] && [ "$first" != "$bin/marrow" ] && ! ours "$first"; then
+  run=$bin/marrow
+  say "a different marrow comes first on your PATH, and your agents would run that one: $first"
+fi
 case ":$PATH:" in *":$bin:"*) ;; *)
   run=$bin/marrow
-  case $run in *' '*) run="'$run'" ;; esac
   add="echo 'export PATH=\"$bin:\$PATH\"' >>"
   case "${SHELL:-}-$(uname -s)" in
     */fish-*) add="fish_add_path '$bin'" ;;
@@ -81,4 +87,5 @@ case ":$PATH:" in *":$bin:"*) ;; *)
   say "$bin is not on your PATH, so you and your agents can't run it as marrow yet. To add it, run this and open a new terminal:"
   say "  $add" ;;
 esac
+case $run in *' '*) run="'$run'" ;; esac
 say "to check that it works: $run list"

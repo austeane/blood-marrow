@@ -31,6 +31,7 @@ if (-not $Version) {
 }
 if ($Version -notmatch '^[0-9.]+$') { Stop-Install "that is not a version: $Version" }
 
+$moved = $false
 $tmp = Join-Path ([IO.Path]::GetTempPath()) "marrow-install-$PID"
 New-Item -ItemType Directory -Force $tmp | Out-Null
 try {
@@ -48,13 +49,16 @@ try {
     New-Item -ItemType Directory -Force $Bin | Out-Null
     # Windows lets a program that is running be renamed, but not replaced.
     $old = "$target.old"
-    Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
-    if (Test-Path -LiteralPath $target) { Move-Item -LiteralPath $target $old -Force }
+    if (Test-Path -LiteralPath $target) {
+        Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+        Move-Item -LiteralPath $target $old -Force
+        $moved = $true
+    }
     try { Copy-Item "$tmp\$name\marrow.exe" $target } catch {
-        if (Test-Path -LiteralPath $old) { Move-Item -LiteralPath $old $target -Force }
+        if ($moved) { Move-Item -LiteralPath $old $target -Force }
         throw
     }
-    Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+    if ($moved) { Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue }
 } finally { Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue }
 $is = & $target --version
 if ($LASTEXITCODE) { Stop-Install "$target does not start. Security software may be holding it back" }
@@ -65,7 +69,11 @@ if (-not $NoSkill) { $ErrorActionPreference = 'Continue'; & $target setup }
 
 $run = 'marrow'
 $first = Get-Command marrow -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($first -and $first.Source -ne $target -and -not (Test-Ours $first.Source)) { "a different marrow comes first on your PATH: $($first.Source)" }
+$other = $first -and $first.Source -ne $target -and -not (Test-Ours $first.Source)
+if ($other) {
+    "a different marrow comes first on your PATH, and your agents would run that one: $($first.Source)"
+    $run = if ($target.Contains(' ')) { "& '$target'" } else { $target }
+}
 if (($env:PATH -split ';' | ForEach-Object { $_.TrimEnd('\') }) -notcontains $Bin.TrimEnd('\')) {
     "$Bin is not on your PATH, so you and your agents can't run it as marrow yet."
     'To add it, open "Edit environment variables for your account" in Windows Settings and add that folder to Path. Then open a new terminal.'
