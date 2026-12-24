@@ -1287,19 +1287,15 @@ priv fn heads_of(c: Catalog, mut matched: Vec<u8>, any_subagent: bool, which: Ma
     if source_count == 0 { return [] }
     let subagent_links: Vec<(u64, u64)> = []
     if any_subagent {
-        let mains: Map<u64, u64> = Map.new()
+        let mains: Map<str, u64> = Map.new()
         for i in 0..source_count {
             if !c.sources[i].dead && c.sources[i].sub.len() == 0 && c.sources[i].session.len() > 0 {
-                mains.insert(std.hash.wyhash(c.sources[i].session, 0), i)
+                mains.insert(session_key(c.sources[i]), i)
             }
         }
         for i in 0..source_count {
-            if matched[i] == 0 || c.sources[i].sub.len() == 0 { continue }
-            let main_source: Option<u64> = match mains.lookup(std.hash.wyhash(c.sources[i].session, 0)) {
-                .Some(m) => if c.sources[m].session == c.sources[i].session { .Some(m) } else { find_main_exact(c, c.sources[i].session) },
-                .None => .None,
-            }
-            if main_source is .Some(m) {
+            if matched[i] == 0 || c.sources[i].sub.len() == 0 || c.sources[i].session.len() == 0 { continue }
+            if mains.lookup(session_key(c.sources[i])) is .Some(m) {
                 matched[m] = 1
                 subagent_links.push((i, m))
             }
@@ -1318,15 +1314,6 @@ priv fn heads_of(c: Catalog, mut matched: Vec<u8>, any_subagent: bool, which: Ma
     for part in parts { for h in part { heads.push(h) } }
     for (i, m) in subagent_links { heads[i] |= heads[m] }
     heads
-}
-
-@cold
-priv fn find_main_exact(c: Catalog, session: str) -> Option<u64> {
-    let out: Option<u64> = .None
-    for i in 0..c.sources.len() {
-        if !c.sources[i].dead && c.sources[i].sub.len() == 0 && c.sources[i].session == session { out = .Some(i) }
-    }
-    out
 }
 
 priv fn own_head(s: Source, which: Map<u64, u64>) -> u64 {

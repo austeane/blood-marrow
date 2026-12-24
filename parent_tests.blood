@@ -1,0 +1,65 @@
+/// An unrelated catalog title must not change a helper's score.
+namespace marrow
+
+fn score_helper(c: Catalog, segs: Vec<Segment>) -> f64
+    needs { std.sys.Fs, std.tasks.Tasks, std.test.Asserts } fails { Damaged } {
+    let q = Query.new()
+    q.ask("shuttle velvet")
+    q.account = "me"
+    let hits = search(c, segs, mut q)?
+    assert hits.len() == 1 && hits[0].matches[0].picks[0].role == 'b'
+    hits[0].score
+}
+
+test "a helper scores only for its own account's title" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("shared01"), said("test the loom", session: "shared01"))?
+        put(h.file("agent-weaver"), from_sub("inspect the shuttle", "shared01", "weaver"))?
+        let _ = h.run(["index"])?
+        let segs: Vec<Segment> = []
+        defer close_all(move segs)
+        let c = open_index(h.path, .None, mut segs)?
+        let normal = score_helper(c, segs)?
+        // Add a same-named session last so that it competes for the parent lookup.
+        c.sources.push(Source { path: "/made-up/other", session: "shared01", account: "work", title: "velvet" })
+        assert score_helper(c, segs)? == normal
+        c.sources[c.sources.len() - 1].title = ""
+        for s in mut c.sources { if s.account == "me" && s.sub.len() == 0 { s.title = "velvet" } }
+        assert score_helper(c, segs)? > normal
+    }? }
+}
+
+test "another provider's session cannot supply the missing parent title" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("agent-weaver"), from_sub("inspect the shuttle", "shared01", "weaver"))?
+        let _ = h.run(["index"])?
+        let segs: Vec<Segment> = []
+        defer close_all(move segs)
+        let c = open_index(h.path, .None, mut segs)?
+        let normal = score_helper(c, segs)?
+        c.sources.push(Source { path: "/made-up/other", agent: .Codex, session: "shared01", account: "me", title: "velvet" })
+        assert score_helper(c, segs)? == normal
+        c.sources.push(Source { path: "/made-up/parent", session: "shared01", account: "me", title: "velvet" })
+        assert score_helper(c, segs)? > normal
+    }? }
+}
+
+test "a title in an excluded account cannot change which helper wins a search" {
+    provide { Real } { at_home { mut h =>
+        let other = "${h.path}/other/-tmp-demo"
+        std.sys.Fs.make_dir_all(other)?
+        h.roots([("me", "claude", std.path.parent(h.src)?), ("work", "claude", std.path.parent(other)?)])?
+        put(h.file("agent-roll"), from_sub("shuttle shuttle", "workshop", "roll"))?
+        put(h.file("agent-weaver"), from_sub("inspect the shuttle", "shared01", "weaver"))?
+        let args: Vec<str> = ["shuttle", "velvet", "--account", "me"]
+        let before = h.hits(args)?
+        assert before.len() == 2 && before[0].session == "workshop"
+        let title = row("\"type\": \"custom-title\", \"customTitle\": \"velvet\"").replace("\"sessionId\": \"a\"", "\"sessionId\": \"shared01\"")
+        put("$other/shared01.jsonl", "${said("work at the loom", session: "shared01")}$title")?
+        let after = h.hits(args)?
+        std.test.assert_msg(after.len() == 2 && after[0].session == "workshop", after[0].session)
+        put(h.file("shared01"), "${said("return to the loom", session: "shared01")}$title")?
+        let own = h.hits(args)?
+        assert own.len() == 2 && own[0].session == "shared01"
+    }? }
+}
