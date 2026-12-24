@@ -502,3 +502,17 @@ test "a shortened quote has a location even if it ends at the point of differenc
         assert out.contains("(also a 1: ...[ends here])") || out.contains("(also a 2: ...until Monday)")
     }? }
 }
+
+test "a changed word keeps its beginning without hiding a late change in a long token" {
+    provide { Real } { at_home { mut h =>
+        let start = "For the next shipment put the cobalt paint in the container marked "
+        put(h.file(), "${said("${start}unsealed")}${said("${start}unwrapped")}")?
+        let out = h.run(["cobalt", "paint", "--mine"])?
+        assert out.contains("unsealed") && out.contains("unwrapped") && out.contains("also a ")
+        let code = "x".repeat(150)
+        let other = "The shipment label for the violet box on the northern shelf has the code "
+        add(h.file(), "${said("${other}$code-NORTH")}${said("${other}$code-SOUTH")}")?
+        let longer = h.run(["violet", "--mine"])?
+        assert longer.contains("NORTH") && longer.contains("SOUTH")
+    }? }
+}

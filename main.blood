@@ -750,8 +750,9 @@ priv fn quotes(c: Catalog, segs: Vec<Segment>, mut cache: ViewCache, found: Vec<
             cache.unpack(segs, shown[at].seg, shown[at].doc, mut prior)?
             let raw = u.text(doc)
             let from = floor_cut(raw, std.bytes.common_prefix_len(raw, prior.text(shown[at].doc)))
+            let word = clear_cut(raw, from, false)
             start.clear()
-            put_flat(raw[from..raw.len()], 54, mut start)
+            put_flat(raw[(if from - word < 54 / 2 { word } else { from })..raw.len()], 54, mut start)
             let change = if start.len() == 0 { "[ends here]" } else { start.to_str() ?? "" }
             shown[at].notes.push(" (also ${id_of(c.sources[d.file], twin)} ${d.line}: ...$change)")
             continue
