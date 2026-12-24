@@ -1,8 +1,12 @@
 # Marrow
 
-**Search what you and your coding agents said and did in past sessions.**
+**Fast, small search over everything you and your coding agents said and did in past sessions.**
 
-Marrow is one small program, made for agents to use. It reads the transcripts that Claude Code, Codex and agy (Google's Antigravity command line) already keep on your computer. It makes no network connections, and nothing runs in the background.
+There are already good tools for this. Marrow is worth a look because it is much faster and smaller. On 50,909 transcripts (10 GB), a search takes 0.12 seconds, and the index takes 2.2 GB and is built in about a minute. The program is one 2.3 MB file. Your agent also reads less: about 2,100 tokens per answer, against 7,400 or more with the other tools we tried.
+
+**Our bet is that searching by meaning matters less as models get smarter.** Several of the other tools use embeddings, so that a search for "flaky test" can also find "fails now and then". Marrow only matches words, because a good model already knows the other names for a thing. It puts several of them into one search, and searches again if the results look wrong. In our test, agents with Marrow got as many answers right as agents with the tools that search by meaning. Doing without embeddings also keeps Marrow small: there is no model to download, and reading in a long history doesn't take hours.
+
+Marrow reads the transcripts that Claude Code, Codex and agy (Google's Antigravity command line) already keep on your computer. It makes no network connections, and nothing runs in the background.
 
 ## How it compares
 
