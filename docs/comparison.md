@@ -1,6 +1,6 @@
 # Compared in detail
 
-The short version is in the [README](../README.md#how-it-compares), and [bench/README.md](../bench/README.md) says how to repeat all of it.
+The short version is in the [README](../README.md#early-benchmarks), and [bench/README.md](../bench/README.md) says how to repeat all of it.
 
 ## On a large history
 

@@ -1,16 +1,23 @@
 # Marrow
 
-**Fast, small search over everything you and your coding agents said and did in past sessions.**
+**Frontier session search for frontier agents**
 
-There are already good tools for this. Marrow is much faster and smaller, searching 50k transcripts in 0.12 seconds.
+Unreasonably fast search over everything you and your coding agents have said and done, in unreasonably few tokens, on unreasonably small disk space. MIT licensed.
 
-Ask your agent, and find out in just a couple of minutes: `Try https://github.com/austeane/blood-marrow and help me decide if this tool is worth me using`.
+Ask your agent if Marrow is right for you! `Try https://github.com/austeane/blood-marrow and help me decide if this tool would be an upgrade for you.`
+
+<a href="docs/benchmarks.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/chart-top-tokens-dark.svg"><img alt="Accuracy vs. tokens read: accuracy on 80 questions vs. tokens read per answer, one line per tool. Marrow reads the fewest tokens with every model." src="docs/chart-top-tokens-light.svg" width="49%"></picture></a> <a href="docs/benchmarks.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/chart-top-speed-dark.svg"><img alt="Search speed vs. index size: searches per minute vs. index size, one point per tool. Marrow runs 500 searches a minute with a 2.2 GB index, ctx about 330 with 20 GB, and every other tool fewer than 130." src="docs/chart-top-speed-light.svg" width="49%"></picture></a>
+
+Left: Claude answering 80 questions about past sessions, one line per tool. Right: searching my own 50k transcripts.
 
 **Our bet is that searching by meaning matters less as models get smarter.** All the best search tools have at least optional embeddings, so that a search for "flaky test" can also find "fails now and then".\
-Models are smart enough to search for a variety of words, and Marrow is fast enough that searching for more terms doesn't matter.\
-From our testing, agents with Marrow are certainly no less accurate, and are much more quick and token-efficient.
+Models are now smart enough to search for what they need, and Marrow is so fast they can search iteratively, getting the right results quickly.
 
-## How it compares
+The claim is not: "Marrow makes your agent better at finding things than other tools"
+
+The claim is that with frontier models: "Marrow is faster and more efficient, without being worse".
+
+## Early Benchmarks
 
 | | Right, of 80 | Tokens per answer | Search time | Index size | Time to build index | Program size |
 |---|--:|--:|--:|--:|--:|--:|
@@ -24,52 +31,23 @@ From our testing, agents with Marrow are certainly no less accurate, and are muc
 | [deja-vu](https://github.com/vshulcz/deja-vu) | 71 | 11,900 | 1.8 s | **1.4 GB** | 4.6 min | 26 MB |
 | [claude-history](https://github.com/raine/claude-history) ¹ | 71 | 15,200 | 7.2 s | 3.9 GB | 2.5–4.5 min | 19 MB |
 
+Answers and tokens: Claude Opus 5.6 on 80 questions about 872 public sessions. Times and sizes: my own 50,909 transcripts (10 GB) on an M4 Max.
+
+Please run your own benchmarks! These are on a mix of public sessions, and my own 50k transcripts, and need further benchmarking on more data. If you or your agent finds friction or poor performance with Marrow, please submit an issue with benchmarking results, ideally reproducible without private data.
+
+I did my best to give each tool a fair evaluation, but very much accept corrections. Please see here [how to reproduce on public data](bench/README.md).
+
 ¹ With embeddings for answers and tokens, without them for time and size (building embeddings for a history this large takes hours). ² The agent read the sessions directly, as with the other tools. episodic-memory recommends having a smaller agent read and summarize them, which may take fewer tokens. ³ Keyword search only. Time and index size are from version 0.11.0, because 0.12.0 was much slower to index on this Mac.
 
-**How we measured:** Claude Opus 5.6 answered 80 questions about 872 public sessions, one tool at a time. The gaps in right answers are small enough to be chance. Tokens are what the agent read from the tool on the median question. At list prices, answers averaged 14 cents with Marrow and 29 to 59 cents with the others.
-
-Time and size are from one person's 50,909 transcripts (10 GB) on an Apple M4 Max. Many of the originals are gone, so the transcripts were restored from Marrow's index with long tool outputs truncated; every tool read the same files. ctx and deja-vu were timed later the same day, when the Mac was somewhat busier.
-
-Marrow's author had the questions written and ran every tool. See [all results](docs/comparison.md) and [how to repeat them](bench/README.md) (everything except the tests on the private transcripts).
-
-### Accuracy vs. cost
-
-Each line connects Haiku 5.5, Sonnet 5.6 and Opus 5.6 for one tool. The pale band is the frontier, where nothing else is both cheaper and more accurate. Three of its four points are Marrow; the fourth is funes.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/chart-cost-dark.svg">
-  <img alt="Accuracy on 80 questions vs. cost per answer, one line per tool. With Opus 5.6, Marrow gets 95 percent right for 14 cents; the other tools get 89 to 95 percent right for 29 to 59 cents." src="docs/chart-cost-light.svg" width="720">
-</picture>
-
-### Search speed vs. index size
-
-50,909 transcripts (10 GB), more than half of them written by subagents. deja-vu skips those unless you turn them on. With them, its index is 2.2 GB, the same as Marrow's.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/chart-speed-dark.svg">
-  <img alt="Searches per minute vs. index size, one point per tool. Marrow runs about 500 searches a minute with a 2.2 GB index, ctx about 330 with 20 GB, and memex about 130 with 8.4 GB." src="docs/chart-speed-light.svg" width="720">
-</picture>
-
-### Accuracy vs. tokens read
-
-The same three models, one line per tool. Every point on the frontier is Marrow.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/chart-tokens-dark.svg">
-  <img alt="Accuracy on 80 questions vs. tokens read per answer, one line per tool. With Opus 5.6, Marrow gets 95 percent right with 6,300 tokens; the other tools read 11,900 to 24,100." src="docs/chart-tokens-light.svg" width="720">
-</picture>
-
-**Other models:** Weaker models do worse with every tool. On the four older or smaller ones (Haiku 4.5, Opus 4.5, Sonnet 4.6 and Haiku 5.5), funes did best, 2 to 7 answers ahead of Marrow; on Sonnet 5.6 and Opus 5.6, the tools are close. In a separate test without an agent, on 240 questions by Hugging Face, who make funes, one funes search shows the answer 75% of the time vs. 48% for Marrow. With Marrow, the agent more often searches again or opens the session.
-
-**Everyday use:** Opus also answered 60 questions taken from real searches that agents had made in the 50,909 transcripts. Marrow got 51 right, ctx and grep alone 53, funes and memex 52, cass 50, deja-vu 48, claude-history 46 and episodic-memory 45. Answers took 10,000 tokens with Marrow and 15,000 to 32,000 with the others.
+More details in [benchmarks.md](docs/benchmarks.md).
 
 | | Marrow | memex | funes | cass | claude-history | episodic-memory | deja-vu | ctx |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
-| Agents it reads | 3 | 19 | 5+ | 37 | 4 | 5 | 55 | 44 |
 | Searches by meaning | – | optional | ✓ | optional | optional | ✓ | optional | optional |
 | Screen for browsing | – | ✓ | – | ✓ | ✓ | – | ✓ | – |
 | MCP server | – | ✓ | ✓ | ✓ | – | ✓ | ✓ | ✓ |
 | Filter: what you typed | ✓ | ✓ | ✓ | – | ✓ | – | ✓ | – |
+| Agents it reads | 3 | 19 | 5+ | 37 | 4 | 5 | 55 | 44 |
 | Finds new messages | ✓ ⁴ | soon after, or at once if set | with hook | soon after | ✓ | with hook | ✓ | soon after |
 | Keeps deleted sessions | ✓ | – | ✓ | ✓ | – | ✓ | ✓ | – |
 | Hides API keys in its index | ✓ | optional | – | ✓ ⁵ | – | – | ✓ | – |
@@ -77,7 +55,7 @@ The same three models, one line per tool. Every point on the frontier is Marrow.
 
 ⁴ Codex's sandbox needs [one setting](docs/guide.md#questions) for this. ⁵ Its copy of the transcripts still contains them.
 
-Marrow reads Claude Code, Codex and agy (Google's Antigravity CLI). Your agent runs it as a command, so it has no MCP server. A dash means no, or nothing in the docs about it. Corrections are welcome.
+Marrow reads Claude Code, Codex and agy (Google's Antigravity CLI). Your agent runs it as a command, so it has no MCP server.
 
 ## What it looks like
 
@@ -138,6 +116,24 @@ marrow forget 1f0c9a52                               # what would leave the inde
 ```
 
 `marrow help` lists everything.
+
+## The "reason" in unreasonably fast
+
+Marrow's own tricks:
+
+- **It only looks at what changed.** Marrow remembers the date of every folder and the size of every transcript. Before a search, it opens only the folders with something new and reads only the new part of a transcript. On 50,000 transcripts in 15,000 folders, remembering the folders cut that check from 190 ms to 15 ms.
+- **It ranks before it unpacks.** The index lists which messages hold each word. Up to eight cores score the matches from those lists while the text stays compressed. Then Marrow unpacks the text of only the 60 or so best candidates, to see whether your words stand close together.
+- **It prints little.** All the results of a search share about 2,500 bytes of excerpts. The best match gets the most room, weak ones get only a title, and repeated text is printed once. That comes to about 670 tokens per search on average.
+- **It leaves out its own searches.** Agents look for the same things again and again. Marrow keeps those searches and their results out of its answers, so your agent finds the original and not the last time it asked.
+- **It drops most tool output.** Most of a transcript is tool output and repeated context. Of a long tool result, Marrow keeps about 150 bytes from each end and up to three lines with words such as "failed" or "passed".
+- **It packs what's left.** The text it kept from my history is 5.5 GB, which compresses to 1.4 GB. The lists of which message holds which word take 0.5 GB for 8.6 million messages and tool calls. They store only the distance from one message to the next, and a count of up to three fits in the same number.
+
+What [Blood](https://github.com/anomalyco/blood) adds:
+
+- **It starts right away.** Blood compiles to a native program without a garbage collector. Marrow starts in about 4 ms, so it doesn't need a server in the background.
+- **It reads the index in place.** Marrow maps the index tables from disk and uses them without copying. The compiler refuses code that still uses a table after its file is closed. A search of the 2.2 GB index takes about 170 MB of memory.
+- **Doing two things at once is one line.** `all { Catalog.load(home)?, look(...) }` loads the list of transcripts while it looks for new ones, and waits for both. Splitting the scoring over the cores is one call too.
+- **The standard library has the rest.** Compression, hashing and a JSON reader that walks a line without allocating memory are built in. Marrow has no other dependencies and is one 2.3 MB file.
 
 ## Good to know
 

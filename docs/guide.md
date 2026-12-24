@@ -60,13 +60,13 @@ The text stays in the index when the transcript is deleted later. Claude Code de
 
 ## How it works
 
-**It ranks stretches of work.** A stretch runs from one request of yours to the next: what you asked, what the agent did, and what it said at the end. A single line is too short to rank well, and a whole session can cover twenty subjects. What you typed counts most, then what the agent wrote, then commands, then their output.
+**It ranks stretches of work.** A stretch usually runs from one request of yours to the next: what you asked, what the agent did, and what it said at the end. A long run of work without a new request is split after 150 messages and tool calls. In the transcript of a subagent, or of a session that a script started, a new stretch begins with each brief. A single line is too short to rank well, and a whole session can cover twenty subjects. What you typed counts most, then what the agent wrote, then commands, then their output. In a message of more than 1,500 bytes, each word counts for less, because most of such a message was usually pasted.
 
-**Not every word has to fit.** A stretch does better the more of your words it covers and the closer together they stand. The project, the title and the first request of a session count too, since people name those things once and then stop repeating them. That's why eight or ten words work better than two.
+**Not every word has to fit.** A stretch does better the more of your words it covers, and better still if they stand close together, within about 600 bytes. The project, the title and the first request of a session count too, since people name those things once and then stop repeating them. That's why eight or ten words work better than two.
 
 **It drops most tool output.** Most of a transcript is tool output, repeated context and wrapping. Marrow drops nearly all of that while reading, masks what looks like a password or key, and packs the rest. The table under [What it keeps](#what-it-keeps) says exactly what stays.
 
-**It reads what is new before each search.** There is no server and no schedule. Each command first looks for transcripts that are new or have grown, and reads only the new part. New text goes into a new file, and a small catalog says which files count, so a run that is cut off keeps what it had finished, and the next one goes on from there.
+**It reads what is new before each search.** There is no server and no schedule. Before a search or a list, Marrow looks for transcripts that are new or have grown, and reads only the new part. It also compares a few kilobytes of the part it had read, to notice when a transcript was rewritten. If it can't write to its folder, or another Marrow is already reading, it searches what it has. `marrow stats` only shows what is stored and reads nothing new. New text goes into a new file, and a small catalog says which files count, so a run that is cut off keeps what it had finished, and the next one goes on from there.
 
 **It searches by word.** There is no model to download, and a search takes a fraction of a second. If you call a thing by a name that nobody used at the time, Marrow won't guess it. Agents get round that by trying other names.
 
