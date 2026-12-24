@@ -1027,6 +1027,7 @@ priv fn show_line(segs: Vec<Segment>, mut cache: ViewCache, all: Vec<(u64, u64, 
         if is_tool(last_r) || !(for k in (mid + 1)..hi { if all[k].2.role == 'a' { break true } } else { false }) {
             for k in hi..std.num.min(all.len(), hi + 20) {
                 let e = all[k].2
+                if e.role == 'm' || e.role == 'b' { break }
                 if e.role == 'a' && e.len >= 12 { ans_k = k; break }
             }
         }

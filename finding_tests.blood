@@ -416,3 +416,33 @@ test "a match outside both requested boundaries reports both relaxations" {
         assert h.run(["absent", "--project", "elsewhere", "--until", "2026-01-01"])?.starts_with("Nothing found.")
     }? }
 }
+
+test "show does not skip a new request to reach its answer" {
+    provide { Real } { at_home { mut h =>
+        let start = "${said("check the copper box")}${called("1", "check copper")}${gave("1", "still running")}"
+        put(h.file(), "${start}${said("is the silver box open?")}${said("The silver box is open.", role: "assistant")}")?
+        let narrow = h.run(["show", "a", "2", "--around", "1"])?
+        assert narrow.contains("still running")
+        assert !narrow.contains("silver box") && !narrow.contains("tool steps")
+        let wide = h.run(["show", "a", "2", "--around", "3"])?
+        assert wide.contains("4 you: is the silver box open?") && wide.contains("5 agent: The silver box is open.")
+    }? }
+}
+
+test "show stops at a new brief even in the same stretch" {
+    provide { Real } { at_home { mut h =>
+        let work = "${said("check the copper box")}${called("1", "check copper")}${gave("1", "still running")}"
+        put(h.file(), "${work}${said("[Cross-session] check the silver box")}${said("The silver box is open.", role: "assistant")}")?
+        assert h.run(["show", "a", "2", "--around", "3"])?.contains("4 brief:")
+        assert !h.run(["show", "a", "2", "--around", "1"])?.contains("silver box")
+    }? }
+}
+
+test "show still reaches a reply across the same request's tool calls" {
+    provide { Real } { at_home { mut h =>
+        let work = "${said("check the copper box")}${called("1", "check copper")}${gave("1", "still running")}"
+        put(h.file(), "${work}${called("2", "check again")}${gave("2", "ready")}${said("The copper box is closed.", role: "assistant")}")?
+        let narrow = h.run(["show", "a", "2", "--around", "1"])?
+        assert narrow.contains("tool steps") && narrow.contains("6 agent: The copper box is closed.")
+    }? }
+}
