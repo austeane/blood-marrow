@@ -525,7 +525,7 @@ priv fn find(home: str, move have: Option<Catalog>, f: Find)
     }
     let most = q.limit
     // Quotes that turn out to be repeats leave room for others.
-    if q.only != 0 && !f.json { q.limit = most * 4 }
+    if q.only != 0 && !f.json { q.limit = scaled_limit(most, 4) }
     let found = search(c, segs, mut q)?
     let out = std.bytes.Bytes.new()
     // Not one of the words is there: a filter was wrong, and searching without it saves the next try.
@@ -725,7 +725,7 @@ priv fn quotes(c: Catalog, segs: Vec<Segment>, mut cache: ViewCache, found: Vec<
     let top = picks[0].0.score
     let norm0 = if every > 0.0 { top / every } else { 1.0 }
     let qual = std.num.clamp(norm0 / NORM_FULL, 0.25, 1.0)
-    let budget = ((QUOTE_BUDGET * most / 12).to_f64() * qual).to_u64()
+    let budget = ((scaled_limit(most, QUOTE_BUDGET) / 12).to_f64() * qual).to_u64()
     // The same words sent to many sessions are shown once: a copy, or a prompt a script fills in.
     let shown: Vec<str> = []
     let used: u64 = 0

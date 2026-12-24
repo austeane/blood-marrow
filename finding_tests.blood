@@ -395,3 +395,12 @@ test "copied sessions collapse into also without hiding diverged forks" {
         assert osprey.len() == 1 && osprey[0].session == "resum002" && osprey[0].also == ["snap0001"]
     }? }
 }
+
+test "a very large result limit still shows the available matches and quotes" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("saffron remains"))?
+        let n = "18446744073709551615"
+        assert h.run(["saffron", "--limit", n.clone()])?.contains("saffron remains")
+        assert h.run(["saffron", "--mine", "--limit", n])?.contains("saffron remains")
+    }? }
+}

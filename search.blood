@@ -630,6 +630,11 @@ priv fn tally_seg(s: Segment, n: u64, q: Query, ok: Vec<bool>, terms: Terms, pla
 
 priv fn by_score(x: (f64, u64), y: (f64, u64)) -> std.Ordering { if x.0 > y.0 { .Less } else if x.0 < y.0 { .Greater } else { .Equal } }
 
+/// A request for more matches than fit in memory still means "all available".
+fn scaled_limit(limit: u64, factor: u64) -> u64 {
+    std.num.min(limit, u64.MAX / factor) * factor
+}
+
 /// The sessions that best answer `q`, best first. What is ranked is a stretch of work: it scores for
 /// each word it holds anywhere, and again for the one passage that holds most of them together.
 pub fn search(c: Catalog, segs: Vec<Segment>, mut q: Query) -> Vec<Found>
@@ -741,7 +746,7 @@ pub fn search(c: Catalog, segs: Vec<Segment>, mut q: Query) -> Vec<Found>
         }
     }
     // Sorting them all takes longer than the search needs. The best are enough unless copies use them up.
-    let top_limit = std.num.max(LOOKED_AT + SPARE, q.limit * 32)
+    let top_limit = std.num.max(LOOKED_AT + SPARE, scaled_limit(q.limit, 32))
     let ranked = select_top_k(raw_scores, top_limit)
     let truncated = nonzero > top_limit
     let last = if truncated { ranked[ranked.len() - 1].1 } else { 0 }
