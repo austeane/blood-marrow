@@ -42,7 +42,7 @@ cass 0.12.0 stored 0.5 to 6 transcripts a second on this Mac, 0.11.0 about 14 on
 
 ## Agents with each tool
 
-A Claude Sonnet agent answered 36 questions about 872 public sessions, with one tool at a time and that tool's own guide. Another model graded the answers without knowing which tool was used.
+A Claude Sonnet agent answered 36 questions about 872 public sessions, with one tool at a time and that tool's own guide. A separate Sonnet session graded the answers without being told which tool was used.
 
 | | Right | Partly | Wrong | Not found | Tokens read | Commands | Cents per answer |
 |---|--:|--:|--:|--:|--:|--:|--:|
@@ -55,6 +55,8 @@ A Claude Sonnet agent answered 36 questions about 872 public sessions, with one 
 | **claude-history** with embeddings | 31 | 3 | 2 | 0 | 7,400 | 6.8 | 10 |
 
 Tokens and cents are medians, commands are the mean. With 36 questions, a gap of up to 5 right answers can be chance.
+
+To check the grades, Claude Opus graded the same answers, also without being told which tool was used. It counted 36 right for Marrow, 35 for memex, 34 each for episodic-memory, funes and only grep, 33 for claude-history and 32 for cass.
 
 ## Single searches, and what each tool can do
 

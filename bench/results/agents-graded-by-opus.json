@@ -1,0 +1,1280 @@
+{
+ "model": "claude-opus-5-6",
+ "totals": "right, of 36: marrow 36, memex 35, episodic-memory 34, none 34, funes 34, claude-history 33, cass 32",
+ "grades": {
+  "marrow": {
+   "3": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "6": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "8": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "10": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "12": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "14": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "18": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "21": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "23": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "27": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "29": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "30": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "43": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "44": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "46": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "55": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "56": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "57": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "58": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "61": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "62": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "63": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "68": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "71": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "73": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "74": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "75": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "76": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "77": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "78": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "79": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "81": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "83": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "92": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "96": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "99": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ]
+  },
+  "memex": {
+   "3": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "6": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "8": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "10": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "12": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "14": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "18": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "21": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "23": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "27": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "29": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "30": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "43": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "44": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "46": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "55": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "56": [
+    "PARTLY",
+    "PARTLY",
+    "PARTLY"
+   ],
+   "57": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "58": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "61": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "62": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "63": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "68": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "71": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "73": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "74": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "75": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "76": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "77": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "78": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "79": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "81": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "83": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "92": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "96": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "99": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ]
+  },
+  "episodic-memory": {
+   "3": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "6": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "8": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "10": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "12": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "14": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "18": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "21": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "23": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "27": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "29": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "30": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "43": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "44": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "46": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "55": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "56": [
+    "PARTLY",
+    "WRONG",
+    "WRONG"
+   ],
+   "57": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "58": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "61": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "62": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "63": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "68": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "71": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "73": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "74": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "75": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "76": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "77": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "78": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "79": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "81": [
+    "NOTFOUND",
+    "NOTFOUND",
+    "NOTFOUND"
+   ],
+   "83": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "92": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "96": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "99": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ]
+  },
+  "none": {
+   "3": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "6": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "8": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "10": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "12": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "14": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "18": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "21": [
+    "WRONG",
+    "WRONG",
+    "WRONG"
+   ],
+   "23": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "27": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "29": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "30": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "43": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "44": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "46": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "55": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "56": [
+    "WRONG",
+    "WRONG",
+    "WRONG"
+   ],
+   "57": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "58": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "61": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "62": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "63": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "68": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "71": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "73": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "74": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "75": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "76": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "77": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "78": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "79": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "81": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "83": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "92": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "96": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "99": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ]
+  },
+  "funes": {
+   "3": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "6": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "8": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "10": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "12": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "14": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "18": [
+    "WRONG",
+    "WRONG",
+    "WRONG"
+   ],
+   "21": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "23": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "27": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "29": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "30": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "43": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "44": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "46": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "55": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "56": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "57": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "58": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "61": [
+    "PARTLY",
+    "PARTLY",
+    "PARTLY"
+   ],
+   "62": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "63": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "68": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "71": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "73": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "74": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "75": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "76": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "77": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "78": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "79": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "81": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "83": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "92": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "96": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "99": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ]
+  },
+  "claude-history": {
+   "3": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "6": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "8": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "10": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "12": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "14": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "18": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "21": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "23": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "27": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "29": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "30": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "43": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "44": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "46": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "55": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "56": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "57": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "58": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "61": [
+    "WRONG",
+    "WRONG",
+    "WRONG"
+   ],
+   "62": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "63": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "68": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "71": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "73": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "74": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "75": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "76": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "77": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "78": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "79": [
+    "PARTLY",
+    "PARTLY",
+    "PARTLY"
+   ],
+   "81": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "83": [
+    "WRONG",
+    "WRONG",
+    "WRONG"
+   ],
+   "92": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "96": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "99": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ]
+  },
+  "cass": {
+   "3": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "6": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "8": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "10": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "12": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "14": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "18": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "21": [
+    "WRONG",
+    "WRONG",
+    "WRONG"
+   ],
+   "23": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "27": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "29": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "30": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "43": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "44": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "46": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "55": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "56": [
+    "PARTLY",
+    "PARTLY",
+    "PARTLY"
+   ],
+   "57": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "58": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "61": [
+    "PARTLY",
+    "WRONG",
+    "PARTLY"
+   ],
+   "62": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "63": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "68": [
+    "NOTFOUND",
+    "NOTFOUND",
+    "NOTFOUND"
+   ],
+   "71": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "73": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "74": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "75": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "76": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "77": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "78": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "79": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "81": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "83": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "92": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "96": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ],
+   "99": [
+    "CORRECT",
+    "CORRECT",
+    "CORRECT"
+   ]
+  }
+ }
+}

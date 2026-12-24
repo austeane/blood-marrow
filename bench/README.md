@@ -86,12 +86,12 @@ Both are fetched at one fixed revision. This repository holds only the questions
 
 ## The questions
 
-**recall-eval:** 240 questions, written and checked by its authors. A second model saw only the questions and wrote search words for them (`recall_eval_words.jsonl`).
+**recall-eval:** 240 questions, written and checked by its authors. Claude Sonnet saw only the questions and wrote search words for them (`recall_eval_words.jsonl`).
 
 **Our own set:** 72 questions, each about one passage picked at random (`sample.py`, fixed seed): 34 on something the agent wrote, 17 on something the person typed, 21 on what a command printed.
 
-1. One model saw the passages. It wrote what a person would want to know weeks later, without the answer or unusual words from the passage, and copied out short strings that prove the answer was found.
-2. A second model saw only those needs, never the passages, and wrote the search words.
+1. One Claude Sonnet session saw the passages. It wrote what a person would want to know weeks later, without the answer or unusual words from the passage, and copied out short strings that prove the answer was found.
+2. Another Sonnet session saw only those needs, never the passages, and wrote the search words.
 
 Tools advise different ways of asking. So each question is asked in three ways, and the tables take the one that suits each tool best: `short` (2 to 4 words), `words` (6 to 12 words) and `sentence`. cass looks for all words unless they are joined with `OR`, so it is run both ways (`cass`, `cass-or`).
 
@@ -133,7 +133,7 @@ More sessions add nothing for Marrow, since the later ones are single lines. On 
 
 36 of our 72 questions, picked at random with a fixed seed. For each one, a new Claude Sonnet agent gets the question, one tool and that tool's own guide for agents. It can run only that program. `onlytool.py` sees to that: the Mac's sandbox blocks the network, every other program and every file outside the test data. Agents without a search tool get grep, rg, jq, cat and the like over the transcript folders.
 
-A second model compares each answer with the passage that holds it: right, partly, wrong or not found. It grades each answer three times, and the grade given most often counts. It is not told which tool was used. We checked about 50 of the 252 grades ourselves, among them every one that was not "right".
+A separate Sonnet session compares each answer with the passage that holds it: right, partly, wrong or not found. It grades each answer three times, and the grade given most often counts. It is not told which tool was used. We checked about 50 of the 252 grades ourselves, among them every one that was not "right". Claude Opus then graded all 252 answers in the same way (`results/agents-graded-by-opus.json`). No tool moved by more than two right answers: 36 for Marrow, 35 for memex, 34 each for episodic-memory, funes and only grep, 33 for claude-history and 32 for cass. The tables show Sonnet's grades.
 
 - **Tokens read** is what the tool printed over the whole question, in characters divided by four. The table gives the median. The tool's guide, which every agent also reads, is not counted (1,300 tokens for Marrow, 1,700 to 7,300 for the others).
 - **Dollars** are what Claude Code reports for one answer at list prices, with the guide and all reading, without the grading.
@@ -150,6 +150,7 @@ In `results/agents/`, a machine's name, a network address and the names in folde
 ## Known limits
 
 - The author of Marrow wrote the scripts and the 72 questions. The questions were fixed before any tool was run on them. recall-eval's were not written by us.
+- Claude Sonnet wrote our 72 questions and all search words, answered in the agent test and graded the answers, each in separate sessions. Opus' grades above check only the last step.
 - funes was tuned on recall-eval, as its authors say, so its score there is not a blind test.
 - "Answer shown" is not recall-eval's own score, which counts the messages in the first eight hits.
 - "First" counts only the sessions named as right. Another may hold the same answer; `rank_any` in the output counts those too on our set.

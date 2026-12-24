@@ -6,15 +6,15 @@ usage: python3 agents.py DATA_DIR TOOLS_DIR OUT_DIR [--tools marrow,memex] [--n 
 Needs a Mac (for its sandbox), the `claude` command, signed in, and the indexes that run.py built in DATA_DIR.
 The same N questions, drawn with a fixed seed, go to every tool. An agent gets the question, the tool's own
 guide for agents (TOOLS_DIR/guides) and one tool that starts nothing but that program (onlytool.py). `none` is
-an agent without a search tool: grep, rg, jq and the like over the transcript folders. A second model grades
+an agent without a search tool: grep, rg, jq and the like over the transcript folders. A separate session grades
 each answer against the passage the question was made from. --check asks one agent per tool what it can do;
---regrade grades saved answers again.
+--regrade grades saved answers again, with --grader opus by another model than the one that answered.
 """
 import argparse, json, os, random, re, shutil, statistics as st, subprocess, sys, tempfile, time, signal
 from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 from tools import env
-A = argparse.ArgumentParser(); A.add_argument('data'); A.add_argument('bin'); A.add_argument('out'); A.add_argument('--tools', default='none,marrow,memex,funes,cass,claude-history,episodic-memory'); A.add_argument('--n', type=int, default=36); A.add_argument('--model', default='sonnet'); A.add_argument('--check', action='store_true'); A.add_argument('--regrade', action='store_true')
+A = argparse.ArgumentParser(); A.add_argument('data'); A.add_argument('bin'); A.add_argument('out'); A.add_argument('--tools', default='none,marrow,memex,funes,cass,claude-history,episodic-memory'); A.add_argument('--n', type=int, default=36); A.add_argument('--model', default='sonnet'); A.add_argument('--grader', default='sonnet'); A.add_argument('--check', action='store_true'); A.add_argument('--regrade', action='store_true')
 A = A.parse_args(); data, bin, out = map(os.path.abspath, (A.data, A.bin, A.out)); home, idx = data + '/home', data + '/index'; os.makedirs(out, exist_ok=True)
 E = env(home, idx, bin)
 
@@ -101,7 +101,7 @@ def judge(q, said):
 
 def once(q, said):
     """The grade comes after a reason: asked for one word only, the grader marked down details it could not check."""
-    with tempfile.TemporaryDirectory() as cwd: g, _ = claude(f"Question: {q['need']}\n\nThe passage that holds the answer:\n<passage>\n{q['passage']}\n</passage>\nIts key words: {json.dumps(q['answers'])}\n\nReply to grade:\n<reply>\n{said}\n</reply>\n\nDoes the reply give the answer that the passage gives? Wording may differ. The reply may add details that are not in the passage, such as session ids, dates, a repository or a fuller count: those are not mistakes. Judge only what the question asks, and only as far as the passage answers it. First say in one sentence what of that is missing or contradicted. Then write one word on the last line: CORRECT, PARTLY (some of what was asked is missing or wrong), NOTFOUND (it says it did not find it) or WRONG.", [], 'sonnet', cwd, 180)
+    with tempfile.TemporaryDirectory() as cwd: g, _ = claude(f"Question: {q['need']}\n\nThe passage that holds the answer:\n<passage>\n{q['passage']}\n</passage>\nIts key words: {json.dumps(q['answers'])}\n\nReply to grade:\n<reply>\n{said}\n</reply>\n\nDoes the reply give the answer that the passage gives? Wording may differ. The reply may add details that are not in the passage, such as session ids, dates, a repository or a fuller count: those are not mistakes. Judge only what the question asks, and only as far as the passage answers it. First say in one sentence what of that is missing or contradicted. Then write one word on the last line: CORRECT, PARTLY (some of what was asked is missing or wrong), NOTFOUND (it says it did not find it) or WRONG.", [], A.grader, cwd, 180)
     text = next((e.get('result') or '' for e in g if e.get('type') == 'result'), ''); m = re.findall('CORRECT|PARTLY|NOTFOUND|WRONG', text)
     return (m[-1] if m else '?'), text
 
