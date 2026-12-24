@@ -34,7 +34,7 @@ pub fn also_id(a: Source, lead_account: str, twin: bool) -> str {
 }
 
 /// When the first and the last text of `sources` were written, 0 when that is not known.
-priv fn span_of(c: Catalog, sources: Vec<u64>) -> (u32, u32) {
+pub fn span_of(c: Catalog, sources: Vec<u64>) -> (u32, u32) {
     let (from, to): (u32, u32) = (0, 0)
     for i in sources {
         if c.sources[i].from > 0 && (from == 0 || c.sources[i].from < from) { from = c.sources[i].from }

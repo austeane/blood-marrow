@@ -289,7 +289,7 @@ fn again(home: str, move have: Option<Catalog>, a: Again)
     if found.len() == 0 {
         out.push_str(if all.len() == 0 { "No searches of past sessions there.\n" }
             else if a.words.len() > 0 { "No session looked that up. This counts earlier searches; to search the sessions themselves: marrow ${std.text.join(a.words, " ")}\n" }
-            else { "Nothing there was looked up in more than one session.\n" })
+            else { "No topic there stands out as looked up in several sessions. marrow again WORDS shows every session that looked for a word.\n" })
     }
     say(out.to_str() ?? "")?
 }

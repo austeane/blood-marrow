@@ -70,11 +70,31 @@ const LONGEST_KEY: u64 = 8192
 /// after it when `on` is set. Half a key would no longer be known for one.
 pub fn clear_cut(d: [u8], at: u64, on: bool) -> u64 {
     let near = floor_cut(d, at)
-    if near == 0 || near >= d.len() || !is_key_byte(d[near]) || !is_key_byte(d[near - 1]) { return near }
+    if near == 0 || near >= d.len() { return near }
     let i = near
-    if on { while i < d.len() && i - near <= LONGEST_KEY && is_key_byte(d[i]) { i += 1 } }
-    else { while i > 0 && near - i <= LONGEST_KEY && is_key_byte(d[i - 1]) { i -= 1 } }
-    if (if on { i - near } else { near - i }) > LONGEST_KEY { near } else { i }
+    if is_key_byte(d[near]) && is_key_byte(d[near - 1]) {
+        if on { while i < d.len() && i - near <= LONGEST_KEY && is_key_byte(d[i]) { i += 1 } }
+        else { while i > 0 && near - i <= LONGEST_KEY && is_key_byte(d[i - 1]) { i -= 1 } }
+    }
+    let cut = if (if on { i - near } else { near - i }) > LONGEST_KEY { near } else { i }
+    if secret_over(d, cut) is .Some(x) { if on { x.end } else { std.num.min(cut, x.from) } } else { cut }
+}
+
+/// How far before a cut the name of a secret can stand.
+const NAME_BEFORE: u64 = 120
+
+/// The secret that ends after `at` while it, or the name that tells it is one, begins before.
+priv fn secret_over(d: [u8], at: u64) -> Option<Word> {
+    if at == 0 || at >= d.len() { return .None }
+    let i = floor_cut(d, at - std.num.min(at, NAME_BEFORE))
+    while i > 0 && is_key_byte(d[i]) && is_key_byte(d[i - 1]) && at - i < LONGEST_KEY { i -= 1 }
+    while i < at {
+        if !is_key_byte(d[i]) { i += 1; continue }
+        let from = i
+        while i < d.len() && is_key_byte(d[i]) { i += 1 }
+        if secret_in(d, from, i) is .Some(x) { if x.end > at { return .Some(x) } }
+    }
+    .None
 }
 
 /// Appends `d`, or its first `head` and last `tail` bytes with the full size between them.
@@ -151,7 +171,7 @@ const SECRET_NAMES: [str; 21] = [
     "api_key", "apikey", "api-key", "access_key", "accesskey", "secretaccesskey", "accountkey", "private_key", "privatekey", "encryption_key", "auth_key"
 ]
 
-const MASK: str = "[secret]"
+pub const MASK: str = "[secret]"
 
 /// The end of the key that opens at `from` in the run of key characters that ends at `end`; `from`
 /// when none opens there.
@@ -162,13 +182,15 @@ priv fn key_at(d: [u8], from: u64, end: u64) -> u64 {
         if !plain { return end }
         let i = from + p.len()
         while i < end && is_alnum(d[i]) { i += 1 }
-        if i == end && i - from >= 20 { return end }
+        // A key can end a sentence, or a name can go on after it: `ghp_....` and `ghp_...-old`.
+        if (i == end || d[i] == '.' || d[i] == '-') && i - from >= 20 { return i }
     }
     from
 }
 
 /// Whether the name in `d` is one for secrets, such as `DB_PASSWORD`.
 priv fn is_secret_name(d: [u8]) -> bool {
+    if d.len() == 0 { return false }
     let last = std.text.ascii_lower(d[d.len() - 1])
     for p in SECRET_NAMES {
         if last == p.byte(p.len() - 1) && d.len() >= p.len() && find_fold(d[d.len() - p.len()..d.len()], std.bytes.of_str(p)) == 0 { return true }
@@ -193,6 +215,11 @@ priv fn is_secret_value(v: [u8], capitals: bool) -> bool {
         if b >= '0' && b <= '9' { digits = true } else if is_alnum(b) { letters = true }
     }
     letters && (digits || capitals)
+}
+
+/// Whether `v` is a secret that a tool was given under `name`, as in `{"password": "..."}`.
+pub fn is_secret_field(name: [u8], v: [u8]) -> bool {
+    is_secret_name(name) && value_end(v, 0) == v.len() && is_secret_value(v, name[name.len() - 1] >= 'A' && name[name.len() - 1] <= 'Z')
 }
 
 /// The value given to the name that ends at `end`, as in `NAME=value` or `"name": "value"`.

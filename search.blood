@@ -272,6 +272,9 @@ pub fn role_name(r: u8) -> str {
     match r { 'm' => "you", 'a' => "agent", 'b' => "brief", 'c' => "tool", 's' => "looked up", _ => "output" }
 }
 
+/// Whether `s` ran in a folder whose path has `project` in it.
+pub fn in_project(s: Source, project: str) -> bool { find_fold(std.bytes.of_str(s.cwd), std.bytes.of_str(project)) < s.cwd.len() }
+
 /// Which sources a query may use at all.
 priv fn allowed(c: Catalog, q: Query) -> Vec<bool> {
     let out: Vec<bool> = Vec.with_capacity<bool>(c.sources.len())
@@ -282,7 +285,7 @@ priv fn allowed(c: Catalog, q: Query) -> Vec<bool> {
     }
     for s in c.sources {
         let ok = !s.dead && (s.to == 0 || s.to >= q.since) && s.from <= q.until
-        if ok && q.project.len() > 0 { ok = find_fold(std.bytes.of_str(s.cwd), std.bytes.of_str(q.project)) < s.cwd.len() }
+        if ok && q.project.len() > 0 { ok = in_project(s, q.project) }
         if ok && q.account.len() > 0 { ok = s.account == q.account }
         if ok && q.own_session.len() > 0 { ok = s.session != q.own_session }
         out.push(ok)
@@ -596,9 +599,12 @@ priv fn tally_seg(s: Segment, n: u64, q: Query, ok: Vec<bool>, terms: Terms, pla
             // A quotation can begin or end inside a word, which then counts as well.
             let at = y.stretch((docs.file(i) << 32) | docs.began(i))
             let weight = role_weight_of(docs.role(i), docs.len(i))
+            // A text that has the quotation only inside words of its own would count for nothing where another
+            // text of the stretch has those words.
+            let bare = scratch.scores[i] <= 0.0
             for t in 0..word_count {
                 let bit: u64 = 1 << (t & 63)
-                if !terms.quoted[t] || (y.own[at] & bit) != 0 { continue }
+                if !terms.quoted[t] || (!bare && (y.own[at] & bit) != 0) { continue }
                 let bonus = terms.rare[t] * weight
                 if bonus > 0.0 { y.own[at] |= bit }
                 scratch.scores[i] += bonus

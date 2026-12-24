@@ -165,6 +165,20 @@ fn gave(id: str, text: str, session: str = "a") -> str {
     """
 }
 
+/// Call `id` failed with `text`; `as_well` is what Claude Code notes beside it, as JSON.
+fn failed(id: str, text: str, as_well: str = "null") -> str {
+    row("""
+        "type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "is_error": true, "tool_use_id": ${js(id)}, "content": ${js(text)}}]}, "toolUseResult": $as_well
+        """)
+}
+
+/// The agent calls the tool `name` with `input`, which is JSON.
+fn used(name: str, input: str) -> str {
+    row("""
+        "type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "u", "name": "$name", "input": $input}]}
+        """)
+}
+
 /// Any other line, given its own fields.
 fn row(fields: str) -> str {
     """

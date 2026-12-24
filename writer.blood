@@ -50,11 +50,24 @@ priv fn gap_at(d: [u8], i: u64) -> u64 {
     let b = d[i]
     if b < 128 {
         if is_alnum(b) { return 0 }
-        // An escaped line break inside quoted code is a break, not the letter n.
-        if b == '\\' && i + 1 < d.len() && (d[i + 1] == 'n' || d[i + 1] == 't' || d[i + 1] == 'r') { return 2 }
+        // An escaped line break inside quoted code is a break, not the letter n. In `C:\repos\new` there is none.
+        if b == '\\' && i + 1 < d.len() && (d[i + 1] == 'n' || d[i + 1] == 't' || d[i + 1] == 'r') { return if is_in_drive(d, i) { 1 } else { 2 } }
         return 1
     }
     if b == 0xc2 { 2 } else if b == 0xe2 { 3 } else if b == 0xf0 { 4 } else { 0 }
+}
+
+/// How long a path on a Windows drive can be.
+const PATH_MOST: u64 = 260
+
+/// Whether the backslash at `i` stands in a path that begins with a drive, such as `C:\repos`.
+priv fn is_in_drive(d: [u8], i: u64) -> bool {
+    let k = i
+    while k >= 2 && i - k < PATH_MOST && d[k] > ' ' && d[k] != '"' && d[k] != '\'' && d[k] != '`' {
+        if d[k] == '\\' && d[k - 1] == ':' && is_alnum(d[k - 2]) && (k == 2 || !is_alnum(d[k - 3])) { return true }
+        k -= 1
+    }
+    false
 }
 
 /// The next word of `d` at or after `at`; `.None` at the end. The index and a query both split with it.

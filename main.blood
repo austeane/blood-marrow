@@ -11,6 +11,13 @@ fn say(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out(out)?
 }
 
+/// Prints a message beside the results. It can name a file, and those names can hold anything.
+fn warn(s: str) needs { std.sys.Stdio } {
+    let out = std.bytes.Bytes.new()
+    put_visible(std.bytes.of_str(s), mut out)
+    std.sys.Stdio.eprintln("marrow: ${out.to_str() ?? ""}")
+}
+
 pub fn marrow_home() -> str needs { std.sys.Env } {
     match std.sys.Env.var("MARROW_HOME") { .Some(v) => given_path(v), .None => "${home_dir()}/.marrow" }
 }
@@ -19,10 +26,22 @@ pub const VERSION: str = "0.1.0"
 
 /// Makes the folder of the index, which only its owner may look into: it holds all they said. On Windows
 /// it gets the rights of the folder it is in, and a person's own folder is closed to others there.
-priv fn make_home(home: str) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError } {
-    if std.sys.Fs.exists(home)? { return }
+priv fn make_home(home: str) needs { Machine, std.os.Libc } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(home)? {
+        // The person can have made the usual folder before the first run, to name their folders in it. One
+        // elsewhere may be shared on purpose.
+        if home == "${home_dir()}/.marrow" && !std.os.windows() && std.sys.Fs.stat(home)?.mode & 0o077 != 0 {
+            let closed = try { only_mine(home)?; true } catch { std.sys.IoError { .. } => false }
+            if !closed { warn("others on this computer can read $home, and its rights could not be changed") }
+        }
+        return
+    }
     std.sys.Fs.make_dir_all(home)?
-    if std.os.windows() { return }
+    if !std.os.windows() { only_mine(home)? }
+}
+
+/// Keeps other accounts on this computer out of the folder `home`.
+priv fn only_mine(home: str) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError } {
     let raw = std.os.into_raw(std.sys.Fs.open(home, .Read)?)
     defer std.sys.close_quiet(std.os.from_raw(raw))
     try { std.os.fchmod(raw, 0o700)? } catch { std.os.Errno { .. } => fail std.sys.io_of(std.os.EIO, home) }
@@ -152,7 +171,7 @@ pub struct Hit {
 }
 
 @derive(std.Json)
-pub struct Passage { path: str, line: u64, at: u32, role: str, text: str }
+pub struct Passage { id: str, path: str, line: u64, at: u32, role: str, text: str }
 
 /// What the person asked for could not be done; the message says why.
 pub struct Refused { why: str }
@@ -209,9 +228,16 @@ priv fn name_failed(sum: Added, c: Catalog) needs { std.sys.Fs, std.sys.Stdio } 
         let fd: Option<std.os.Fd> = try std.sys.Fs.open(s.path, .Read)
         let why = if fd.is_none() { "it cannot be opened" } else if s.path.ends_with(".zst") { "it is damaged, or not all of it is there" } else { "reading it stopped halfway" }
         if move fd is .Some(f) { std.sys.close_quiet(move f) }
-        std.sys.Stdio.eprintln("marrow: could not read ${s.path}: $why")
+        warn("could not read ${s.path}: $why")
     }
-    if more > 10 { std.sys.Stdio.eprintln("marrow: and ${more - 10} more") }
+    if more > 10 { warn("and ${more - 10} more") }
+}
+
+/// Says that results may lack something, when transcripts that still exist could not be read to their end.
+priv fn say_incomplete(c: Catalog) needs { std.sys.Fs, std.sys.Stdio } {
+    let n: u64 = 0
+    for s in c.sources { if s.fault && !s.dead && (std.sys.Fs.exists(s.path) ?? true) { n += 1 } }
+    if n > 0 { warn("${counted(n, "transcript")} could not be read, so results may be incomplete. `marrow index` tries again and names ${if n == 1 { "it" } else { "them" }}") }
 }
 
 /// Reads new transcripts. When another run is already doing so, a quick refresh leaves it at that and
@@ -230,9 +256,9 @@ priv fn update(home: str, effort: Effort, copies: Copies) -> Option<(Added, Cata
             }
             let c = Catalog.load(home)?
             let left = c.unread()
-            std.sys.Stdio.eprintln(if left > 0 {
-                "marrow: another run is making the index, the newest transcripts first. $left of ${c.sources.len()} are not read yet, so older sessions may be missing"
-            } else { "marrow: another run is reading new transcripts, so ${what_is_missing(c, seconds_now())}" })
+            warn(if left > 0 {
+                "another run is making the index, the newest transcripts first. $left of ${c.sources.len()} are not read yet, so older sessions may be missing"
+            } else { "another run is reading new transcripts, so ${what_is_missing(c, seconds_now())}" })
             return .None
         }
     }
@@ -242,7 +268,7 @@ priv fn update(home: str, effort: Effort, copies: Copies) -> Option<(Added, Cata
         if !(effort is .Fresh) { fail Refused { why: another(home, f) } }
         set_aside(home, f.aside)?
         let left = if f.gone == 0 { "All its transcripts still exist, so you can delete it" } else { "It alone has the text of ${f.gone} transcripts that are gone. Search it with the version that made it and MARROW_HOME=${f.aside}" }
-        std.sys.Stdio.eprintln("marrow: the index of the other version is now in ${f.aside}. $left")
+        warn("the index of the other version is now in ${f.aside}. $left")
     }
     upgrade(home)?
     let r = refresh(home, load_roots(home)?, names_given(home)?, seconds_now(), effort, copies)?
@@ -253,8 +279,9 @@ priv fn update(home: str, effort: Effort, copies: Copies) -> Option<(Added, Cata
     }
     let shut = r.0.closed.clone()
     if shut.len() > 0 {
-        std.sys.Stdio.eprintln("marrow: could not read ${shut[0]}${if shut.len() > 1 { " and ${shut.len() - 1} more" } else { "" }}, so sessions there may be missing")
+        warn("could not read ${shut[0]}${if shut.len() > 1 { " and ${shut.len() - 1} more" } else { "" }}, so sessions there may be missing")
     }
+    if effort is .Quick { say_incomplete(r.1) }
     .Some(r)
 }
 
@@ -270,16 +297,16 @@ priv fn upgrade(home: str)
         set_aside(home, from[from.len() - 1])?
     }
     if from.len() == 0 { return }
-    std.sys.Stdio.eprintln("marrow: this version stores its index in a new way, so it reads all transcripts once more")
+    warn("this version stores its index in a new way, so it reads all transcripts once more")
     let (_, c) = refresh(home, roots, named, seconds_now(), .Quick, Copies {})?
     for k in 0..from.len() {
         let dir = from[from.len() - 1 - k].clone()
         let kept = carry(mut c, home, dir)?
-        if kept.sources > 0 { std.sys.Stdio.eprintln("marrow: kept ${counted(kept.texts, "text")} of ${counted(kept.sources, "transcript")} that ${if kept.sources == 1 { "is" } else { "are" }} gone or can't be read") }
+        if kept.sources > 0 { warn("kept ${counted(kept.texts, "text")} of ${counted(kept.sources, "transcript")} that ${if kept.sources == 1 { "is" } else { "are" }} gone or can't be read") }
         if kept.left.len() > 0 {
             let to = foreign_index(home, dir)?.aside
             std.sys.Fs.rename(dir, to)?
-            std.sys.Stdio.eprintln("marrow: part of the old index is damaged, so it stays in $to")
+            warn("part of the old index is damaged, so it stays in $to")
         } else { std.sys.Fs.remove_tree(dir)? }
     }
 }
@@ -319,7 +346,7 @@ priv fn current(home: str) -> Option<Catalog>
             }
             let c = Catalog.load(home)?
             let how = if shut { ". Outside a sandbox they are included" } else { "" }
-            std.sys.Stdio.eprintln("marrow: cannot write in $home (${kind.message()}), so ${what_is_missing(c, seconds_now())}$how")
+            warn("cannot write in $home (${kind.message()}), so ${what_is_missing(c, seconds_now())}$how")
             return .None
         },
         _ => ?
@@ -355,7 +382,10 @@ priv fn lines_in(path: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoE
 priv fn midnight(day: str) -> Option<u32> needs { std.sys.Clock } {
     let t = std.time.parse_rfc3339("${day}T00:00:00Z") ?? std.time.Timestamp { ns: -1 }
     if t.ns < 0 { return .None }
-    .Some(in_range(t.ns / 1_000_000_000 - (std.sys.Clock.zone_offset(t) ?? 0)))
+    let at = t.ns / 1_000_000_000
+    // The clock can change between midnight here and midnight in London, so the offset is that of the hour itself.
+    let near = at - (std.sys.Clock.zone_offset(t) ?? 0)
+    .Some(in_range(at - (std.sys.Clock.zone_offset(std.time.Timestamp { ns: near * 1_000_000_000 }) ?? 0)))
 }
 
 /// The number of the month that `name` begins with, as `Dec` or `december`; 0 for none.
@@ -382,8 +412,9 @@ priv fn day_in(s: str) -> (u32, bool) needs { std.sys.Clock } fails { marrow.Ref
     let none = Refused { why: "\"$s\" is not a day. Write 2026-12-01, \"1 Dec\", today or yesterday, or how long ago: 10d, 3w, 2m, 1y" }
     let text = lowered(s.trim())
     if text == "today" || text == "yesterday" {
-        let day = local(std.sys.Clock.wall().ns - (if text == "today" { 0 } else { 86_400_000_000_000 }))[0..10].clone()
-        return (midnight(day) ?? 0, true)
+        let start = midnight(local(std.sys.Clock.wall().ns)[0..10]) ?? 0
+        if text == "today" { return (start, true) }
+        return (midnight(local((start.to_i64() - 43_200) * 1_000_000_000)[0..10]) ?? 0, true)
     }
     if text.len() > 10 && (text.byte(10) == 't' || text.byte(10) == ' ') && midnight(text[0..text.floor_char_boundary(10)]) is .Some(start) {
         let exact = std.time.parse_rfc3339(s.trim()) ?? std.time.Timestamp { ns: -1 }
@@ -520,6 +551,12 @@ priv fn find(home: str, move have: Option<Catalog>, f: Find)
         if id == "this" && own.len() == 0 { fail Refused { why: "which session is asking is not known here; give its id, which marrow list shows" } }
         let (g, at) = locate(mut c, if id == "this" { own } else { id.clone() })?
         q.within = if c.sources[at].sub.len() > 0 || c.sources[at].part { [at] } else { g }
+        let fits_all = [i for i in q.within if (q.account.len() == 0 || c.sources[i].account == q.account) && (q.project.len() == 0 || in_project(c.sources[i], q.project))]
+        if fits_all.len() == 0 {
+            let s = c.sources[q.within[0]].clone()
+            fail Refused { why: if q.account.len() > 0 && s.account != q.account { "that session is of the account ${s.account}, not ${q.account}" } else { "that session ran in ${s.cwd}, not in a folder named ${q.project}" } }
+        }
+        q.within = fits_all
         // Where the session stands among others no longer matters.
         q.own_session = ""
     }
@@ -549,9 +586,17 @@ priv fn find(home: str, move have: Option<Catalog>, f: Find)
     let u = Unpacked.new()
     if f.json {
         out.push_byte('[')
+        let left = q.limit
         for k in 0..found.len() {
+            if left == 0 { break }
+            let hit = as_hit(c, segs, mut cache, found[k].clone(), q, mut u)?
+            // With --mine and --commands the limit is a number of texts, as it is without --json.
+            if q.only != 0 {
+                hit.passages.truncate(left)
+                left -= hit.passages.len()
+            }
             if k > 0 { out.push_byte(',') }
-            out.push_str(std.json.encode(as_hit(c, segs, mut cache, found[k].clone(), q, mut u)?))
+            out.push_str(std.json.encode(hit))
         }
         out.push_str("]\n")
         say(out.to_str() ?? "")?
@@ -866,7 +911,7 @@ priv fn as_hit(c: Catalog, segs: Vec<Segment>, mut cache: ViewCache, hit: Found,
         let d = cache.doc(segs, seg, doc)?
         cache.unpack(segs, seg, doc, mut u)?
         passages.push(Passage {
-            path: c.sources[d.file].path.clone(), line: d.line, at: d.at, role: role_name(d.role), text: passage(u.text(doc), q, 400)
+            id: id_of(c.sources[d.file], hit.twin), path: c.sources[d.file].path.clone(), line: d.line, at: d.at, role: role_name(d.role), text: passage(u.text(doc), q, 400)
         })
     } }
     let also: Vec<str> = [also_id(c.sources[i], s.account, tw) for (i, tw) in hit.also]
@@ -1301,7 +1346,9 @@ priv fn forget(home: str, move have: Option<Catalog>, f: Forget)
         stored.push((id.clone(), texts, subs))
         if f.yes { continue }
         heading(c, g, false, mut out)
-        out.push_str("   $id\n   ${counted(texts, "text")}. ")
+        let accounts: Vec<str> = []
+        for i in g { if !accounts.contains(c.sources[i].account) { accounts.push(c.sources[i].account.clone()) } }
+        out.push_str("   $id\n   ${counted(texts, "text")}${if accounts.len() > 1 { " in the accounts ${std.text.join(accounts, " and ")}" } else { "" }}. ")
         out.push_str(if gone == 0 { "The transcript still exists" } else if gone == g.len() { "The transcript is gone, so this may be the only copy" } else { "$gone of its ${g.len()} transcripts are gone, so this may be the only copy of those" })
         out.push_str("\n\n")
         if gone > 0 { any_gone = true }
@@ -1319,7 +1366,7 @@ priv fn forget(home: str, move have: Option<Catalog>, f: Forget)
     defer std.sys.close_quiet(move lock)
     let free = try { std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?; true } catch { std.sys.IoError { .. } => false }
     if !free {
-        std.sys.Stdio.eprintln("marrow: another run is reading transcripts; waiting for it")
+        warn("another run is reading transcripts; waiting for it")
         std.sys.Fs.lock(lock, .Exclusive)?
     }
     if !(kind_at(home)? is .Own) { fail Refused { why: "another version of marrow has just changed the index. Nothing was forgotten; try again" } }
@@ -1353,10 +1400,11 @@ priv fn raw(home: str, move have: Option<Catalog>, r: Raw)
     if line > c.sources[at].lines { at = with_line(c, at, line, [i for i in g if c.sources[i].lines >= line], "raw")? }
     else if c.sources[at].sub.len() == 0 && !c.sources[at].part {
         let note = also_in(c, [i for i in g if c.sources[i].part && c.sources[i].lines >= line], line, "raw")
-        if note.len() > 0 { std.sys.Stdio.eprintln("marrow: $note") }
+        if note.len() > 0 { warn("$note") }
     }
     let s = c.sources[at].clone()
     if !std.sys.Fs.exists(s.path)? { fail Refused { why: "the transcript is no longer at ${s.path}; use marrow show" } }
+    if !is_same(s)? { fail Refused { why: "the transcript at ${s.path} is not the one that was read any more; use marrow show" } }
     let out = std.bytes.Bytes.new()
     if !original_line(s.path, line, mut out)? { fail Refused { why: "that transcript has no line $line" } }
     out.push_byte('\n')
@@ -1417,7 +1465,10 @@ priv fn files(c: Catalog) needs { std.sys.Stdio } fails { std.sys.IoError } {
 priv fn until_when(d: str) -> u32 needs { std.sys.Clock } fails { marrow.Refused } {
     if age_in(d) is .Some(at) { return at }
     let (at, whole) = day_in(d)?
-    in_range(at.to_i64() + (if whole { 86_399 } else { 0 }))
+    if !whole { return at }
+    // Noon of the next day, even when a clock change makes this one an hour shorter or longer.
+    let next = local((at.to_i64() + 129_600) * 1_000_000_000)[0..10].clone()
+    in_range((midnight(next) ?? at).to_i64() - 1)
 }
 
 priv fn list(home: str, c: Catalog, l: Listing) needs { Machine } fails { std.sys.IoError, marrow.Refused } {
@@ -1438,8 +1489,10 @@ priv fn list(home: str, c: Catalog, l: Listing) needs { Machine } fails { std.sy
         if s.auto || s.asks == 0 { continue }
         if want.len() > 0 && find_fold(std.bytes.of_str(s.cwd), std.bytes.of_str(want)) == s.cwd.len() { continue }
         if l.account is .Some(a) && s.account != a { continue }
-        if s.to >= since && s.from <= until { rows.push((s.to, g.clone())) }
-        latest = std.num.max(latest, s.to)
+        let own = [i for i in g if c.sources[i].sub.len() == 0]
+        let (from, to) = span_of(c, if own.len() > 0 { own } else { g })
+        if to >= since && from <= until { rows.push((to, g.clone())) }
+        latest = std.num.max(latest, to)
     }
     rows.sort_by { x, y => if x.0 > y.0 { .Less } else if x.0 < y.0 { .Greater } else { .Equal } }
     let out = std.bytes.Bytes.new()
@@ -1529,7 +1582,7 @@ priv fn answer(typed: Vec<str>)
     if is_setup(args) { setup(cli.parse<marrow.Setup>(args_after(args))?)?; return }
     if (search || args[0] != "index") && kind_at(home)? is .Foreign { fail Refused { why: another(home, foreign_index(home, home)?) } }
     if search {
-        std.sys.Stdio.eprintln("marrow: taken as a search, since these words are not for `marrow ${args[0]}`")
+        warn("taken as a search, since these words are not for `marrow ${args[0]}`")
         find(home, current(home)?, cli.parse<marrow.Find>(args)?)?
         return
     }
@@ -1555,6 +1608,7 @@ priv fn answer(typed: Vec<str>)
         if update(home, .Full, Copies { folder, stands_for: home_dir() })? is .Some(r) {
             name_failed(r.0, r.1)?
             say("found ${r.0.seen} transcripts, ${r.0.files} of them new: ${r.0.docs} texts${if r.0.failed > 0 { ", ${r.0.failed} could not be read to the end" } else { "" }}\nthe index has ${contents(r.1)}\n")?
+            if r.0.shorter > 0 { say("${if r.0.shorter == 1 { "1 copy holds" } else { "${r.0.shorter} copies hold" }} less than the index already has of the same transcript, so the index keeps what it has\n")? }
         }
         return
     }
@@ -1578,11 +1632,11 @@ priv fn answer(typed: Vec<str>)
 /// Does what `args` ask and says what went wrong. Gives the exit status.
 pub fn run(args: Vec<str>) -> u8 needs { Machine, std.os.Libc, Bulk, std.tasks.Tasks } {
     try { answer(args)?; 0u8 } catch {
-        marrow.Refused { why } => { std.sys.Stdio.eprintln("marrow: $why"); 1u8 },
-        std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("marrow: ${kind.message()}: $path"); 1u8 },
-        std.Malformed { .. } => { std.sys.Stdio.eprintln("marrow: a stored file is damaged; run marrow index --fresh"); 2u8 },
+        marrow.Refused { why } => { warn("$why"); 1u8 },
+        std.sys.IoError { kind, path } => { warn("${kind.message()}: $path"); 1u8 },
+        std.Malformed { .. } => { warn("a stored file is damaged; run marrow index --fresh"); 2u8 },
         cli.Usage { message, usage, code, kind } => cli.report(cli.Usage { message, usage, code, kind }),
-        Damaged {} => { std.sys.Stdio.eprintln("marrow: a stored text is damaged; run marrow index --fresh"); 2u8 },
+        Damaged {} => { warn("a stored text is damaged; run marrow index --fresh"); 2u8 },
     }
 }
 

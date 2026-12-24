@@ -167,7 +167,8 @@ priv fn fields(o: std.json.Cursor, mut out: std.bytes.Bytes) fails { std.json.Ba
         if f.value.kind()? is .Str {
             let s = f.value.as_str()?
             out.push_byte(if s.len() > 200 || command || after { '\n' } else { ' ' })
-            put_ends(s, CALL_KEEP, 0, mut out)
+            // Only here is the name still there that tells a password from a word.
+            if is_secret_field(f.key_raw, std.bytes.of_str(s)) { out.push_str(MASK) } else { put_ends(s, CALL_KEEP, 0, mut out) }
         } else {
             if after { out.push_byte('\n') }
             inside(f.value, f.key_raw, mut out)?
@@ -186,7 +187,7 @@ priv fn inside(c: std.json.Cursor, name: [u8], mut out: std.bytes.Bytes) fails {
         .Str => {
             let s = c.as_str()?
             out.push_byte(if s.contains(" ") || s.len() > 60 { '\n' } else { ' ' })
-            put_ends(s, CALL_KEEP, 0, mut out)
+            if is_secret_field(name, std.bytes.of_str(s)) { out.push_str(MASK) } else { put_ends(s, CALL_KEEP, 0, mut out) }
         },
         .Number => {
             out.push_byte(' ')
@@ -335,16 +336,25 @@ priv fn claude_line(c: std.json.Cursor, kind: str, mut src: Source, mut s: Said)
             if b.get_field("content")? is .Some(t) { text_of(t, mut whole)? }
             let start = whole.view_range(0, std.num.min(60, whole.len()))
             if whole.len() == 0 || find_fold(start, std.bytes.of_str("answered")) < start.len { answers(c, mut one)? }
-            let why = reason(whole)
-            one.push_str(why)
+            let failed = b.bool_or("is_error", false)?
+            if failed && turned_down(c)? { one.push_str(reason(whole)) }
             if one.len() > 0 {
                 s.put_message(src, one)
                 continue
             }
-            result(whole, b.bool_or("is_error", false)?, mut one)
+            result(whole, failed, mut one)
             s.put('t', one)
         }
     }
+}
+
+/// Whether Claude Code itself says on `line` that the person turned the call down, or doesn't say which it
+/// was, as in older versions. A tool can print the same words, and those are not the person's.
+priv fn turned_down(line: std.json.Cursor) -> bool fails { std.json.Bad } {
+    let .Some(r) = line.get_field("toolUseResult")? else { return true }
+    if !(r.kind()? is .Str) { return r.kind()? is .Null }
+    let said = r.as_str()?
+    said.starts_with("User rejected") || said.starts_with("The user doesn't want")
 }
 
 /// The message an attachment line brought, unless it is another kind of attachment or a notice from
@@ -513,9 +523,11 @@ priv fn agy_line(c: std.json.Cursor, kind: str, typed: Map<u64, str>, mut src: S
     }
 }
 
-/// The conversation an agy transcript belongs to: the folder after `brain`.
+/// The conversation an agy transcript belongs to: the folder that has `.system_generated/logs` in it, or else
+/// the one after `brain`.
 priv fn conversation_of(path: str) -> str {
     let parts = path.split("/")
+    for i in 1..parts.len() { if parts[i] == ".system_generated" { return parts[i - 1].clone() } }
     for i in 1..parts.len() { if parts[i - 1] == "brain" { return parts[i].clone() } }
     ""
 }

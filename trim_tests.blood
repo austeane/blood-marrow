@@ -12,6 +12,27 @@ test "a cut leaves no part of a word behind" {
     assert clear_cut(d, 4, false) == 4 && clear_cut(d, 99, true) == 16
 }
 
+/// `text` as it is stored, cut to `head` and `tail` bytes when it is longer.
+fn kept(text: str, head: u64, tail: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    put_ends(std.bytes.of_str(text), head, tail, mut out)
+    let clean = std.bytes.Bytes.new()
+    put_masked(out, mut clean)
+    clean.to_str() ?? ""
+}
+
+test "a key is masked at the end of a sentence" {
+    let key = "ghp_${"A1b2".repeat(9)}"
+    assert kept("it is $key. Use it", 999, 0) == "it is [secret]. Use it"
+    assert kept("it is $key-old", 999, 0) == "it is [secret]-old"
+    assert kept("see sk-learn.org and pat_help.me", 999, 0) == "see sk-learn.org and pat_help.me"
+}
+
+test "a cut never parts a secret from its name" {
+    let text = "${"walrus ".repeat(10)}DB_PASSWORD=sample12345 ${"heron ".repeat(20)}"
+    for n in 1..text.len() - 1 { assert !kept(text, n, 0).contains("12345") && !kept(text, 0, n).contains("12345") }
+}
+
 test "harness text is told apart from typed text" {
     assert is_injected(" \n<system-reminder>hi")
     assert !is_injected("fix <system-reminder>")

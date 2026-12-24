@@ -337,6 +337,85 @@ test "an import takes the newer state of a deleted file" {
     }? }
 }
 
+test "an import never replaces text with less" {
+    provide { Real } { at_home { mut h =>
+        h.move_in()?
+        let one = said("the badger sings", session: "old")
+        put(h.file("old"), "$one${said("a heron too", session: "old")}")?
+        h.run(["index"])?
+        std.sys.Fs.remove(h.file("old"))?
+        // The copy is older, whatever its date says.
+        let copies = h.archive("old", one, at: 4_000_000_000)?
+        assert h.run(["import", copies])?.contains("1 copy holds less than the index already has")
+        assert h.finds("heron")? && h.finds("badger")?
+        h.run(["index", "--fresh"])?
+        assert h.finds("heron")? && h.run(["show", "old"])?.count("you: the badger sings") == 1
+    }? }
+}
+
+test "a segment that can't be opened right now is kept" {
+    provide { Real } { at_home { mut h =>
+        if std.os.windows() { return }
+        put(h.file("old"), said("the badger sings", session: "old"))?
+        h.run(["index"])?
+        std.sys.Fs.remove(h.file("old"))?
+        put(h.file("new"), said("the walrus sings", session: "new"))?
+        let all = h.segments()?
+        for p in all { allow("0", p)? }
+        assert h.ran(["index"])?.code == 1
+        for p in all { assert std.sys.Fs.exists(p)?; allow("600", p)? }
+        assert h.finds("badger")? && h.finds("walrus")?
+    }? }
+}
+
+test "every search says that a transcript can't be read, until it can" {
+    provide { Real } { at_home { mut h =>
+        if std.os.windows() { return }
+        put(h.file("a"), said("the walrus sings"))?
+        put(h.file("b"), said("the badger sings", session: "b"))?
+        allow("0", h.file("b"))?
+        for _ in 0..2 { assert h.ran(["badger"])?.err.contains("1 transcript could not be read, so results may be incomplete") }
+        assert h.ran(["index"])?.err.contains("b.jsonl: it cannot be opened")
+        allow("600", h.file("b"))?
+        h.run(["index"])?
+        assert h.ran(["badger"])?.err == "" && h.finds("badger")?
+    }? }
+}
+
+test "a file name can't send codes to the terminal" {
+    provide { Real } { at_home { mut h =>
+        if std.os.windows() { return }
+        let path = h.file("a\u{1b}[31mred")
+        put(path, said("the walrus sings"))?
+        allow("0", path)?
+        let r = h.ran(["index"])?
+        assert r.err.contains("red.jsonl") && !r.err.contains("\u{1b}")
+    }? }
+}
+
+test "the usual folder is closed to others, even one that was there before" {
+    provide { Real } { at_home { mut h =>
+        if std.os.windows() { return }
+        let usual = "${h.path}/.marrow"
+        std.sys.Fs.make_dir_all(usual)?
+        allow("755", usual)?
+        allow("755", h.path)?
+        make_at(usual, h.path)?
+        make_at(h.path, h.path)?
+        assert std.sys.Fs.stat(usual)?.mode & 0o777 == 0o700
+        // A folder that the person chose may be shared on purpose.
+        assert std.sys.Fs.stat(h.path)?.mode & 0o777 == 0o755
+    }? }
+}
+
+/// Makes ready the index folder `home` of someone whose home folder is `top`.
+fn make_at(home: str, top: str) needs { std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError } {
+    provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.set("HOME", top)
+        make_home(home)?
+    }
+}
+
 test "an import brings back text that a damaged segment lost" {
     provide { Real } { at_home { mut h =>
         h.move_in()?
@@ -509,7 +588,8 @@ test "an older index is carried over" {
         ids.sort()
         assert ids == ["6a6a6a6a-1", "bbbbbbbb", "cccccccc"]
         assert !names_in(h.path)?.any { n => n.starts_with("upgrading") || n.starts_with("old") }
-        assert h.ran(["walrus"])?.err == ""
+        // Its text came over, but nothing newer in it can be read.
+        assert h.ran(["walrus"])?.err.contains("1 transcript could not be read")
         assert h.hits(["heron"])?.len() == 1 && h.run(["files"])?.lines().len() == 5
         allow("600", h.file("c"))?
         assert h.run(["index"])?.starts_with("read 1 new")

@@ -115,10 +115,15 @@ pub fn View.close(move v: View) {
     let _ = shut(move map)
 }
 
-/// Whether every byte is as it was written.
+/// Whether every byte is as it was written; false also when it can't be read right now.
 pub fn Segment.is_whole(s: Segment) -> bool needs { std.sys.Fs } {
-    let open: Option<(std.ReadMap, u64)> = try s.bytes(0)
-    let .Some((map, _)) = move open else { return false }
+    let sure: Option<bool> = try s.checked()
+    sure ?? false
+}
+
+/// Whether every byte is as it was written. Fails when that can't be seen right now.
+pub fn Segment.checked(s: Segment) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let (map, _) = s.bytes(0)?
     let n = map.len()
     let ok = n == s.len && n >= 16 && std.hash.wyhash(map.view_of()[0..n - 16], 0) == map.read_le(n - 16, 8)
     let _ = shut(move map)

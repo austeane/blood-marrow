@@ -99,9 +99,29 @@ test "the reason for turning a tool down is kept" {
     provide { Real } { at_home { mut h =>
         let no = "The user doesn't want to proceed with this tool use. The tool use was rejected."
         let why = " To tell you how to proceed, the user said:\nleave the walrus nest alone\n\nNote: The user's next message may differ"
-        put(h.file(), "${said("hello")}${called("c1", "rm nest")}${gave("c1", "$no$why")}${gave("c2", no)}")?
+        put(h.file(), "${said("hello")}${called("c1", "rm nest")}${failed("c1", "$no$why")}${failed("c2", no)}")?
         let out = h.run(["walrus", "--mine"])?
         assert out.contains("leave the walrus nest alone") && !out.contains("Note")
+    }? }
+}
+
+test "what a tool prints is never the person's" {
+    provide { Real } { at_home { mut h =>
+        let no = "The user doesn't want to stop. To tell you how to proceed, the user said:\n"
+        put(h.file(), "${said("hello")}${gave("c1", "${no}feed the walrus")}${failed("c2", "${no}feed the badger", js("Error: exit code 1"))}")?
+        assert h.run(["walrus", "--mine"])?.contains("Nothing") && h.run(["badger", "--mine"])?.contains("Nothing")
+        assert h.finds("walrus")? && h.finds("badger")?
+        add(h.file(), failed("c3", "${no}feed the heron", js("User rejected tool use")))?
+        assert h.run(["heron", "--mine"])?.contains("feed the heron")
+    }? }
+}
+
+test "a password given to a tool is not stored" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), "${said("log in to the walrus shop")}${used("Login", "{\"user\": \"sam\", \"password\": \"sample12345\", \"more\": {\"api_key\": \"walrus67890x\"}, \"place\": \"heron12345\"}")}")?
+        let out = h.run(["show", "a", "2"])?
+        assert out.contains("sam") && out.contains("heron12345") && out.count("[secret]") == 2
+        assert !h.finds("sample12345")? && !h.finds("walrus67890x")?
     }? }
 }
 
@@ -244,6 +264,19 @@ test "agy conversations are read" {
         assert !h.finds("newt")? && !h.finds("otter")?
         add("$brain/aaaa1111-typed/.system_generated/logs/transcript_full.jsonl", step("PLANNER_RESPONSE", "the puffin"))?
         assert h.finds("puffin")?
+        // Reading all of it again still tells the person's words from a script's.
+        h.run(["index", "--fresh"])?
+        assert h.run(["walrus", "--mine"])?.contains("count the walrus") && h.run(["badger", "--mine"])?.contains("Nothing")
+    }? }
+}
+
+test "agy conversations have their id wherever the folder is" {
+    provide { Real } { at_home { mut h =>
+        h.roots([("me", "agy", "${h.path}/kept")])?
+        let logs = "${h.path}/kept/cccc3333/.system_generated/logs"
+        std.sys.Fs.make_dir_all(logs)?
+        put("$logs/transcript_full.jsonl", step("USER_INPUT", "<USER_REQUEST>\ncount the walrus\n</USER_REQUEST>"))?
+        assert h.hits(["walrus"])?[0].session == "cccc3333"
     }? }
 }
 

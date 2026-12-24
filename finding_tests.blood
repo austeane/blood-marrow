@@ -45,6 +45,35 @@ test "only commands" {
     }? }
 }
 
+test "the limit counts texts in JSON too" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), "${said("go")}${called("c1", "feed walrus 1")}${called("c2", "feed walrus 2")}${called("c3", "feed walrus 3")}")?
+        put(h.file("b"), "${said("go", session: "b")}${said("the walrus", session: "b")}")?
+        let found = h.hits(["walrus", "--commands", "--limit", "2"])?
+        assert found.len() == 1 && found[0].passages.len() == 2 && found[0].passages[0].id == found[0].id
+    }? }
+}
+
+test "a session is searched only within the account and project asked for" {
+    provide { Real } { at_home { mut h =>
+        std.sys.Fs.make_dir_all("${h.src}/work")?
+        std.sys.Fs.make_dir_all("${h.src}/home")?
+        h.roots([("work", "claude", "${h.src}/work"), ("home", "claude", "${h.src}/home")])?
+        put("${h.src}/work/w.jsonl", said("the walrus", session: "wwww"))?
+        put("${h.src}/home/x.jsonl", said("the badger", session: "xxxx"))?
+        assert h.finds("walrus")? && h.hits(["walrus", "--session", "wwww", "--account", "work", "--project", "demo"])?.len() == 1
+        assert h.refused(["walrus", "--session", "wwww", "--account", "home"])?.contains("of the account work, not home")
+        assert h.refused(["walrus", "--session", "wwww", "--project", "pond"])?.contains("ran in /tmp/demo, not in a folder named pond")
+    }? }
+}
+
+test "a quotation is found beside a text that has its words apart" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), "${said("find the user and id columns")}${said("Use the superuser identifier.", role: "assistant")}")?
+        assert h.run(["schema", "user id"])?.contains("superuser identifier")
+    }? }
+}
+
 test "underscores and quotes" {
     provide { Real } { at_home { mut h =>
         put(h.file(), "${said("set retry_policy_max to nine in the badger file")}${said("nothing about it")}")?
@@ -168,6 +197,17 @@ test "the original line is never one of another session" {
         put(h.file(), said("the badger", session: "other"))?
         assert !h.refused(["raw", "first", "1"])?.contains("badger")
         assert h.run(["raw", "other", "1"])?.contains("badger")
+        // Also when the new text names no session of its own.
+        put(h.file(), "{\"type\": \"summary\", \"summary\": \"a private heron\"}\n")?
+        assert !h.refused(["raw", "other", "1"])?.contains("heron")
+    }? }
+}
+
+test "a session is listed by its latest transcript" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("a"), said("the old walrus", session: "both"))?
+        put(h.file("z"), said("the walrus again", session: "both").replace(STAMP, now_stamp()))?
+        assert h.run(["list", "--days", "1"])?.starts_with("both ")
     }? }
 }
 
