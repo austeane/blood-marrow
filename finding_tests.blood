@@ -404,3 +404,15 @@ test "a very large result limit still shows the available matches and quotes" {
         assert h.run(["saffron", "--mine", "--limit", n])?.contains("saffron remains")
     }? }
 }
+
+test "a match outside both requested boundaries reports both relaxations" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("lantern stencil"))?
+        let out = h.run(["lantern", "--project", "elsewhere", "--until", "2026-01-01"])?
+        assert out.contains("From all projects") && out.contains("From all time") && out.contains("lantern stencil")
+        let quote = h.run(["lantern", "--mine", "--project", "elsewhere", "--until", "2026-01-01"])?
+        assert quote.contains("From all projects") && quote.contains("From all time") && quote.contains("lantern stencil")
+        assert h.hits(["lantern", "--project", "elsewhere", "--until", "2026-01-01"])?.len() == 0
+        assert h.run(["absent", "--project", "elsewhere", "--until", "2026-01-01"])?.starts_with("Nothing found.")
+    }? }
+}

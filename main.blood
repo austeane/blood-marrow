@@ -536,7 +536,6 @@ priv fn find(home: str, move have: Option<Catalog>, f: Find)
             found = search(c, segs, mut q)?
         }
         if found.len() == 0 && (q.since > 0 || q.until < u32.MAX) {
-            out.clear()
             out.push_str("Nothing in those days. From all time:\n")
             q.since = 0
             q.until = u32.MAX
