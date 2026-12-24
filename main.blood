@@ -712,6 +712,8 @@ priv fn show_budgeted(c: Catalog, segs: Vec<Segment>, mut cache: ViewCache, foun
     }
 }
 
+struct Quote { opening: str, seg: u64, doc: u64, line: str, notes: str = "", more: u64 = 0 }
+
 /// Single texts, such as what the person typed, as dated quotes, best first; the same text twice is shown once.
 priv fn quotes(c: Catalog, segs: Vec<Segment>, mut cache: ViewCache, found: Vec<Found>, q: Query, most: u64, mut u: Unpacked, mut out: std.bytes.Bytes)
     needs { std.sys.Clock, std.sys.Fs } fails { Damaged } {
@@ -725,27 +727,49 @@ priv fn quotes(c: Catalog, segs: Vec<Segment>, mut cache: ViewCache, found: Vec<
     let norm0 = if every > 0.0 { top / every } else { 1.0 }
     let qual = std.num.clamp(norm0 / NORM_FULL, 0.25, 1.0)
     let budget = ((scaled_limit(most, QUOTE_BUDGET) / 12).to_f64() * qual).to_u64()
-    // The same words sent to many sessions are shown once: a copy, or a prompt a script fills in.
-    let shown: Vec<str> = []
+    // Keep each opening once. Point out changed endings without spending another full slot.
+    let shown: Vec<Quote> = []
+    let seen: Map<u64, bool> = Map.new()
+    let prior = Unpacked.new()
     let used: u64 = 0
     for (p, twin) in picks {
         if shown.len() >= 3 && (used >= budget || (top > 0.0 && p.score < top * 0.35)) { break }
         let (seg, doc) = (p.seg.to_u64(), p.doc.to_u64())
         cache.unpack(segs, seg, doc, mut u)?
+        let hash = std.hash.wyhash(u.text(doc), 0)
+        if seen.lookup(hash) is .Some(_) { continue }
+        seen.insert(hash, true)
         let start = std.bytes.Bytes.new()
         put_flat(u.text(doc), 60, mut start)
-        let whole = start.to_str() ?? ""
-        if shown.contains(whole) { continue }
+        let opening = start.to_str() ?? ""
+        let at = for i in 0..shown.len() { if shown[i].opening == opening { break i } } else { shown.len() }
+        let d = cache.doc(segs, seg, doc)?
+        if at < shown.len() {
+            shown[at].more += 1
+            if shown[at].more > 2 { continue }
+            cache.unpack(segs, shown[at].seg, shown[at].doc, mut prior)?
+            let raw = u.text(doc)
+            let from = floor_cut(raw, std.bytes.common_prefix_len(raw, prior.text(shown[at].doc)))
+            start.clear()
+            put_flat(raw[from..raw.len()], 54, mut start)
+            let change = if start.len() == 0 { "[ends here]" } else { start.to_str() ?? "" }
+            shown[at].notes.push(" (also ${id_of(c.sources[d.file], twin)} ${d.line}: ...$change)")
+            continue
+        }
         let room = if used < budget { budget - used } else { 200 }
         let cap: u64 = if shown.len() == 0 { 800 } else { 400 }
         let width = std.num.min(cap, std.num.max(200u64, room))
         let text = passage(u.text(doc), q, width)
-        let d = cache.doc(segs, seg, doc)?
-        let before = out.len()
-        out.push_str("${when_day(d.at)} ${project_of(c.sources[d.file].cwd)} ${id_of(c.sources[d.file], twin)} ${d.line}: $text\n")
-        used += out.len() - before
-        shown.push(whole)
+        let line = "${when_day(d.at)} ${project_of(c.sources[d.file].cwd)} ${id_of(c.sources[d.file], twin)} ${d.line}: $text"
+        used += line.len() + 1
+        shown.push(Quote { opening, seg, doc, line })
         if shown.len() == most { break }
+    }
+    for item in shown {
+        out.push_str(item.line)
+        out.push_str(item.notes)
+        if item.more > 2 { out.push_str(" +${item.more - 2} more") }
+        out.push_byte('\n')
     }
 }
 

@@ -447,3 +447,58 @@ test "show still reaches a reply across the same request's tool calls" {
         assert narrow.contains("tool steps") && narrow.contains("6 agent: The copper box is closed.")
     }? }
 }
+
+test "similar requests keep both endings but exact copies appear once" {
+    provide { Real } { at_home { mut h =>
+        let start = "For the next shipment please keep the cobalt paint in the container with the "
+        let first = said("${start}blue lid.")
+        put(h.file(), "${first}${said("${start}green lid.")}$first")?
+        let out = h.run(["cobalt", "container", "--mine"])?
+        assert out.count("blue lid") == 1 && out.count("green lid") == 1
+    }? }
+}
+
+test "two commands can differ only in their last argument" {
+    provide { Real } { at_home { mut h =>
+        let cmd = "parcel inspect --warehouse northern --product ultramarine --department paint --bin "
+        put(h.file(), "${said("find the packages")}${called("1", "${cmd}forty")}${called("2", "${cmd}twenty")}")?
+        let out = h.run(["parcel", "ultramarine", "--commands"])?
+        assert out.count("--bin ") == 1 && out.contains("forty") && out.contains("twenty")
+        assert out.contains("(also a 2: ...forty)") || out.contains("(also a 3: ...twenty)")
+    }? }
+}
+
+test "near copies keep one full quotation with two addressed changes and a count" {
+    provide { Real } { at_home { mut h =>
+        let start = "Send the red albatross shipment into the storage room with the large "
+        let lines = ""
+        for tone in ["north", "south", "green", "white", "black", "north"] { lines.push(said("${start}$tone gate.")) }
+        put(h.file(), "${lines}${said("another albatross shipment")}")?
+        let out = h.run(["albatross", "shipment", "--mine"])?
+        assert out.count("storage room") == 1 && out.count("also a ") == 2
+        assert out.contains("+2 more") && out.contains("another albatross shipment")
+        assert !h.run(["albatross", "shipment", "--mine", "--limit", "1"])?.contains("also a ")
+    }? }
+}
+
+test "near copies keep accented differences readable and masked" {
+    provide { Real } { at_home { mut h =>
+        let start = "When you store the albatross samples in this building please put the placard on the "
+        let long = "entrée ".repeat(80)
+        put(h.file(), "${said("${start}écran DB_PASSWORD=secrethere $long")}${said("${start}île DB_PASSWORD=secrethere $long")}")?
+        let out = h.run(["albatross", "placard", "--mine"])?
+        assert out.contains("also a ") && out.contains("île") && out.contains("écran")
+        assert out.contains("[secret]") && !out.contains("secrethere") && !out.contains("�")
+        assert out.len() - out.find("(also a ")? < 80
+    }? }
+}
+
+test "a shortened quote has a location even if it ends at the point of difference" {
+    provide { Real } { at_home { mut h =>
+        let start = "For the next shipment please keep the cobalt paint in the container with the blue lid"
+        put(h.file(), "${said(start)}${said("${start} until Monday")}")?
+        let out = h.run(["cobalt", "container", "--mine"])?
+        assert out.count("blue lid") == 1
+        assert out.contains("(also a 1: ...[ends here])") || out.contains("(also a 2: ...until Monday)")
+    }? }
+}
