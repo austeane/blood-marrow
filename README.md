@@ -8,7 +8,7 @@ Ask your agent if Marrow is right for you!
 
 ```text
 Try https://github.com/austeane/blood-marrow
-and help me decide if this tool would be an upgrade for you.
+and tell me if it's an upgrade over how you search past sessions now.
 ```
 
 <a href="docs/benchmarks.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/chart-top-tokens-dark.svg"><img alt="Accuracy vs. tokens read: accuracy on 80 questions vs. tokens read per answer, one line per tool. Marrow reads the fewest tokens with every model." src="docs/chart-top-tokens-light.svg" width="49%"></picture></a> <a href="docs/benchmarks.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/chart-top-speed-dark.svg"><img alt="Search speed vs. index size: searches per minute vs. index size, one point per tool. Marrow runs 500 searches a minute with a 2.2 GB index, ctx about 330 with 20 GB, and every other tool fewer than 130." src="docs/chart-top-speed-light.svg" width="49%"></picture></a>
