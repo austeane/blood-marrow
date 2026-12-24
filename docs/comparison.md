@@ -46,7 +46,7 @@ A Claude Sonnet agent answered 36 questions about 872 public sessions, with one 
 
 | | Right | Partly | Wrong | Not found | Tokens read | Commands | Cents per answer |
 |---|--:|--:|--:|--:|--:|--:|--:|
-| **Marrow** | 35 | 1 | 0 | 0 | **2,000** | 4.2 | **4** |
+| **Marrow** | 35 | 1 | 0 | 0 | **2,100** | 4.5 | **4** |
 | **memex** with embeddings | 35 | 0 | 1 | 0 | 13,700 | 4.2 | 15 |
 | **episodic-memory** | 34 | 0 | 1 | 1 | 13,300 | 6.3 | 14 |
 | only grep, rg, jq and the like | 34 | 0 | 2 | 0 | 8,500 | 5.9 | 10 |

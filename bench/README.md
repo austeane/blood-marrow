@@ -120,14 +120,14 @@ funes prints six times as much per search as Marrow, so "answer shown" compares 
 |---|---|---|
 | Marrow, as it is | 48%, 790 | 33%, 740 |
 | Marrow, `--limit 100` | 48%, 3,790 | 33%, 3,750 |
-| Marrow, first hit opened | 57%, 1,600 | 42%, 1,290 |
+| Marrow, first hit opened | 58%, 1,600 | 42%, 1,290 |
 | Marrow, first four hits opened | 63%, 4,270 | 46%, 3,290 |
-| Marrow, all six opened | 63%, 6,070 | 49%, 4,670 |
+| Marrow, all six opened | 64%, 6,060 | 49%, 4,690 |
 | funes, as it is | 75%, 4,830 | 69%, 3,630 |
 
 So funes shows the answer more often with the same amount of text, too. All rows use 6 to 12 words. funes with less text has not been measured yet; `budget.py` can do it.
 
-More sessions add nothing for Marrow, since the later ones are single lines. On the 240 there are 44 questions where funes shows the answer and Marrow doesn't after four hits are opened, and 14 the other way round. In nearly all of the 44, the answer stands in what a person or an agent wrote, which Marrow keeps whole, and in 29 Marrow had the right session first. In those 29, the answer stood in a message that Marrow had shown a piece of 7 times, 1 or 2 messages away 5 times, 3 to 10 away 5 times and further away 12 times. So Marrow often finds the right session and shows the wrong part of it.
+More sessions add nothing for Marrow, since the later ones are single lines. On the 240 there are 44 questions where funes shows the answer and Marrow doesn't after four hits are opened, and 15 the other way round. In nearly all of the 44, the answer stands in what a person or an agent wrote, which Marrow keeps whole, and in 29 Marrow had the right session first. In those 29, the answer stood in a message that Marrow had shown a piece of 7 times, 1 or 2 messages away 5 times, 3 to 10 away 5 times and further away 12 times. So Marrow often finds the right session and shows the wrong part of it.
 
 ## The agent test
 
@@ -138,7 +138,7 @@ A separate Sonnet session compares each answer with the passage that holds it: r
 - **Tokens read** is what the tool printed over the whole question, in characters divided by four. The table gives the median. The tool's guide, which every agent also reads, is not counted (1,300 tokens for Marrow, 1,700 to 7,300 for the others).
 - **Dollars** are what Claude Code reports for one answer at list prices, with the guide and all reading, without the grading.
 - **episodic-memory** was tested on 23 December, later than most of the others. Its skill tells agents to use its MCP server, so they got that server's two tools, `search` and `read`, in the same sandbox. Its skill prefers a separate search agent (Claude Haiku), which reads the sessions and hands back a summary. We used its second way, without that agent, so that the same model reads everything for every tool. With the search agent the main agent would read less. Its summaries were off, since Claude would write them over the network.
-- **Marrow** was tested again on 23 December, with the build that was released as 0.1.0 and its guide. An earlier build had 36 right.
+- **Marrow** was tested again on 23 December, with the build that was released as 0.1.0 and its guide. Two earlier builds had 35 and 36 right.
 - **A tool that always fails** (`broken`) got 0 of 8, so the agents don't know the answers from elsewhere.
 - **With 36 questions, a gap of up to 5 right answers can be chance.** The highest had 35 and the lowest 31 (p = 0.2).
 - **Each agent had one try per question.** Another run would give slightly other numbers.
