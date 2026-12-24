@@ -1,2 +1,5 @@
 # Files stay as they are on every system: some tests compare them byte for byte.
 * -text
+
+# The benchmark is not part of the program.
+bench/** linguist-vendored

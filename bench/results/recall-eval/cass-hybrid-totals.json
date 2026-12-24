@@ -1,0 +1,11 @@
+{
+ "version": "cass 0.12.0",
+ "index": {
+  "mb": 345.1
+ },
+ "note": "Stopped before whole questions, so only totals were kept, not each question.",
+ "totals": [
+  "cass-hybrid short first 55% top5 80% answer shown 27% after opening 29% tokens 2640 / 4133",
+  "cass-hybrid words first 54% top5 80% answer shown 38% after opening 42% tokens 2721 / 4253"
+ ]
+}

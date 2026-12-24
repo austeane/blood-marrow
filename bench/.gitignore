@@ -1,0 +1,7 @@
+# what a run makes
+data/
+data-re/
+tools/
+out*/
+work/
+__pycache__/

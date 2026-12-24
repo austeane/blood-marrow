@@ -1,0 +1,240 @@
+{"id": "q001", "short": "denormal fix A/B", "words": "PR 148 denormal fix blas backend speedup first A/B Intel box"}
+{"id": "q002", "short": "denormal stall fixes", "words": "two candidate fixes denormal subnormal stall compared Intel box flush zero"}
+{"id": "q003", "short": "ORT slower torch", "words": "Mac reranker ONNX runtime slower than torch why cause threads Accelerate"}
+{"id": "q004", "short": "torch ORT reranker", "words": "reranker benchmark Mac torch versus onnxruntime input sizes batch sequence length"}
+{"id": "q005", "short": "PR 168 speedup", "words": "PR 168 Mac investigation blas backend 256 mixed workload times faster"}
+{"id": "q007", "short": "semantic query expansion", "words": "semantic query expansion evaluation conclusion recall quality gain not worth it"}
+{"id": "q008", "short": "gold turn ranks", "words": "recall features error analysis where gold turns ranked missed top results"}
+{"id": "q009", "short": "Hub recall download", "words": "before Hub cache recall over Hub memory downloaded MB data"}
+{"id": "q010", "short": "LTO binary size", "words": "enabling LTO shrank funes macOS release binary size MB"}
+{"id": "q011", "short": "LTO variants Mac", "words": "thin versus fat LTO release build time size comparison Mac"}
+{"id": "q012", "short": "compact summary cost", "words": "rerank triage compact arm summary generation cost tokens dollars"}
+{"id": "q013", "short": "funes-memory agent demo", "words": "agent demo over huggingface funes-memory how it went results"}
+{"id": "q015", "short": "slow merged recall", "words": "issue 193 after first perf fix merged local remote recall still slow"}
+{"id": "q017", "short": "index rebuild time", "words": "rebuild indexes large funes memory duration 64 core Linux minutes"}
+{"id": "q018", "short": "first indexing speed", "words": "first time indexing Claude sessions Mac speed chunks per second minutes"}
+{"id": "q019", "short": "unit_keys caching", "words": "unit_keys cache speedup before after timing"}
+{"id": "q020", "short": "push reindex fix", "words": "push reindex fix difference Open-SWE traces memory time before after"}
+{"id": "q021", "short": "issue 56 truncation", "words": "issue 56 truncated recall hits severity how bad assessment"}
+{"id": "q022", "short": "update check review", "words": "review update check added to MCP status findings bug"}
+{"id": "q023", "short": "add missing memory", "words": "issue 72 last step test funes add nonexistent Hub memory behaviour"}
+{"id": "q024", "short": "Stop hook embedding", "words": "July 4 third automatic Claude Stop hook firing embedding took seconds"}
+{"id": "q025", "short": "first auto indexing", "words": "Claude Stop hook first automatic indexing picked up sessions turns chunks"}
+{"id": "q026", "short": "buffer reuse blas", "words": "Linux box buffer reuse blas backend speed improvement allocation"}
+{"id": "q027", "short": "blas versus ort", "words": "Linux box blas backend compared with ort benchmark faster slower"}
+{"id": "q028", "short": "two-machine push prototype", "words": "discarded two machine push prototype round trip test compared previous version"}
+{"id": "q029", "short": "shallow indexing overhead", "words": "shallow indexing review overhead no-op index run nothing to do"}
+{"id": "q030", "short": "download count high", "words": "dacorvo funes-nvidia-Open-SWE-Traces Hub dataset downloads unexpectedly high why"}
+{"id": "q031", "short": "supported agents audience", "words": "which coding agents should funes support based on their audience"}
+{"id": "q032", "short": "hello corpus decision", "words": "funes built-in hello corpus decision keep remove demo"}
+{"id": "q033", "short": "auto publish Hub", "words": "funes index automatically publishing to Hub on its own opinion"}
+{"id": "q034", "short": "store lock placement", "words": "where to implement store lock in funes writer lock layer"}
+{"id": "q035", "short": "integration bundle scope", "words": "harness integration bundle scope decided what it includes"}
+{"id": "q036", "short": "legacy install migration", "words": "where to handle migration of legacy funes installs decision"}
+{"id": "q037", "short": "PR 137 secrets", "words": "PR 137 secrets scanning fix proposal outcome closed rejected replaced"}
+{"id": "q038", "short": "issue 179 plan", "words": "issue 179 plan approach proposed implementation steps"}
+{"id": "q039", "short": "rows_with_ids slow", "words": "rows_with_ids filter slow regression which commit change caused it"}
+{"id": "q040", "short": "lance 7 pin", "words": "why funes pinned lance 7 versions behind latest major upgrade"}
+{"id": "q041", "short": "model ages", "words": "funes pinned embedder reranker models release date old July 2026"}
+{"id": "q042", "short": "CI integration tests", "words": "PR 128 does funes CI run all integration tests ignored"}
+{"id": "q043", "short": "MCP protocol pin", "words": "MCP protocol version pin origin reason rmcp hardcoded funes"}
+{"id": "q044", "short": "pi startup test", "words": "pi startup test CI failure cause"}
+{"id": "q045", "short": "get hint memory", "words": "get hint under recall hit which memory name should show"}
+{"id": "q046", "short": "record harness decision", "words": "recording which harness in funes memories decided column"}
+{"id": "q047", "short": "add harness column", "words": "lance operation chosen add harness column existing memories add_columns migration"}
+{"id": "q048", "short": "turns-file converters requirement", "words": "turns file indexing path converters bundles text-first handoff shallow index requirement"}
+{"id": "q049", "short": "partial spool files", "words": "partially indexed spool turn files handling keep delete resume"}
+{"id": "q050", "short": "refresh agent integration", "words": "September 22 owner wants existing agent integration refreshed update command"}
+{"id": "q051", "short": "per-agent automation", "words": "where does per-agent automation belong hooks integration scripts"}
+{"id": "q052", "short": "add update flag", "words": "funes add update flag decision keep remove"}
+{"id": "q053", "short": "porcelain versus format", "words": "porcelain flag alongside format for recall human output opinion"}
+{"id": "q054", "short": "funes ask experiment", "words": "experiment comparing ways of running funes ask results winner"}
+{"id": "q055", "short": "raw Codex traces", "words": "fetch raw Codex traces from Hub possible dataset availability"}
+{"id": "q056", "short": "fzf enter nothing", "words": "enter key did nothing in fzf picker cause binding"}
+{"id": "q057", "short": "PR 183 time limits", "words": "review PR 183 indexing time limits findings budget timeout"}
+{"id": "q058", "short": "sketch cache clearing", "words": "session sketch cache cleared when invalidation"}
+{"id": "q059", "short": "0.11.0 build failed", "words": "funes 0.11.0 release build failure cause workflow error"}
+{"id": "q060", "short": "LongMemEval _s", "words": "LongMemEval store name ends _s meaning variant"}
+{"id": "q061", "short": "issue 110 verification", "words": "first verification of proposed issue 110 fix reported result"}
+{"id": "q062", "short": "repo column backfill", "words": "local backfill of repo column how it went rows filled"}
+{"id": "q064", "short": "1.4.0 install upgrade", "words": "isolated install upgrade scenarios Mac before 1.4.0 release results"}
+{"id": "q065", "short": "push test stack", "words": "push round trip test stack size CI overflow RUST_MIN_STACK"}
+{"id": "q066", "short": "concurrent Hub writers", "words": "June Hub writes added protection against two concurrent writers parent commit"}
+{"id": "q067", "short": "release rerun x86_64", "words": "first release workflow rerun failed x86_64 Linux why"}
+{"id": "q068", "short": "hermes opencode storage", "words": "storage cost of supporting hermes and opencode sessions size estimate"}
+{"id": "q069", "short": "memory benchmark choice", "words": "long-term memory benchmark chosen evaluate funes LongMemEval LoCoMo why"}
+{"id": "q070", "short": "hermes memory providers", "words": "funes approach versus hermes memory providers difference"}
+{"id": "q071", "short": "why not summarize", "words": "funes does not summarize sessions into facts reasons faithfulness provenance privacy"}
+{"id": "q072", "short": "ask cost comparison", "words": "funes ask compaction cost comparison wrong why grounding branch needed"}
+{"id": "q073", "short": "ask attribution A/B", "words": "first compaction cost A/B funes ask attribution shipped prompt whole-turn variant"}
+{"id": "q074", "short": "session details prompt", "words": "adding session details metadata to funes ask prompt opinion"}
+{"id": "q075", "short": "ask Claude isolation", "words": "is Claude run by funes ask isolated from user configuration settings"}
+{"id": "q076", "short": "ask tools disabled", "words": "funes ask agent can it still run tools disallowed"}
+{"id": "q077", "short": "BTree chunk id", "words": "shallow index BTree scalar index on chunk ids decision"}
+{"id": "q078", "short": "PR 184 lifecycle", "words": "PR 184 review isolated MCP lifecycle check finding"}
+{"id": "q079", "short": "embedding model history", "words": "Chinese sessions issue history of choosing funes embedding model"}
+{"id": "q080", "short": "Chinese support audit", "words": "September 8 audit conclusion funes support for Chinese sessions"}
+{"id": "q081", "short": "shared memory models", "words": "multiple embedding models ruling sharing memory between contributors"}
+{"id": "q082", "short": "Linux push failing", "words": "every push from Linux box failed early September cause"}
+{"id": "q083", "short": "corrupted Hub cache", "words": "handling corrupted Hub cache repair evict refetch"}
+{"id": "q084", "short": "PR 145 repair", "words": "PR 145 cache repair run on Linux box what happened"}
+{"id": "q085", "short": "agents setup scripts", "words": "integrations as setup scripts under ~/.funes/agents concern raised"}
+{"id": "q086", "short": "Claude hooks writing", "words": "Claude Code integration setup script changed how it writes hooks why"}
+{"id": "q087", "short": "Codex skill install", "words": "September integration setup scripts ruling install Codex integration with skill"}
+{"id": "q088", "short": "add pi extension", "words": "before integration registry how funes add pi installed pi extension"}
+{"id": "q089", "short": "PR 176 verification", "words": "PR 176 fix first funes add on fresh machine how verified"}
+{"id": "q090", "short": "C3 untested lifecycle", "words": "initial C3 tests drop-in integration CLI lifecycle part left untested why"}
+{"id": "q091", "short": "skip trust confirmation", "words": "funes add trust confirmation skip flag yes noninteractive"}
+{"id": "q092", "short": "sub-agent sessions", "words": "handling sub-agent sessions once agents no longer known by name"}
+{"id": "q093", "short": "issue 109 claims", "words": "issue 109 claims checked against code where fix is"}
+{"id": "q094", "short": "issue 109 remaining", "words": "issue 109 index half done what still open"}
+{"id": "q095", "short": "issue 109 docs", "words": "issue 109 documentation decision docs what to write"}
+{"id": "q096", "short": "curate gating fixture", "words": "curate gating fixture branch salvage check against issue 109 work"}
+{"id": "q097", "short": "PR 129 tests", "words": "resumed review PR 129 test suite results pass fail"}
+{"id": "q098", "short": "issue 190 fixed", "words": "was issue 190 fix already on main when filed"}
+{"id": "q099", "short": "worktree repository recording", "words": "issue 141 git worktrees what funes records about session repository"}
+{"id": "q100", "short": "issue 141 answer", "words": "issue 141 git worktrees answer reply sessions repo"}
+{"id": "q101", "short": "budgeted indexing docs", "words": "PR 196 budgeted indexing step documentation opinion"}
+{"id": "q102", "short": "pi converter comparison", "words": "JavaScript pi converter versus funes parser real pi history diff"}
+{"id": "q103", "short": "pi prototype wrong", "words": "earlier pi converter prototype what was wrong bug"}
+{"id": "q104", "short": "pi converter parity", "words": "what pi converter needed to match funes parser output"}
+{"id": "q105", "short": "pi converter speed", "words": "pi converter speed whole pi history seconds"}
+{"id": "q106", "short": "jq Claude converter", "words": "jq converter Claude Code versus funes parser real transcripts differences"}
+{"id": "q107", "short": "jq spool check", "words": "funes index check on Claude spool from jq converter result"}
+{"id": "q108", "short": "jq converter speed", "words": "jq converter speed whole Claude Code history seconds"}
+{"id": "q109", "short": "jq problem Codex", "words": "jq problem hit while building Codex converter limitation"}
+{"id": "q110", "short": "jq Codex parity", "words": "jq Codex converter compared with funes parser results"}
+{"id": "q111", "short": "unindexable Codex records", "words": "converter prototype Codex records funes cannot index"}
+{"id": "q112", "short": "Codex thinking kept", "words": "Codex converter keeps model reasoning thinking from sessions or drops"}
+{"id": "q113", "short": "Stop hook review", "words": "PR 176 review integration bundles Claude Stop hook findings"}
+{"id": "q114", "short": "GLM tie naive", "words": "agentic LongMemEval GLM funes tied naive retrieval really"}
+{"id": "q115", "short": "GLM date questions", "words": "agentic LongMemEval GLM both arms failed date questions why temporal"}
+{"id": "q116", "short": "beat naive search", "words": "LongMemEval GLM why funes did not beat naive search answers"}
+{"id": "q117", "short": "multilingual model support", "words": "issue 144 multilingual supported embedding models how user chooses settled"}
+{"id": "q118", "short": "ShareGPT Chinese test", "words": "issue 144 Chinese English ShareGPT retrieval test results"}
+{"id": "q119", "short": "FTS refresh fallback", "words": "multilingual embedder work keyword index refresh fallback actually does rebuild"}
+{"id": "q120", "short": "mixed model recall", "words": "PR 221 recall across memories embedded with different models one search"}
+{"id": "q121", "short": "default model pick", "words": "PR 221 funes add picks default embedding model how"}
+{"id": "q122", "short": "multilingual-e5 default", "words": "making multilingual-e5 default embedding model decision"}
+{"id": "q123", "short": "add model mismatch", "words": "funes add bound memory uses different embedding model than local behaviour"}
+{"id": "q124", "short": "model constants naming", "words": "embedding model constants in memory layer named and defined"}
+{"id": "q125", "short": "PR 221 throwaway", "words": "Codex review PR 221 throwaway test showed result"}
+{"id": "q126", "short": "copy between memories", "words": "push sessions from one Hub memory into another how"}
+{"id": "q127", "short": "vector index accuracy", "words": "A10G bigger embedders test huggingface funes-memory vector index recall loss recoverable"}
+{"id": "q128", "short": "refine factor latency", "words": "refine factor 10 recall latency cost over Hub A10G"}
+{"id": "q129", "short": "EmbeddingGemma port", "words": "porting EmbeddingGemma 2 into funes decision"}
+{"id": "q130", "short": "reranker pool depth", "words": "rerankers compared at pool depths funes recall actually reranks"}
+{"id": "q131", "short": "external rerank server", "words": "mid October decision delegating funes reranking to external server"}
+{"id": "q132", "short": "reranker protocols", "words": "external reranker supported protocols API Cohere Jina TEI llama.cpp"}
+{"id": "q133", "short": "time budget ownership", "words": "July onboarding indexing which module owns time budget keep indexing prompt"}
+{"id": "q134", "short": "no-op index work", "words": "funes index nothing new still does before finishing intended reindex"}
+{"id": "q135", "short": "byte-range reads Hub", "words": "lance byte range reads performance memory hosted on Hugging Face Hub"}
+{"id": "q136", "short": "llama.app MCP start", "words": "mid July llama.app web UI what could start funes MCP server"}
+{"id": "q137", "short": "llama.app integration", "words": "integrating funes with llama.app decision llama.cpp web UI"}
+{"id": "q138", "short": "GPU options A10G", "words": "run funes embedder reranker on NVIDIA GPU A10G options CUDA candle ort"}
+{"id": "q139", "short": "CUDA provider size", "words": "ort CUDA execution provider GPU support adds install size GB"}
+{"id": "q140", "short": "Linux binary size", "words": "early July funes release binary so large on Linux why"}
+{"id": "q141", "short": "Codex review 176", "words": "Codex review of PR 176 reported findings"}
+{"id": "q142", "short": "stderr assertion CI", "words": "integration tests asserting entire stderr output break in CI why"}
+{"id": "q143", "short": "Copilot Cursor PRs", "words": "bring Copilot Cursor PRs 150 154 into integrations framework user install"}
+{"id": "q144", "short": "codex without jq", "words": "funes add codex machine without jq installed behaviour"}
+{"id": "q145", "short": "first add indexes", "words": "converters replaced built-in parsers first funes add Hub memory new machine indexes"}
+{"id": "q146", "short": "update latest version", "words": "funes update fetches latest release version from bucket how"}
+{"id": "q147", "short": "restart notice MCP", "words": "MCP tools notice telling agents restart after funes update decision"}
+{"id": "q148", "short": "delta sub-indexes", "words": "recall latency quality as delta sub-indexes pile up beside base index"}
+{"id": "q149", "short": "PR 70 compaction", "words": "PR 70 commit compacting indexes after several pushes interaction reindex fix"}
+{"id": "q150", "short": "stack overflow cause", "words": "shallow indexing branch push round trip test stack overflow root cause"}
+{"id": "q151", "short": "hook script launch", "words": "PR 176 review pi hermes integrations how they start hook script problem"}
+{"id": "q152", "short": "pi catch-up sweep", "words": "PR 176 review pi extension catch-up sweep bug"}
+{"id": "q153", "short": "register with Codex", "words": "July first test registering funes MCP with Codex result"}
+{"id": "q154", "short": "PR 50 Copilot", "words": "checking Copilot review comments on PR 50 findings valid"}
+{"id": "q155", "short": "lance atomic commit", "words": "latest lance release funes workaround atomic Hub commit memory update still needed"}
+{"id": "q156", "short": "PR 122 comments", "words": "PR 122 inline review comments verified against code hold up"}
+{"id": "q157", "short": "Kimi review 176", "words": "PR 176 review done in pi with Kimi model reported"}
+{"id": "q158", "short": "PR 134 pruning", "words": "Copilot pruning order comment PR 134 initial assessment"}
+{"id": "q159", "short": "leftover hermes entries", "words": "PR 134 key rename leftover hermes entries decision cleanup"}
+{"id": "q160", "short": "weights header check", "words": "PR 189 weight loading optimization review asked check weights file header"}
+{"id": "q161", "short": "turn numbering contract", "words": "mid September Codex schema review turn numbering contract problem"}
+{"id": "q162", "short": "release cache key", "words": "GitHub Actions caches release cache key change PR 61 what showed"}
+{"id": "q163", "short": "funes use command", "words": "issue 72 funes add work decision about funes use command"}
+{"id": "q164", "short": "recall get project", "words": "when recall get gained project filter and why"}
+{"id": "q165", "short": "Codex plugin versions", "words": "funes Codex plugin integration oldest Codex CLI version supported older differ"}
+{"id": "q166", "short": "hermes extension points", "words": "hermes extension points hooks plugins how funes installs automation"}
+{"id": "q167", "short": "FTS build failure", "words": "shallow index failed full-text index build how funes should treat it"}
+{"id": "q168", "short": "missing vectors probe", "words": "initial Linux probe shallow indexing cost finding rows lacking vectors"}
+{"id": "q169", "short": "partial agent install", "words": "pre 1.4.0 lifecycle tests Linux first funes add stopped partway problem"}
+{"id": "q170", "short": "issue 190 rebuilds", "words": "issue 190 funes index main still rebuilds both indexes every run"}
+{"id": "q171", "short": "reindex time spent", "words": "before September refactor where time went reindexing already indexed sessions"}
+{"id": "q172", "short": "third-party harnesses", "words": "third-party harnesses place in September redesign of funes indexing"}
+{"id": "q173", "short": "denormal no effect", "words": "PR 148 denormal fix no effect first Linux benchmark why"}
+{"id": "q174", "short": "subnormal attention weights", "words": "how common subnormal attention weights blas forward pass by workload percent"}
+{"id": "q175", "short": "PR 129 codex tests", "words": "checking PR 129 codex test changes Linux box revealed"}
+{"id": "q176", "short": "Codex skill directories", "words": "Codex CLI loads skills from which user level directories"}
+{"id": "q177", "short": "pre-existing indexing bug", "words": "shallow indexing commits guideline review reproduced pre-existing indexing bug"}
+{"id": "q178", "short": "recall without FTS", "words": "shallow index regression recall on memory without full-text index demonstrated"}
+{"id": "q179", "short": "shell-quoting store label", "words": "shell quote store label in recall get hints decision"}
+{"id": "q180", "short": "pi project-scope leftovers", "words": "funes add pi leftovers of earlier project scope install decision"}
+{"id": "q181", "short": "merge LongMemEval stores", "words": "merging per-question LongMemEval stores speed up corpus-wide store build"}
+{"id": "q182", "short": "corpus spot-check", "words": "published LongMemEval corpus store recall spot check results"}
+{"id": "q183", "short": "JSONL turns format", "words": "JSONL turns format ruling unknown fields invalid turns file detection"}
+{"id": "q184", "short": "GitHub issues search", "words": "semantic search over project GitHub issues and PRs offered with funes"}
+{"id": "q185", "short": "turns role field", "words": "funes turns format role field decision"}
+{"id": "q186", "short": "PR 143 Hub reads", "words": "PR 143 effect on reading memories from Hub found"}
+{"id": "q187", "short": "push row selection", "words": "PR 143 selecting rows to push speed versus old filter"}
+{"id": "q190", "short": "no sessions message", "words": "PR 130 funes index no sessions message stdout or stderr why"}
+{"id": "q191", "short": "skip tool results", "words": "PR 156 skipping tool results at indexing time response rejected"}
+{"id": "q192", "short": "unanswered ask suggestion", "words": "funes ask recalled passages do not answer question suggest user what"}
+{"id": "q193", "short": "wait animation random", "words": "funes ask wait animation random pick always same one Mac"}
+{"id": "q194", "short": "Hermes database failure", "words": "July funes index failed on Hermes sqlite database Mac why"}
+{"id": "q195", "short": "gutter bar abandoned", "words": "gutter bar beside funes ask answer dropped why"}
+{"id": "q196", "short": "local write lock", "words": "does funes local store need write lock check conclusion"}
+{"id": "q197", "short": "scrub concurrent writer", "words": "funes scrub when another operation already writing local store behaviour"}
+{"id": "q198", "short": "PR 132 fix", "words": "outside contributor PR 132 fix for issue 115 review held up"}
+{"id": "q199", "short": "per-session state", "words": "issue 115 fix what funes must remember per indexed session"}
+{"id": "q200", "short": "benchmark README check", "words": "October 2026 check funes benchmark README findings stale"}
+{"id": "q201", "short": "bench_recall Hub leg", "words": "bench_recall 64 thread AMD Linux Hub versus local latency"}
+{"id": "q202", "short": "README timings", "words": "keep measured timings in benchmark README decision remove numbers"}
+{"id": "q203", "short": "wiring command rename", "words": "original name of funes command wiring into agent why renamed"}
+{"id": "q204", "short": "PR 124 Copilot", "words": "Copilot review PR 124 found which comments held up"}
+{"id": "q205", "short": "sketch cache disk", "words": "session sketch cache disk usage size growth bound"}
+{"id": "q206", "short": "PR 162 problems", "words": "Codex review PR 162 reported problems findings"}
+{"id": "q207", "short": "non-ASCII session id", "words": "PR 162 review turns file session id not plain ASCII recall"}
+{"id": "q208", "short": "aarch64 release build", "words": "late June aarch64 Linux release build restored CI failure fix"}
+{"id": "q209", "short": "agentcap pi extension", "words": "give pi recall inside agentcap sandbox which kind of extension"}
+{"id": "q210", "short": "unpushed local turns", "words": "issue 193 merging unpushed local turns into bound memory recall how"}
+{"id": "q211", "short": "issue 194 objection", "words": "issue 194 sending repository sessions to scoped memory objection reshaped"}
+{"id": "q212", "short": "push race duplicates", "words": "recompute remaining push after Hub commit conflict still duplicates rows why"}
+{"id": "q213", "short": "two machines push", "words": "guarding funes push race two machines same memory decision"}
+{"id": "q214", "short": "onboarding spec audit", "words": "first fast onboarding indexing branch audit against spec DX module responsibilities"}
+{"id": "q215", "short": "tier selection param", "words": "PR 90 budgeted first index passing tier selection to indexing calls opinion"}
+{"id": "q216", "short": "PR 90 Copilot", "words": "Copilot review comments on PR 90 what they amounted to"}
+{"id": "q217", "short": "untrained index quality", "words": "dacorvo funes-memory search quality lost indexes never retrained table grew"}
+{"id": "q218", "short": "Hub cache test", "words": "PR 192 Hub cache test failed in CI why"}
+{"id": "q219", "short": "registry security review", "words": "agent_registry branch integration registry security review most severe finding"}
+{"id": "q220", "short": "spool drain defect", "words": "agent_registry branch spool drain review most serious defect"}
+{"id": "q221", "short": "unpushed per machine", "words": "funes status which sessions yet to push shared Hub memory several machines"}
+{"id": "q222", "short": "dataset card model", "words": "legacy Hub memories dataset card missing embedding model repair"}
+{"id": "q223", "short": "frozen compact summary", "words": "handoff vs recall benchmark fresh compact summary draws versus frozen arm E"}
+{"id": "q224", "short": "unread disk data", "words": "funes missing data session wrote to disk never read back opinion"}
+{"id": "q225", "short": "scrub held rows", "words": "issue 110 funes scrub never clears rows push keeps holding back why"}
+{"id": "q226", "short": "data-URI elision leak", "words": "issue 110 first data URI elision still let screenshot base64 in"}
+{"id": "q227", "short": "picker without fzf", "words": "funes recall interactive picker drop fzf dependency plan"}
+{"id": "q228", "short": "ratatui picker bug", "words": "ratatui picker replacing fzf review most serious problem"}
+{"id": "q229", "short": "fzf browsing slow", "words": "browsing session turns fzf picker slow against Hub memory why"}
+{"id": "q230", "short": "sketch carryover request", "words": "sketch verb carried onto remove_curation branch commit message comments docs request"}
+{"id": "q231", "short": "byte-stable recall output", "words": "issue 56 fix ruling on byte stable recall agent output contract"}
+{"id": "q232", "short": "Codex to Claude", "words": "make agents call recall when work moves Codex to Claude chosen approach"}
+{"id": "q233", "short": "local vector refresh", "words": "PR 192 review how funes refreshes local vector index"}
+{"id": "q234", "short": "chunk id collision", "words": "funes-jsonl interchange schema review two different turns same chunk id"}
+{"id": "q235", "short": "shallow versus main", "words": "PR 196 shallow indexing memories versus main recall latency disk usage"}
+{"id": "q236", "short": "synthetic spool benchmark", "words": "shallow indexing versus main synthetic spool first big run per turn time"}
+{"id": "q237", "short": "rerank-triage scores", "words": "handoff vs recall rerank triage each arm score and cost"}
+{"id": "q238", "short": "arm A runs", "words": "first look rerank triage results arm A two runs finding"}
+{"id": "q239", "short": "handoff document cost", "words": "handoff vs recall benchmark which arms charged cost writing handoff document"}
+{"id": "q240", "short": "hook code organization", "words": "PR 107 funes remove added ruling on hook code organization"}
+{"id": "q241", "short": "trufflehog wrong line", "words": "PR 137 trufflehog secret line number landed in wrong text block"}
+{"id": "q242", "short": "wrong store guard", "words": "July design guard funes push wrong store confirmation when fires target passed"}
+{"id": "q243", "short": "chunk overlap limits", "words": "limits of detecting wrong store push from chunk overlap analysis"}
+{"id": "q244", "short": "old Lance versions", "words": "July macOS store copy cleanup old Lance versions removed chunk size revealed"}
+{"id": "q245", "short": "index run cost", "words": "July one funes index run time memory writes macOS incremental savings"}
+{"id": "q246", "short": "cline opencode support", "words": "September contributor cline opencode support index sessions funes does not parse"}
