@@ -2,29 +2,44 @@
 
 **Fast, small search over everything you and your coding agents said and did in past sessions.**
 
-There are already good tools for this. Marrow is worth a look because it is much faster and smaller. On 50,909 transcripts (10 GB), a search takes 0.12 seconds, and the index takes 2.2 GB and is built in about a minute. The program is one 2.3 MB file. Your agent also reads less: about 2,100 tokens per answer, against 7,400 or more with the other tools we tried.
+There are already good tools for this. Marrow is much faster and smaller, searching 50k transcripts in 0.12 seconds.
 
-**Our bet is that searching by meaning matters less as models get smarter.** Several of the other tools use embeddings, so that a search for "flaky test" can also find "fails now and then". Marrow only matches words, because a good model already knows the other names for a thing. It puts several of them into one search, and searches again if the results look wrong. In our test, agents with Marrow got as many answers right as agents with the tools that search by meaning. Doing without embeddings also keeps Marrow small: there is no model to download, and reading in a long history doesn't take hours.
+Ask your agent, and find out in just a couple of minutes: `Try https://github.com/austeane/blood-marrow and help me decide if this tool is worth me using`.
 
-Marrow reads the transcripts that Claude Code, Codex and agy (Google's Antigravity command line) already keep on your computer. It makes no network connections, and nothing runs in the background.
+**Our bet is that searching by meaning matters less as models get smarter.** All the best search tools have at least optional embeddings, so that a search for "flaky test" can also find "fails now and then".\
+Models are smart enough to search for a variety of words, and Marrow is fast enough that searching for more terms doesn't matter.\
+From our testing, agents with Marrow are certainly no less accurate, and are much more quick and token-efficient.
 
 ## How it compares
 
-| | Right, of 36 | Tokens per answer | Search time | Index size | Time to build index |
-|---|--:|--:|--:|--:|--:|
-| **Marrow** | 35 | **2,100** | **0.12 s** | **2.2 GB** | **0.5–1 min** |
-| [memex](https://github.com/nicosuave/memex) ¹ | 35 | 13,700 | 0.47 s | 8.4 GB | 1.5–3.5 min |
-| [episodic-memory](https://github.com/obra/episodic-memory) ² | 34 | 13,300 | 1.6 s | 15 GB | 3 h 25 min |
-| only grep, rg, jq | 34 | 8,500 | 17 s | none | none |
-| [funes](https://github.com/huggingface/funes) | 33 | 7,500 | 4.4 s | 23 GB | 5.6 h |
-| [cass](https://github.com/Dicklesworthstone/coding_agent_session_search) | 31 | 12,200 | 0.94 s | 29 GB | 44 min |
-| [claude-history](https://github.com/raine/claude-history) ¹ | 31 | 7,400 | 7.2 s | 3.9 GB | 2.5–4.5 min |
+| | Right, of 80 | Tokens per answer | Search time | Index size | Time to build index | Program size |
+|---|--:|--:|--:|--:|--:|--:|
+| **Marrow** | **76** | **6,300** | **0.12 s** | **2.2 GB** | **22–69 s** | **2.3 MB** |
+| [funes](https://github.com/huggingface/funes) | **76** | 16,900 | 4.4 s | 23 GB | 5.6 h | 194 MB |
+| [cass](https://github.com/Dicklesworthstone/coding_agent_session_search) ³ | 75 | 23,100 | 0.81 s | 29 GB | 44 min | 76 MB |
+| no search tool, only grep, rg and jq | 75 | 18,200 | 11 s | none | none | none |
+| [episodic-memory](https://github.com/obra/episodic-memory) ² | 74 | 24,100 | 1.3 s | 15 GB | 3 h 25 min | 762 MB |
+| [memex](https://github.com/nicosuave/memex) ¹ | 73 | 19,300 | 0.47 s | 8.4 GB | 1.5–3.5 min | 73 MB |
+| [claude-history](https://github.com/raine/claude-history) ¹ | 71 | 15,200 | 7.2 s | 3.9 GB | 2.5–4.5 min | 19 MB |
 
-**Right answers and tokens:** Claude Sonnet answered 36 questions about 872 public sessions, with one tool at a time. All of the tools did well: with so few questions, a gap of up to 5 right answers can be chance. Tokens are what the agent read from the tool for a typical question. At list prices, a typical answer cost about 4 cents with Marrow and 9 to 17 cents with the others. **Time and size:** one person's 50,909 transcripts, 10 GB, on an Apple M4 Max. Marrow, memex and funes were timed while the Mac was quieter than for the others.
+¹ With embeddings for the answers and tokens, without them for time and size. Embeddings for a history this large take hours to build. ² The agent read the sessions itself, as with the other tools. episodic-memory advises having a smaller agent read them and sum them up, which may take fewer tokens. ³ Searching by words only. Time and index size are from version 0.11.0, because 0.12.0 was much slower at making its index on this Mac.
+
+**Right answers and tokens:** Claude Opus 5.6 answered 80 questions about 872 public sessions, with one tool at a time. They are the kind of question people really ask weeks later: half remembered, spread over several sessions, or about something that changed since. A model this good finds the answer with any of them, and the gaps are small enough to be chance. Tokens are what the agent read from the tool for a typical question. At list prices, an answer cost 14 cents on average with Marrow and 36 to 59 cents with the others.
+
+**With other models:** weaker models get fewer answers right with every tool, and the tool matters more to them. With the four older or smaller ones (Haiku 4.5, Opus 4.5, Sonnet 4.6 and Haiku 5.5), funes did best, 2 to 7 answers ahead of Marrow. With Sonnet 5.6 and Opus 5.6, the tools are close together.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/models-dark.svg">
+  <img alt="Share of the 80 questions answered right, by model and tool. With Haiku 4.5 it ranges from 8 to 38 of 80, with Opus 5.6 from 71 to 76. All numbers are in docs/comparison.md." src="docs/models-light.svg">
+</picture>
+
+**Time and size:** one person's 50,909 transcripts, 10 GB, on an Apple M4 Max. The transcripts were restored from Marrow's index, because many of the originals are gone, so long tool results in them are shortened. Every tool read the same files. The search times are medians of 30 searches from the command line, each with starting the program, made in turns while the Mac did little else. The indexes were built while it was also doing other work.
+
+**In everyday use:** Opus also answered 60 questions from searches that the same person's agents had really made in that large history. Marrow got 51 right, only grep 53, funes and memex 52, cass 50, claude-history 46 and episodic-memory 45. An answer took 10,000 tokens with Marrow and 19,000 to 32,000 with the others.
 
 With funes, a single search shows the answer more often than with Marrow (75% against 48% of 240 questions). With Marrow, the agent more often searches again or opens the session.
 
-Marrow's author wrote the 36 questions and ran every tool. See [all results](docs/comparison.md) and [how to repeat them](bench/README.md); only the part on the private history can't be repeated.
+Marrow's author had the questions written and ran every tool. See [all results](docs/comparison.md) and [how to repeat them](bench/README.md); only the parts on the private history can't be repeated.
 
 | | Marrow | memex | funes | cass | claude-history | episodic-memory |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|
@@ -33,13 +48,12 @@ Marrow's author wrote the 36 questions and ran every tool. See [all results](doc
 | Screen for browsing | – | ✓ | – | ✓ | ✓ | – |
 | MCP server | – | ✓ | ✓ | ✓ | – | ✓ |
 | Filter: what you typed | ✓ | ✓ | ✓ | – | ✓ | – |
-| Finds new messages | ✓ ³ | optional | with hook | soon after | ✓ | with hook |
+| Finds new messages | ✓ ⁴ | soon after, or at once if set | with hook | soon after | ✓ | with hook |
 | Keeps deleted sessions | ✓ | – | ✓ | ✓ | – | ✓ |
-| Hides keys in its index | ✓ | optional | – | ✓ ⁴ | – | – |
+| Hides keys in its index | ✓ | optional | – | ✓ ⁵ | – | – |
 | Windows | ✓ | ✓ | ✓ | ✓ | – | ✓ |
-| Program size | 2.3 MB | 73 MB | 194 MB | 76 MB | 19 MB | 762 MB |
 
-¹ Two setups: with embeddings for the answers and tokens, without them for time and size. Embeddings for a history this large take hours to build. ² The agent read the sessions itself, as with the other tools. episodic-memory advises having a smaller agent read them and sum them up, which may take fewer tokens. ³ Codex's sandbox needs [one setting](docs/guide.md#questions) for this. ⁴ Its copy of the transcripts still holds them.
+⁴ Codex's sandbox needs [one setting](docs/guide.md#questions) for this. ⁵ Its copy of the transcripts still holds them.
 
 A dash means no, or that we found nothing about it in the tool's documents. Corrections are welcome.
 
@@ -54,7 +68,7 @@ $ marrow webhook retry policy payment failed backoff decided
   2 agent: I changed the webhook retry policy to exponential backoff with a cap of one hour. Payment events now retry eight times.
 ```
 
-`1f0c9a52` is the session and `2` is a line in it. `marrow show 1f0c9a52 2` prints that text whole, with what came before and after.
+`1f0c9a52` is the session and `2` is a line in it. `marrow show 1f0c9a52 2` prints that text, with what came before and after.
 
 ## Install
 

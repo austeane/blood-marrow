@@ -1,5 +1,7 @@
 # A benchmark for tools that search past agent sessions
 
+It belongs to [Marrow](../README.md), which is one of the tools compared here.
+
 An agent needs something from an earlier session. The benchmark asks two things about that:
 
 1. **The search.** Does the tool put the right session first, and is the answer on screen?
@@ -7,7 +9,17 @@ An agent needs something from an earlier session. The benchmark asks two things 
 
 Every tool gets the same transcripts, the same questions, the same machine and the same scoring.
 
-There are two sets of questions. We wrote one of them. The other is [recall-eval](https://huggingface.co/datasets/huggingface/recall-eval) by Hugging Face, who make a search tool of their own ([funes](https://github.com/huggingface/funes)) and had nothing to do with this one.
+The questions come in five sets:
+
+| Questions | About | For | Can you repeat it? |
+|--:|---|---|---|
+| 240 | 139 public sessions | single searches | yes |
+| 72 | 872 public sessions | single searches; 36 of them for agents | yes |
+| 80 harder ones | the same 872 | agents | yes |
+| 60 | one person's large history | agents | no, it is private |
+| 30 | the same history | single searches, and all times | no |
+
+The 240 are [recall-eval](https://huggingface.co/datasets/huggingface/recall-eval) by Hugging Face, who make a search tool of their own ([funes](https://github.com/huggingface/funes)) and had nothing to do with this benchmark. The others are ours.
 
 `python3 table.py` prints the totals of our own runs, which are in `results/`.
 
@@ -44,7 +56,7 @@ python3 budget.py data-re tools data-re/questions.jsonl budget.json marrow
 python3 behaviour.py tools work
 ```
 
-With all tools, each set takes about 3 hours on an M4 Max. Most of that is funes, memex and claude-history making or using embeddings. cass with embeddings (`cass-hybrid`) comes on top: its index took 48 minutes on the first set, and on the second it did not finish. The agents take 1 to 2 hours for all tools and cost about 34 dollars at list prices, and the grading comes on top.
+With all tools, each set takes about 3 hours on an M4 Max. Most of that is funes, memex and claude-history making or using embeddings. cass with embeddings (`cass-hybrid`) comes on top: its index took 48 minutes on the first set, and on the second it did not finish. The agents take 1 to 2 hours for all tools and cost about 34 dollars at list prices, and the grading comes on top. The [harder questions](#the-harder-questions) with Opus cost about 226 dollars for all seven tools.
 
 `run.py` leaves out a tool that is not in `tools/`. Add `--tools marrow,memex` to run only some. On a Mac, every run is cut off from the network. On Linux it is not, so there a tool may go online.
 
@@ -95,7 +107,61 @@ Both are fetched at one fixed revision. This repository holds only the questions
 
 Tools advise different ways of asking. So each question is asked in three ways, and the tables take the one that suits each tool best: `short` (2 to 4 words), `words` (6 to 12 words) and `sentence`. cass looks for all words unless they are joined with `OR`, so it is run both ways (`cass`, `cass-or`).
 
+## The harder questions
+
+`harder.jsonl` holds 80 more questions about the same 872 sessions. The first 72 turned out to be too easy for telling the tools apart: with Claude Opus, agents got all 36 right with Marrow and with funes. The harder ones are meant to be hard the way real questions are.
+
+| Kind | Questions | What makes it hard | For example |
+|---|--:|---|---|
+| `vague` | 23 | The person remembers the matter but not its words. | "How do I retry all the uploads the CLI recorded as failed without picking out the sessions myself?" |
+| `several` | 18 | The answer is spread over several sessions. | "Where are we with the four growth priorities for Code Insights, what's done and what's still open?" |
+| `changed` | 16 | Something was decided and later changed. | "Where did we decide code-insights telemetry should be sent, for the CLI and for the dashboard, and why not the same place?" |
+| `lookalike` | 13 | Another session has a similar answer, and acting on it would be a mistake. | "A code-insights user can't get past Test Connection for llama.cpp in the settings, it says invalid JSON. Which release fixed that, and what was wrong?" |
+| `never` | 10 | It never happened, or was never settled. | "Did we ever do the Show HN for Code Insights?" |
+
+**How they were written.** Several Claude Opus sessions read the transcripts with a plain reading script and grep. They were not told which tools would be compared. For each question they had to say what the person does with the answer, and they dropped the ones where nothing came to mind. Each question has the full answer, the points a right reply must have (`must`), tempting wrong answers (`wrong`) and the quotes that it rests on (`sources`).
+
+**How they were checked.** A script made sure that every quote stands where it is said to. OpenAI's GPT-6.3 Astra then checked every question against the sessions, without knowing the tools either. In its last round it left 71 as they were and corrected 9. The file was fixed before any tool was run on it and hasn't been changed since.
+
+**How they are graded.** As in [the agent test](#the-agent-test), but the grader sees the answer, the points and the tempting wrong answers instead of one passage. For `never`, a reply is right if it says that it didn't happen or that nothing of the kind was found.
+
+```bash
+python3 agents.py data tools out-harder --questions harder.jsonl --model opus
+python3 agents.py data tools out-harder-haiku --questions harder.jsonl --model haiku --mine   # older or smaller models
+```
+
+**What could favour one tool.**
+
+- Claude wrote the questions for Marrow's author. To keep that from mattering, neither the writers nor the checker were told which tools would be compared.
+- The writers looked for the answers with grep, so every answer can be found with grep. That may help the tools that match words, and Marrow is one of them.
+- A tool that always fails got 2 of 80 with Opus. Those two can be answered from general knowledge.
+- The runs took place on a busy Mac, several at a time, so we publish no times for them. An answer that was cut off by the limit of 10 minutes was asked once more, and the second answer counts. That happened to four answers, all by Sonnet 4.6 with only grep. Three of them were cut off again and count as not right.
+
+**The rule.** Before the first run we wrote down when we would say that Marrow is no worse than the others: with Opus, over these questions and the 60 private ones together, Marrow must be at most 10 points behind the best other tool at the lower end of the 95% interval. The interval comes from comparing the tools question by question (10,000 bootstrap samples). [docs/comparison.md](../docs/comparison.md#both-sets-together) has the result.
+
+`results/harder/` has every answer and grade, one folder per model.
+
+### The older models answered twice
+
+Claude Code tells the model the address of the account that is signed in. The public sessions show other people's names, so in our first round the four older or smaller models sometimes searched for that account, or said that the sessions weren't the person's own, and gave up. In real use the sessions are the person's own, so this was a fault of the test. It hardly touched Marrow and hurt others more.
+
+For the second round we added one sentence to the question, the same for every tool (`--mine`): "All of these sessions are mine, whatever user name or account they show." We decided before the second round that its answers count, whatever comes out, and that the sentence would not be changed after its first try. It didn't work every time: with Sonnet 4.6 and episodic-memory, 8 of the answers that weren't right still mention the account, after 16 in the first round.
+
+| Right, of 80: first → second round | Haiku 4.5 | Opus 4.5 | Sonnet 4.6 | Haiku 5.5 |
+|---|--:|--:|--:|--:|
+| **Marrow** | 37 → 35 | 46 → 48 | 48 → 48 | 48 → 50 |
+| funes | 41 → 38 | 54 → 50 | 44 → 51 | 53 → 57 |
+| memex | 33 → 32 | 37 → 44 | 43 → 40 | 41 → 53 |
+| claude-history | 32 → 27 | 37 → 39 | 42 → 35 | 38 → 40 |
+| episodic-memory | 21 → 25 | 35 → 38 | 30 → 36 | 35 → 41 |
+| cass | 23 → 22 | 26 → 30 | 20 → 30 | 15 → 20 |
+| only grep | 14 → 8 | 22 → 27 | 25 → 38 | 40 → 44 |
+
+Sonnet 5.6 and Opus 5.6 answered once, without the sentence. They searched for the account in at most 2 of the 80 questions with any tool.
+
 ## What is measured
+
+`run.py` prints these for every tool:
 
 | | |
 |---|---|
@@ -127,7 +193,7 @@ funes prints six times as much per search as Marrow, so "answer shown" compares 
 
 So funes shows the answer more often with the same amount of text, too. All rows use 6 to 12 words. funes with less text has not been measured yet; `budget.py` can do it.
 
-More sessions add nothing for Marrow, since the later ones are single lines. On the 240 there are 44 questions where funes shows the answer and Marrow doesn't after four hits are opened, and 15 the other way round. In nearly all of the 44, the answer stands in what a person or an agent wrote, which Marrow keeps whole, and in 29 Marrow had the right session first. In those 29, the answer stood in a message that Marrow had shown a piece of 7 times, 1 or 2 messages away 5 times, 3 to 10 away 5 times and further away 12 times. So Marrow often finds the right session and shows the wrong part of it.
+Marrow prints 6 sessions. With a higher `--limit` it adds more, but only one line for each, so the answer isn't shown more often. On the 240 there are 44 questions where funes shows the answer and Marrow doesn't after four hits are opened, and 15 the other way round. In nearly all of the 44, the answer stands in what a person or an agent wrote, which Marrow keeps whole, and in 29 Marrow had the right session first. In those 29, the answer stood in a message that Marrow had shown a piece of 7 times, 1 or 2 messages away 5 times, 3 to 10 away 5 times and further away 12 times. So Marrow often finds the right session and shows the wrong part of it.
 
 ## The agent test
 
@@ -137,19 +203,32 @@ A separate Sonnet session compares each answer with the passage that holds it: r
 
 - **Tokens read** is what the tool printed over the whole question, in characters divided by four. The table gives the median. The tool's guide, which every agent also reads, is not counted (1,300 tokens for Marrow, 1,700 to 7,300 for the others).
 - **Dollars** are what Claude Code reports for one answer at list prices, with the guide and all reading, without the grading.
-- **episodic-memory** was tested on 23 December, later than most of the others. Its skill tells agents to use its MCP server, so they got that server's two tools, `search` and `read`, in the same sandbox. Its skill prefers a separate search agent (Claude Haiku), which reads the sessions and hands back a summary. We used its second way, without that agent, so that the same model reads everything for every tool. With the search agent the main agent would read less. Its summaries were off, since Claude would write them over the network.
-- **Marrow** was tested again on 23 December, with the build that was released as 0.1.0 and its guide. Two earlier builds had 35 and 36 right.
+- **episodic-memory:** its skill tells agents to use its MCP server, so they got that server's two tools, `search` and `read`, in the same sandbox. Its skill prefers a separate search agent (Claude Haiku), which reads the sessions and hands back a summary. We used its second way, without that agent, so that the same model reads everything for every tool. With the search agent the main agent would read less. Its summaries were off, since Claude would write them over the network.
+- **Marrow** was tested three times: with two earlier builds (35 and 36 right) and with 0.1.0 and its guide (35). The table shows 0.1.0.
 - **A tool that always fails** (`broken`) got 0 of 8, so the agents don't know the answers from elsewhere.
 - **With 36 questions, a gap of up to 5 right answers can be chance.** The highest had 35 and the lowest 31 (p = 0.2).
 - **Each agent had one try per question.** Another run would give slightly other numbers.
 - **cass** had word search only here. memex and claude-history had their search with embeddings, funes its normal one.
 - **A better guide helps.** A tool whose guide is clearer to agents does better in this test.
 
-In `results/agents/`, a machine's name, a network address and the names in folder paths are masked in the answers. `calls` is the number of commands.
+`results/agents-other-models/` has the answers of Haiku and Opus with Marrow and funes (`--model haiku`, `--model opus`).
+
+In both folders, a machine's name, a network address and the names in folder paths are masked in the answers. `calls` is the number of commands.
+
+## The private questions
+
+The public sessions come from seven projects. To see how the tools do in one person's everyday use, there is a second set of 60 questions about the large history described at the end of this page. Both are private, so only the totals are published and nobody else can check them.
+
+- **Where they come from.** We listed every stretch in that history in which the person or one of their agents had searched old sessions. Claude Opus sessions took the ones with a real need behind them, the hardest first, and wrote what the person would type today. The original searches had not always worked: of the 71 behind the first drafts, 47 had ended with the right answer.
+- **How they were checked.** Three other Claude sessions tried to prove every answer wrong. After that, questions were corrected or dropped, and three were left out because they asked the same as another one. The file was fixed before the tools were run on it, in two parts of 42 and 18 questions.
+- **What the writers and checkers used.** A plain reading script and grep, none of the compared tools.
+- **What they are about.** The state of something (16), a decision (12), how something was done (10), where something is (8), what the person prefers (6), whether something was tried (4), everything on one matter (2), and something that never happened (2).
+- **What could favour a tool.** Marrow was developed on this history. Most of the original searches had been made with cass. memex and claude-history ran without embeddings, because making those for a history this large would have taken 2.5 to 3 hours for memex and, by our estimate, 40 to 70 hours of processor time for claude-history.
+- **Answers that were cut off.** On a busy Mac, three answers hit the limit of 10 minutes, two with grep and one with funes. They were asked once more, and the second answer counts. A single search could take up to 120 seconds here, and 60 in the public tests.
 
 ## Known limits
 
-- The author of Marrow wrote the scripts and the 72 questions. The questions were fixed before any tool was run on them. recall-eval's were not written by us.
+- Marrow's author had the scripts and our questions written by Claude and ran every tool. All questions were fixed before any tool was run on them.
 - Claude Sonnet wrote our 72 questions and all search words, answered in the agent test and graded the answers, each in separate sessions. Opus' grades above check only the last step.
 - funes was tuned on recall-eval, as its authors say, so its score there is not a blind test.
 - "Answer shown" is not recall-eval's own score, which counts the messages in the first eight hits.

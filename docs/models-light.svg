@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 430" width="860" height="430" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" role="img" aria-label="Share of 80 questions answered right, by model and search tool. With the weaker models the tools are far apart, with Opus 5.6 all are between 71 and 76 right.">
+<rect width="860" height="430" fill="#ffffff"/>
+<text x="16" y="18" font-size="13" fill="#59636e">80 questions, answered right</text>
+<path d="M54 378.0H754" stroke="#e4e7eb"/>
+<text x="46" y="382.0" font-size="12" fill="#59636e" text-anchor="end">0%</text>
+<path d="M54 294.5H754" stroke="#e4e7eb"/>
+<text x="46" y="298.5" font-size="12" fill="#59636e" text-anchor="end">25%</text>
+<path d="M54 211.0H754" stroke="#e4e7eb"/>
+<text x="46" y="215.0" font-size="12" fill="#59636e" text-anchor="end">50%</text>
+<path d="M54 127.5H754" stroke="#e4e7eb"/>
+<text x="46" y="131.5" font-size="12" fill="#59636e" text-anchor="end">75%</text>
+<path d="M54 44.0H754" stroke="#e4e7eb"/>
+<text x="46" y="48.0" font-size="12" fill="#59636e" text-anchor="end">100%</text>
+<path d="M183.4 378v6" stroke="#59636e"/>
+<text x="183.4" y="398" font-size="12" fill="#59636e" text-anchor="middle">Haiku 4.5</text>
+<path d="M340.1 378v6" stroke="#59636e"/>
+<text x="343.1" y="398" font-size="12" fill="#59636e" text-anchor="end">Opus 4.5</text>
+<path d="M353.7 378v6" stroke="#59636e"/>
+<text x="350.7" y="398" font-size="12" fill="#59636e" text-anchor="start">Sonnet 4.6</text>
+<path d="M493.4 378v6" stroke="#59636e"/>
+<text x="493.4" y="398" font-size="12" fill="#59636e" text-anchor="middle">Haiku 5.5</text>
+<path d="M643.2 378v6" stroke="#59636e"/>
+<text x="643.2" y="398" font-size="12" fill="#59636e" text-anchor="middle">Sonnet 5.6</text>
+<path d="M742.0 378v6" stroke="#59636e"/>
+<text x="742.0" y="398" font-size="12" fill="#59636e" text-anchor="middle">Opus 5.6</text>
+<text x="398.0" y="422" font-size="12" fill="#59636e" text-anchor="middle">more capable model →</text>
+<polyline points="183.4,219.3 340.1,169.2 353.7,165.1 493.4,140.0 643.2,73.2 742.0,60.7" fill="none" stroke="#8c959f" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="183.4" cy="219.3" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="340.1" cy="169.2" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="353.7" cy="165.1" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="493.4" cy="140.0" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="643.2" cy="73.2" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="742.0" cy="60.7" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<polyline points="183.4,344.6 340.1,265.3 353.7,219.3 493.4,194.3 643.2,73.2 742.0,64.9" fill="none" stroke="#8c959f" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="7 4"/>
+<circle cx="183.4" cy="344.6" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="340.1" cy="265.3" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="353.7" cy="219.3" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="493.4" cy="194.3" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="643.2" cy="73.2" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="742.0" cy="64.9" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<polyline points="183.4,286.1 340.1,252.8 353.7,252.8 493.4,294.5 643.2,98.3 742.0,64.9" fill="none" stroke="#8c959f" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="2 4"/>
+<circle cx="183.4" cy="286.1" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="340.1" cy="252.8" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="353.7" cy="252.8" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="493.4" cy="294.5" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="643.2" cy="98.3" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="742.0" cy="64.9" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<polyline points="183.4,273.6 340.1,219.3 353.7,227.7 493.4,206.8 643.2,110.8 742.0,69.0" fill="none" stroke="#8c959f" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="9 3 2 3"/>
+<circle cx="183.4" cy="273.6" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="340.1" cy="219.3" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="353.7" cy="227.7" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="493.4" cy="206.8" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="643.2" cy="110.8" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="742.0" cy="69.0" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<polyline points="183.4,244.4 340.1,194.3 353.7,211.0 493.4,156.7 643.2,94.1 742.0,73.2" fill="none" stroke="#8c959f" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="12 5"/>
+<circle cx="183.4" cy="244.4" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="340.1" cy="194.3" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="353.7" cy="211.0" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="493.4" cy="156.7" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="643.2" cy="94.1" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="742.0" cy="73.2" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<polyline points="183.4,265.3 340.1,215.2 353.7,231.9 493.4,211.0 643.2,102.5 742.0,81.6" fill="none" stroke="#8c959f" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="1 3"/>
+<circle cx="183.4" cy="265.3" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="340.1" cy="215.2" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="353.7" cy="231.9" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="493.4" cy="211.0" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="643.2" cy="102.5" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="742.0" cy="81.6" r="3.5" fill="#8c959f" stroke="#ffffff" stroke-width="1.5"/>
+<polyline points="183.4,231.9 340.1,177.6 353.7,177.6 493.4,169.2 643.2,77.4 742.0,60.7" fill="none" stroke="#c4311f" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="183.4" cy="231.9" r="4.5" fill="#c4311f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="340.1" cy="177.6" r="4.5" fill="#c4311f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="353.7" cy="177.6" r="4.5" fill="#c4311f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="493.4" cy="169.2" r="4.5" fill="#c4311f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="643.2" cy="77.4" r="4.5" fill="#c4311f" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="742.0" cy="60.7" r="4.5" fill="#c4311f" stroke="#ffffff" stroke-width="1.5"/>
+<path d="M176.4 219.3L168.4 210.9" fill="none" stroke="#8c959f" stroke-width="1"/>
+<text x="165.4" y="215.2" font-size="13" fill="#59636e" font-weight="400" text-anchor="end" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">funes</text>
+<path d="M176.4 231.9L168.4 227.9" fill="none" stroke="#c4311f" stroke-width="1"/>
+<text x="165.4" y="232.2" font-size="13" fill="#1f2328" font-weight="700" text-anchor="end" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">Marrow</text>
+<path d="M176.4 244.4L168.4 244.9" fill="none" stroke="#8c959f" stroke-width="1"/>
+<text x="165.4" y="249.2" font-size="13" fill="#59636e" font-weight="400" text-anchor="end" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">memex</text>
+<path d="M176.4 265.3L168.4 261.9" fill="none" stroke="#8c959f" stroke-width="1"/>
+<text x="165.4" y="266.2" font-size="13" fill="#59636e" font-weight="400" text-anchor="end" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">claude-history</text>
+<path d="M176.4 273.6L168.4 278.9" fill="none" stroke="#8c959f" stroke-width="1"/>
+<text x="165.4" y="283.2" font-size="13" fill="#59636e" font-weight="400" text-anchor="end" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">episodic-memory</text>
+<path d="M176.4 286.1L168.4 295.9" fill="none" stroke="#8c959f" stroke-width="1"/>
+<text x="165.4" y="300.2" font-size="13" fill="#59636e" font-weight="400" text-anchor="end" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">cass</text>
+<path d="M176.4 344.6L168.4 344.6" fill="none" stroke="#8c959f" stroke-width="1"/>
+<text x="165.4" y="348.9" font-size="13" fill="#59636e" font-weight="400" text-anchor="end" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">only grep</text>
+<text x="758.0" y="64.7" font-size="13" font-weight="700" fill="#1f2328">Marrow 76</text>
+<text x="758.0" y="82.7" font-size="13" fill="#59636e">others 71 to 76</text>
+</svg>
