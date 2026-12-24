@@ -72,6 +72,8 @@ With all tools, each set takes about 3 hours on an M4 Max. Most of that is funes
 | [ccrider](https://github.com/neilberkman/ccrider/releases) | 1.23.1 | `tools/ccrider/ccrider` | |
 | [claude-history](https://github.com/raine/claude-history/releases) | 0.1.83 | `tools/chist/claude-history` | its `lib` folder beside it |
 | [episodic-memory](https://github.com/obra/episodic-memory) | 1.6.0 | `tools/episodic` | Node.js; run `npm install github:obra/episodic-memory#v1.6.0` in that folder |
+| [deja-vu](https://github.com/vshulcz/deja-vu/releases) | 0.26.3 | `tools/deja/deja` | |
+| [ctx](https://github.com/ctxrs/ctx/releases) | 2.7.1 | `tools/ctx/ctx` | |
 
 **The models.** Tools with embeddings download a small model when they first run. Because the benchmark cuts them off from the network, let each one download its model first, then copy the model's folder to `tools/models/cass`, `tools/models/memex`, `tools/models/claude-history` or `tools/models/funes`. The `models` and `env` entries in `tools.py` say where each tool keeps it. episodic-memory keeps its model among its own packages.
 
@@ -85,6 +87,8 @@ With all tools, each set takes about 3 hours on an M4 Max. Most of that is funes
 | `cass.md` | `SKILL.md` |
 | `claude-history.md` | `skills/claude-history/SKILL.md` |
 | `episodic-memory.md`, `episodic-memory-tools.md` | `SKILL.md` and `MCP-TOOLS.md` in `skills/remembering-conversations` |
+| `deja-vu.md` | `skills/deja-search/SKILL.md` |
+| `ctx.md` | `skills/ctx/SKILL.md` |
 
 **To add a tool,** add one entry to `tools.py`, which explains each field. Corrections from the authors of any tool are welcome.
 
@@ -156,6 +160,8 @@ For the second round we added one sentence to the question, the same for every t
 | episodic-memory | 21 → 25 | 35 → 38 | 30 → 36 | 35 → 41 |
 | cass | 23 → 22 | 26 → 30 | 20 → 30 | 15 → 20 |
 | only grep | 14 → 8 | 22 → 27 | 25 → 38 | 40 → 44 |
+
+deja-vu and ctx joined the comparison on 24 December, after all this. They answered once with each model, and the four older or smaller models got the sentence.
 
 Sonnet 5.6 and Opus 5.6 answered once, without the sentence. They searched for the account in at most 2 of the 80 questions with any tool.
 

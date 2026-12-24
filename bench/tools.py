@@ -90,6 +90,12 @@ def tools(bin, home, idx):
         # installed from its GitHub tag with npm. `sync` is the command its README names first; `index --cleanup` keeps every session in memory until it has read them all. Its summaries would be written by Claude over the network; its README says search does not use them
         'episodic-memory': dict(version=em + ['--version'], index=[em + ['sync']], store=[idx + '/episodic'], heavy=True, env=dict(EPISODIC_MEMORY_CONFIG_DIR=idx + '/episodic', EPISODIC_MEMORY_SKIP_SUMMARIES='1', EPISODIC_MEMORY_DISABLE_AUTO_SYNC='1', CLAUDE_CONFIG_DIR=home + '/.claude'),
                                 ask=lambda q: em + ['search', q], rank=lambda q: em + ['search', '--limit', '20', q], ids=lambda o: [tail_id(x) for x in re.findall(r'^ +Lines \d+-\d+ in (\S+)', o, re.M)]),
+        # `recall` is what its skill tells agents to run; `search` can print JSON. It leaves out most of what subagents wrote unless DEJA_INCLUDE_SUBAGENTS is set
+        'deja-vu': dict(version=[bin + '/deja/deja', 'version'], index=[[bin + '/deja/deja', 'index']], store=[home + '/.cache/deja'], env=dict(DEJA_OFFLINE='1', DEJA_NO_UPDATE_NOTICE='1'),
+                        ask=lambda q: [bin + '/deja/deja', 'recall', q], rank=lambda q: [bin + '/deja/deja', 'search', '--limit', '20', '--json', '--', q], ids=lambda o: [tail_id(h['session'].get('path') or h['session']['id']) for h in whole(o).get('hits', [])]),
+        # its background worker is turned off, so a search doesn't look for new sessions first
+        'ctx': dict(version=[bin + '/ctx/ctx', '--version'], index=[[bin + '/ctx/ctx', 'index', 'mode', 'manual'], [bin + '/ctx/ctx', 'import', '--all', '--progress', 'none']], store=[idx + '/ctx'], env=dict(CTX_DATA_ROOT=idx + '/ctx'),
+                    ask=lambda q: [bin + '/ctx/ctx', 'search', q, '--refresh', 'off'], rank=lambda q: [bin + '/ctx/ctx', 'search', q, '--refresh', 'off', '--format', 'json', '--limit', '20'], ids=lambda o: [tail_id(r.get('provider_session_id')) for r in whole(o).get('results', [])]),
         'ripgrep': dict(version=['rg', '--version'], index=[], store=[], ask=lambda q: py + [home, '5', q], rank=lambda q: py + [home, '20', q], ids=lambda o: [tail_id(l.split(' ')[1]) for l in o.split('\n') if l.startswith('== ')]),
     }
 

@@ -20,9 +20,9 @@ def session(home, sid, texts):
     open(f'{d}/{sid}.jsonl', 'w').write('\n'.join(out) + '\n')
 
 
-for name in ('marrow', 'cass', 'memex', 'claude-history', 'ccrider', 'fast-resume'):
+for name in ('marrow', 'cass', 'memex', 'claude-history', 'ccrider', 'fast-resume', 'deja-vu', 'ctx'):
     home, idx = f'{work}/{name}/home', f'{work}/{name}/index'; shutil.rmtree(f'{work}/{name}', ignore_errors=True); os.makedirs(idx + '/marrow'); os.makedirs(home)
-    t, e = tools(bin, home, idx)[name], env(home, idx, bin)
+    t = tools(bin, home, idx)[name]; e = dict(env(home, idx, bin), **t.get('env', {}))
     if not os.path.exists(t['version'][0]): print(name + ': left out, there is no ' + t['version'][0]); continue
     if name == 'marrow': open(idx + '/marrow/roots', 'w').write(f'bench\tclaude\t{home}/.claude/projects\n')
     run = lambda c: (lambda p: p.stdout + p.stderr)(subprocess.run(c, env=e, cwd='/', capture_output=True, text=True, errors='replace', timeout=300))

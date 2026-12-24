@@ -19,7 +19,7 @@ import argparse, json, os, random, re, shutil, statistics as st, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 from tools import env
-A = argparse.ArgumentParser(); A.add_argument('data'); A.add_argument('bin'); A.add_argument('out'); A.add_argument('--mine', action='store_true'); A.add_argument('--tools', default='none,marrow,memex,funes,cass,claude-history,episodic-memory'); A.add_argument('--questions', default=HERE + '/questions.jsonl'); A.add_argument('--n', type=int); A.add_argument('--jobs', type=int, default=2); A.add_argument('--most-load', type=int, default=40); A.add_argument('--model', default='sonnet'); A.add_argument('--grader', default='sonnet'); A.add_argument('--check', action='store_true'); A.add_argument('--regrade', action='store_true')
+A = argparse.ArgumentParser(); A.add_argument('data'); A.add_argument('bin'); A.add_argument('out'); A.add_argument('--mine', action='store_true'); A.add_argument('--tools', default='none,marrow,memex,funes,cass,claude-history,episodic-memory,deja-vu,ctx'); A.add_argument('--questions', default=HERE + '/questions.jsonl'); A.add_argument('--n', type=int); A.add_argument('--jobs', type=int, default=2); A.add_argument('--most-load', type=int, default=40); A.add_argument('--model', default='sonnet'); A.add_argument('--grader', default='sonnet'); A.add_argument('--check', action='store_true'); A.add_argument('--regrade', action='store_true')
 A = A.parse_args(); data, bin, out = map(os.path.abspath, (A.data, A.bin, A.out)); home, idx = data + '/home', data + '/index'; os.makedirs(out, exist_ok=True)
 E = env(home, idx, bin)
 
@@ -37,6 +37,8 @@ T = {
     'memex': dict(name='memex', program=bin + '/memex/memex', write=[idx + '/memex-emb', home + '/.memex.ingest.lock'], guide=G('memex')),
     'funes': dict(name='funes', program=bin + '/funes/funes', write=[idx + '/funes', bin + '/models/funes'], env=dict(HF_HOME=bin + '/models/funes'), guide=G('funes', 'funes-recall') + '\n\nHere the funes tools are commands: `funes recall`, `funes get`, `funes sessions`, `funes scan`, `funes sketch`, `funes status`. Each has `--help`.'),
     'cass': dict(name='cass', program=bin + '/cass/cass', write=[idx + '/cass'], guide=G('cass')),
+    'deja-vu': dict(name='deja', program=bin + '/deja/deja', write=[home + '/.cache/deja'], env=dict(DEJA_OFFLINE='1', DEJA_NO_UPDATE_NOTICE='1'), guide=G('deja-vu')),
+    'ctx': dict(name='ctx', program=bin + '/ctx/ctx', write=[idx + '/ctx'], env=dict(CTX_DATA_ROOT=idx + '/ctx'), guide=G('ctx')),
     'claude-history': dict(name='claude-history', program=bin + '/chist/claude-history', write=[home + '/.cache/claude-history'], guide=G('claude-history')),
     # its skill tells agents to use its MCP server, so they get that server itself, inside the same sandbox
     'episodic-memory': dict(name='episodic-memory', program=shutil.which('node') or 'node', args=[bin + '/episodic/node_modules/episodic-memory/dist/mcp-server.js'], tools=['search', 'read'], write=[idx + '/episodic'], env=dict(EPISODIC_MEMORY_CONFIG_DIR=idx + '/episodic', EPISODIC_MEMORY_SKIP_SUMMARIES='1', EPISODIC_MEMORY_DISABLE_AUTO_SYNC='1', CLAUDE_CONFIG_DIR=home + '/.claude'), guide=G('episodic-memory', 'episodic-memory-tools') + '\n\nHere there is no search agent. Use the two tools directly: `mcp__only__search` and `mcp__only__read`.'),
