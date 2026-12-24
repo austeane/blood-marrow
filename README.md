@@ -8,15 +8,15 @@ Marrow is one small program, made for agents to use. It reads the transcripts th
 
 | | Right, of 36 | Tokens per answer | Search time | Index size | Time to build index |
 |---|--:|--:|--:|--:|--:|
-| **Marrow** | 35 | **2,100** | **0.15 s** | **2.2 GB** | **0.5–1 min** |
-| [memex](https://github.com/nicosuave/memex) ¹ | 35 | 13,700 | 0.50 s | 8.4 GB | 1.5–3.5 min |
+| **Marrow** | 35 | **2,100** | **0.12 s** | **2.2 GB** | **0.5–1 min** |
+| [memex](https://github.com/nicosuave/memex) ¹ | 35 | 13,700 | 0.47 s | 8.4 GB | 1.5–3.5 min |
 | [episodic-memory](https://github.com/obra/episodic-memory) ² | 34 | 13,300 | 1.6 s | 15 GB | 3 h 25 min |
 | only grep, rg, jq | 34 | 8,500 | 17 s | none | none |
-| [funes](https://github.com/huggingface/funes) | 33 | 7,500 | *soon* | *soon* | *soon* |
+| [funes](https://github.com/huggingface/funes) | 33 | 7,500 | 4.4 s | 23 GB | 5.6 h |
 | [cass](https://github.com/Dicklesworthstone/coding_agent_session_search) | 31 | 12,200 | 0.94 s | 29 GB | 44 min |
 | [claude-history](https://github.com/raine/claude-history) ¹ | 31 | 7,400 | 7.2 s | 3.9 GB | 2.5–4.5 min |
 
-**Right answers and tokens:** Claude Sonnet answered 36 questions about 872 public sessions, with one tool at a time. All of the tools did well: with so few questions, a gap of up to 5 right answers can be chance. Tokens are what the agent read from the tool for a typical question. At list prices, a typical answer cost about 4 cents with Marrow and 9 to 17 cents with the others. **Time and size:** one person's 50,909 transcripts, 10 GB, on an Apple M4 Max. funes takes several hours to read them and is still being measured.
+**Right answers and tokens:** Claude Sonnet answered 36 questions about 872 public sessions, with one tool at a time. All of the tools did well: with so few questions, a gap of up to 5 right answers can be chance. Tokens are what the agent read from the tool for a typical question. At list prices, a typical answer cost about 4 cents with Marrow and 9 to 17 cents with the others. **Time and size:** one person's 50,909 transcripts, 10 GB, on an Apple M4 Max. Marrow, memex and funes were timed while the Mac was quieter than for the others.
 
 With funes, a single search shows the answer more often than with Marrow (75% against 48% of 240 questions). With Marrow, the agent more often searches again or opens the session.
 
