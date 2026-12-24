@@ -362,25 +362,6 @@ pub fn View.runs_of(v: View, file: u64) -> Vec<(u64, u64)> {
     out
 }
 
-/// The last agent document `(doc, line)` of stretch `(file, began)` in this segment within the search dates.
-pub fn View.closing_in(v: View, file: u64, began: u64, since: u32, until: u32) -> Option<(u64, u64)> {
-    let docs = v.docs_table()
-    let best: Option<(u64, u64)> = .None
-    let best_line: u64 = 0
-    for (from, end) in v.runs_of(file) {
-        for i in from..end {
-            if docs.began(i) == began && docs.role(i) == 'a' && docs.at(i) >= since && docs.at(i) <= until {
-                let line = docs.line(i)
-                if best.is_none() || line >= best_line {
-                    best = .Some((i, line))
-                    best_line = line
-                }
-            }
-        }
-    }
-    best
-}
-
 /// The number of the packed block that holds document `i`.
 priv fn View.block_of(v: View, i: u64) -> u64 {
     let lo: u64 = 0
@@ -488,8 +469,24 @@ pub fn ViewCache.runs_of(mut c: ViewCache, segs: Vec<Segment>, n: u64, file: u64
     c.views[k].runs_of(file)
 }
 
-pub fn ViewCache.closing_in(mut c: ViewCache, segs: Vec<Segment>, n: u64, file: u64, began: u64, since: u32, until: u32) -> Option<(u64, u64)>
+/// Another brief can start a request in the same stretch. Its boundary and the
+/// replies it separates may be in different segments, visited in either order.
+pub struct Replies { start: u64 = 0, end: u64 = u64.MAX, found: Vec<(u64, u64, u64)> = [] }
+
+pub fn ViewCache.collect_replies(mut c: ViewCache, segs: Vec<Segment>, n: u64, at: Doc, since: u32, until: u32, mut replies: Replies)
     needs { std.sys.Fs } fails { Damaged } {
     let k = c.slot(segs, n)?
-    c.views[k].closing_in(file, began, since, until)
+    let docs = c.views[k].docs_table()
+    for (from, end) in c.views[k].runs_of(at.file) {
+        for i in from..end {
+            if docs.began(i) != at.began { continue }
+            let line = docs.line(i)
+            if docs.role(i) == 'b' {
+                if line <= at.line { replies.start = std.num.max(replies.start, line) }
+                else { replies.end = std.num.min(replies.end, line) }
+            } else if docs.role(i) == 'a' && docs.at(i) >= since && docs.at(i) <= until {
+                replies.found.push((n, i, line))
+            }
+        }
+    }
 }

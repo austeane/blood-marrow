@@ -627,7 +627,7 @@ priv fn show_budgeted(c: Catalog, segs: Vec<Segment>, mut cache: ViewCache, foun
     let qual = std.num.clamp(norm0 / NORM_FULL, 0.20, 1.0)
     let budget = (FIND_BUDGET.to_f64() * qual).to_u64()
     let slots: Vec<Slot> = []
-    let close_want: Vec<(u64, u64, u64, f64, Vec<u64>)> = []
+    let close_want: Vec<(u64, Doc, f64, Vec<u64>)> = []
     for k in 0..found.len() {
         let hit = found[k].clone()
         let sr = if s0 > 0.0 { hit.score / s0 } else { 1.0 }
@@ -646,7 +646,7 @@ priv fn show_budgeted(c: Catalog, segs: Vec<Segment>, mut cache: ViewCache, foun
                 let tier: u64 = if k > 0 { 3 } else if pi == 1 { 1 } else { 2 }
                 slots.push(Slot { prio: sec_base * step * (0.4 + 0.6 * pr) * display_role(px.role), sess: k, order: pi, seg: px.seg.to_u64(), doc: px.doc.to_u64(), width: slot_width(px.role, tier), hit_here: true })
             }
-            close_want.push((k, m0.file, m0.began, sr, hit.lead_segments.clone()))
+            close_want.push((k, cache.doc(segs, p0.seg.to_u64(), p0.doc.to_u64())?, sr, hit.lead_segments.clone()))
             if hit.matches.len() > 1 {
                 let m1 = hit.matches[1].clone()
                 let mr = if m0.score > 0.0 { m1.score / m0.score } else { 0.5 }
@@ -664,7 +664,7 @@ priv fn show_budgeted(c: Catalog, segs: Vec<Segment>, mut cache: ViewCache, foun
     let closes = closing_all(segs, mut cache, close_want, q.since, q.until)?
     for ci in 0..close_want.len() {
         if closes[ci] is .Some(cp) {
-            slots.push(Slot { prio: close_want[ci].3 * 0.30, sess: close_want[ci].0, order: 10, seg: cp.0, doc: cp.1, width: CLOSE, hit_here: false })
+            slots.push(Slot { prio: close_want[ci].2 * 0.30, sess: close_want[ci].0, order: 10, seg: cp.0, doc: cp.1, width: CLOSE, hit_here: false })
         }
     }
     slots.sort_by { x, y => if x.prio > y.prio { .Less } else if x.prio < y.prio { .Greater } else if x.sess < y.sess { .Less } else if x.sess > y.sess { .Greater } else if x.order < y.order { .Less } else if x.order > y.order { .Greater } else { .Equal } }
@@ -839,20 +839,19 @@ priv fn line_of(c: Catalog, segs: Vec<Segment>, mut cache: ViewCache, seg: u64, 
     out.push_str("${d.line} ${role_name(d.role)}: ")
 }
 
-/// The last thing the agent said in each requested `(sess, file, began, sr, segments)` stretch,
-/// visiting only the segments that hold `file`.
-priv fn closing_all(segs: Vec<Segment>, mut cache: ViewCache, want: Vec<(u64, u64, u64, f64, Vec<u64>)>, since: u32, until: u32) -> Vec<Option<(u64, u64)>>
+/// The last thing the agent said about the request containing each leading match.
+priv fn closing_all(segs: Vec<Segment>, mut cache: ViewCache, want: Vec<(u64, Doc, f64, Vec<u64>)>, since: u32, until: u32) -> Vec<Option<(u64, u64)>>
     needs { std.sys.Fs } fails { Damaged } {
     let last: Vec<Option<(u64, u64)>> = [.None for _ in want]
     for w in 0..want.len() {
-        let (_, file, began, _, segment_list) = want[w].clone()
+        let (_, at, _, segment_list) = want[w].clone()
+        let replies = Replies {}
+        for n in segment_list { cache.collect_replies(segs, n, at, since, until, mut replies)? }
         let last_line: u64 = 0
-        for n in segment_list {
-            if cache.closing_in(segs, n, file, began, since, until)? is .Some((doc, line)) {
-                if last[w].is_none() || line >= last_line {
-                    last[w] = .Some((n, doc))
-                    last_line = line
-                }
+        for (n, doc, line) in replies.found {
+            if line >= replies.start && line < replies.end && line >= last_line {
+                last[w] = .Some((n, doc))
+                last_line = line
             }
         }
     }

@@ -616,3 +616,43 @@ test "the closing reply also honors the start date" {
         assert bounded.contains("No further work") && !bounded.contains("brass order") && !bounded.contains("more parts")
     }? }
 }
+
+test "a search adds the reply to the matching request even when another agent asked next" {
+    provide { Real } { at_home { mut h =>
+        let person = "${said("check copper seals")}${said("The red seal was broken.", role: "assistant")}"
+        let next = "${said("[Cross-session] inspect silver hinges")}${said("The blue hinge is intact.", role: "assistant")}"
+        put(h.file(), "$person$next")?
+        let first = h.run(["copper"])?
+        assert first.contains("red seal") && !first.contains("blue hinge")
+        let second = h.run(["silver"])?
+        assert second.contains("blue hinge") && !second.contains("red seal")
+    }? }
+}
+
+test "a search cannot borrow a reply across a brief in a different index segment" {
+    provide { Real } { at_home { mut h =>
+        let first = "${said("inspect a brass handle")}${said("The left side is worn.", role: "assistant")}"
+        put(h.file(), first)?
+        assert h.run(["brass"])?.contains("left side")
+        add(h.file(), said("[Cross-session] inspect a steel screw"))?
+        assert !h.run(["steel"])?.contains("left side")
+        add(h.file(), said("Threads are good.", role: "assistant"))?
+        let old = h.run(["brass"])?
+        let new = h.run(["steel"])?
+        assert old.contains("left side") && !old.contains("Threads are good")
+        assert new.contains("Threads are good") && !new.contains("left side")
+        let _ = h.run(["index", "--fresh"])?
+        assert h.run(["brass"])? == old && h.run(["steel"])? == new
+    }? }
+}
+
+test "a matching reply in another request is still a search result" {
+    provide { Real } { at_home { mut h =>
+        let question = said("inspect the copper box for a scratch")
+        let next = said("[Cross-session] inspect silver hinges")
+        let reply = said("The silver hinges fit the copper box.", role: "assistant")
+        put(h.file(), "$question$next$reply")?
+        assert !h.run(["scratch"])?.contains("silver hinges fit")
+        assert h.run(["copper", "box"])?.contains("silver hinges fit")
+    }? }
+}
