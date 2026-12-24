@@ -22,6 +22,8 @@ The claim is not: "Marrow makes your agent better at finding things than other t
 
 The claim is that with frontier models: "Marrow is faster and more efficient, without being worse".
 
+https://github.com/user-attachments/assets/2fbf0f75-6713-4ce1-9817-348a6bfe3915
+
 ## Early Benchmarks
 
 | | Right, of 80 | Tokens per answer | Search time | Index size | Time to build index | Program size |
