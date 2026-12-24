@@ -1,0 +1,34 @@
+/// Account labels and session IDs may both contain spaces.
+namespace marrow
+
+test "the session key distinguishes fields even when their contents meet" {
+    let a = Source { path: "/first", account: "team claude", session: "topic001" }
+    let b = Source { path: "/second", account: "team", session: "claude topic001" }
+    let part = Source { path: "/third", account: "team claude", session: "topic001" }
+    assert !same_session(a, b) && session_key(a) != session_key(b)
+    assert same_session(a, part) && session_key(a) == session_key(part)
+}
+
+test "unnamed sessions still need the path, agent and account" {
+    let sources = [Source { path: "/a" }, Source { path: "/b" },
+        Source { path: "/a", account: "other" }, Source { path: "/a", agent: .Codex },
+        Source { path: "/a", session: "abc" }, Source { path: "/b", session: "abc" }]
+    for a in sources { for b in sources {
+        assert same_session(a, b) == (session_key(a) == session_key(b))
+    } }
+}
+
+test "a qualified session cannot return text from a different split of the same words" {
+    provide { Real } { at_home { mut h =>
+        let other = "${h.path}/other/-tmp-demo"
+        std.sys.Fs.make_dir_all(other)?
+        h.roots([("team claude", "claude", std.path.parent(h.src)?), ("team", "claude", std.path.parent(other)?)])?
+        put(h.file("topic001"), said("fold a blue card", session: "topic001"))?
+        put("$other/second.jsonl", said("cut a green ribbon", session: "claude topic001"))?
+        let wrong = h.hits(["ribbon", "--session", "team claude/topic001"])?
+        std.test.assert_msg(wrong.len() == 0, std.json.encode(wrong))
+        assert h.hits(["card", "--session", "team/claude topic001"])?.len() == 0
+        assert h.run(["show", "team claude/topic001", "1"])?.contains("1 you: fold a blue card")
+        assert h.run(["raw", "team/claude topic001", "1"])?.contains("green ribbon")
+    }? }
+}

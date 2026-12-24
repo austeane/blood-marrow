@@ -55,9 +55,11 @@ pub fn same_session(a: Source, b: Source) -> bool {
     a.session == b.session && a.account == b.account && a.agent == b.agent && (a.session.len() > 0 || a.path == b.path)
 }
 
-/// What tells the session of `s` from every other.
+/// As in same_session. Neither the agent nor the account can contain a slash.
+/// A leading slash distinguishes a path from a session id.
 pub fn session_key(s: Source) -> str {
-    if s.session.len() == 0 { s.path.clone() } else { "${s.account} ${s.agent.name()} ${s.session}" }
+    if s.session.len() == 0 { "/${s.agent.name()}/${s.account}/${s.path}" }
+    else { "${s.agent.name()}/${s.account}/${s.session}" }
 }
 
 const PICKS: u64 = 3
