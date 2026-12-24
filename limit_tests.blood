@@ -1,0 +1,79 @@
+/// Limiting a search by speaker must not favor a weaker hit in the first session.
+namespace marrow
+
+test "the JSON limit keeps a stronger request in another session" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), "${said("varnish maple shelf corners")}${said("maple seedlings")}")?
+        put(h.file("b"), said("varnish maple shelf edges", session: "b"))?
+        let words: Vec<str> = ["varnish", "maple", "shelf", "corners", "--mine", "--limit", "2"]
+        let text = h.run(words)?
+        assert text.contains("corners") && text.contains("edges") && !text.contains("seedlings")
+        let hits = h.hits(words)?
+        assert hits.len() == 2
+        assert hits[0].passages.len() == 1 && hits[0].passages[0].text.contains("corners")
+        assert hits[1].passages.len() == 1 && hits[1].passages[0].text.contains("edges")
+    }? }
+}
+
+test "the JSON limit keeps a stronger command in another session" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), "${said("go")}${called("c1", "wrap cobalt parcel square")}${said("go on")}${called("c2", "weigh parcel")}")?
+        let other = called("c3", "wrap cobalt parcel round").replace("\"sessionId\": \"a\"", "\"sessionId\": \"b\"")
+        put(h.file("b"), "${said("go", session: "b")}$other")?
+        let words: Vec<str> = ["wrap", "cobalt", "parcel", "square", "--commands", "--limit", "2"]
+        let text = h.run(words)?
+        assert text.contains("square") && text.contains("round") && !text.contains("weigh")
+        let hits = h.hits(words)?
+        assert hits.len() == 2
+        assert hits[0].passages.len() == 1 && hits[0].passages[0].text.contains("square")
+        assert hits[1].passages.len() == 1 && hits[1].passages[0].text.contains("round")
+    }? }
+}
+
+test "the limit counts a long quoted request once even across copies" {
+    provide { Real } { at_home { mut h =>
+        let strong = "spiral blue notebook ivory with a brass clasp and a ruled page for every day"
+        put(h.file(), "${said(strong)}${said("blue notebook pencil")}")?
+        put(h.file("b"), said(strong, session: "b"))?
+        put(h.file("c"), said("spiral blue notebook green", session: "c"))?
+        let found = h.hits(["blue notebook", "spiral", "ivory", "--mine", "--limit", "2"])?
+        assert found.len() == 2
+        assert found[0].passages.len() == 1 && found[0].passages[0].text == strong && found[0].also.len() == 1
+        assert found[1].passages.len() == 1 && found[1].passages[0].text.contains("green")
+    }? }
+}
+
+test "two short identical requests can be separate sources in JSON" {
+    provide { Real } { at_home { mut h =>
+        let strong = "spiral blue notebook ivory"
+        put(h.file(), "${said(strong)}${said("blue notebook pencil")}")?
+        put(h.file("b"), said(strong, session: "b"))?
+        put(h.file("c"), said("spiral blue notebook green", session: "c"))?
+        let found = h.hits(["blue notebook", "spiral", "ivory", "--mine", "--limit", "2"])?
+        assert found.len() == 2 && found[0].id != found[1].id
+        for f in found { assert f.passages.len() == 1 && f.passages[0].text == strong }
+        let more = h.hits(["blue notebook", "spiral", "ivory", "--mine", "--limit", "3"])?
+        assert more.len() == 3 && more[2].passages.len() == 1 && more[2].passages[0].text.contains("green")
+    }? }
+}
+
+test "equally strong requests respect the JSON limit and group by session" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), "${said("ceramic pot one")}${said("ceramic pot two")}")?
+        put(h.file("b"), "${said("ceramic pot six", session: "b")}${said("ceramic pot ten", session: "b")}")?
+        let found = h.hits(["ceramic", "pot", "--mine", "--limit", "3"])?
+        assert found.len() == 2 && found[0].id != found[1].id
+        assert found[0].passages.len() + found[1].passages.len() == 3
+        for f in found { for p in f.passages { assert p.id == f.id } }
+        let mixed = h.hits(["ceramic", "pot", "--limit", "1"])?
+        assert mixed.len() == 1 && mixed[0].passages.len() == 2
+    }? }
+}
+
+test "one session alone can supply the full limit" {
+    provide { Real } { at_home { mut h =>
+        for k in 0..15 { add(h.file(), said("beech plank $k"))? }
+        let found = h.hits(["beech", "plank", "--mine", "--limit", "9"])?
+        assert found.len() == 1 && found[0].passages.len() == 9
+    }? }
+}

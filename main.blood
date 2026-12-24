@@ -586,16 +586,16 @@ priv fn find(home: str, move have: Option<Catalog>, f: Find)
     let u = Unpacked.new()
     if f.json {
         out.push_byte('[')
-        let left = q.limit
+        // Pick the best texts across sessions before grouping them for JSON.
+        let keep: Vec<u64> = Vec.filled(found.len(), if q.only == 0 { u64.MAX } else { 0u64 })
+        if q.only != 0 {
+            let order = quote_order(found)
+            for i in 0..std.num.min(q.limit, order.len()) { keep[order[i].1] += 1 }
+        }
         for k in 0..found.len() {
-            if left == 0 { break }
-            let hit = as_hit(c, segs, mut cache, found[k].clone(), q, mut u)?
-            // With --mine and --commands the limit is a number of texts, as it is without --json.
-            if q.only != 0 {
-                hit.passages.truncate(left)
-                left -= hit.passages.len()
-            }
-            if k > 0 { out.push_byte(',') }
+            if keep[k] == 0 { continue }
+            let hit = as_hit(c, segs, mut cache, found[k].clone(), q, mut u, keep[k])?
+            if out.len() > 1 { out.push_byte(',') }
             out.push_str(std.json.encode(hit))
         }
         out.push_str("]\n")
@@ -759,12 +759,19 @@ priv fn show_budgeted(c: Catalog, segs: Vec<Segment>, mut cache: ViewCache, foun
 
 struct Quote { opening: str, seg: u64, doc: u64, line: str, notes: str = "", more: u64 = 0 }
 
+/// Texts by score, paired with the session each came from. Within a session
+/// the matches already have this order, so each session keeps a prefix.
+priv fn quote_order(found: Vec<Found>) -> Vec<(Pick, u64)> {
+    let picks: Vec<(Pick, u64)> = []
+    for k in 0..found.len() { for m in found[k].matches { for p in m.picks { picks.push((Pick { score: m.score, ..p }, k)) } } }
+    picks.sort_by { x, y => if x.0.score > y.0.score { .Less } else if x.0.score < y.0.score { .Greater } else { .Equal } }
+    picks
+}
+
 /// Single texts, such as what the person typed, as dated quotes, best first; the same text twice is shown once.
 priv fn quotes(c: Catalog, segs: Vec<Segment>, mut cache: ViewCache, found: Vec<Found>, q: Query, most: u64, mut u: Unpacked, mut out: std.bytes.Bytes)
     needs { std.sys.Clock, std.sys.Fs } fails { Damaged } {
-    let picks: Vec<(Pick, bool)> = []
-    for f in found { for m in f.matches { for p in m.picks { picks.push((Pick { score: m.score, ..p }, f.twin)) } } }
-    picks.sort_by { x, y => if x.0.score > y.0.score { .Less } else if x.0.score < y.0.score { .Greater } else { .Equal } }
+    let picks = quote_order(found)
     if picks.len() == 0 { return }
     let every: f64 = 0.0
     for r in q.rare { every += r }
@@ -777,7 +784,8 @@ priv fn quotes(c: Catalog, segs: Vec<Segment>, mut cache: ViewCache, found: Vec<
     let seen: Map<u64, bool> = Map.new()
     let prior = Unpacked.new()
     let used: u64 = 0
-    for (p, twin) in picks {
+    for (p, k) in picks {
+        let twin = found[k].twin
         if shown.len() >= 3 && (used >= budget || (top > 0.0 && p.score < top * 0.35)) { break }
         let (seg, doc) = (p.seg.to_u64(), p.doc.to_u64())
         cache.unpack(segs, seg, doc, mut u)?
@@ -903,10 +911,11 @@ priv fn closing_all(segs: Vec<Segment>, mut cache: ViewCache, want: Vec<(u64, Do
     last
 }
 
-priv fn as_hit(c: Catalog, segs: Vec<Segment>, mut cache: ViewCache, hit: Found, q: Query, mut u: Unpacked) -> Hit needs { std.sys.Fs } fails { Damaged } {
+priv fn as_hit(c: Catalog, segs: Vec<Segment>, mut cache: ViewCache, hit: Found, q: Query, mut u: Unpacked, most: u64 = u64.MAX) -> Hit needs { std.sys.Fs } fails { Damaged } {
     let s = c.sources[lead(c, hit.sources)].clone()
     let passages: Vec<Passage> = []
     for m in hit.matches { for p in m.picks {
+        if passages.len() == most { break }
         let (seg, doc) = (p.seg.to_u64(), p.doc.to_u64())
         let d = cache.doc(segs, seg, doc)?
         cache.unpack(segs, seg, doc, mut u)?
