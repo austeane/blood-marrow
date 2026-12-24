@@ -516,3 +516,42 @@ test "a changed word keeps its beginning without hiding a late change in a long 
         assert longer.contains("NORTH") && longer.contains("SOUTH")
     }? }
 }
+
+test "show looks back to the brief that led to a reply" {
+    provide { Real } { at_home { mut h =>
+        let first = "${said("check the copper box")}${said("[Cross-session] check the silver box")}"
+        let tools = "${called("1", "check silver")}${gave("1", "open")}"
+        put(h.file(), "$first$tools${said("The silver box is open.", role: "assistant")}")?
+        let narrow = h.run(["show", "a", "5", "--around", "1"])?
+        assert narrow.contains("2 brief:") && narrow.contains("5 agent: The silver box is open.")
+        assert !narrow.contains("1 you:")
+        let near = h.run(["show", "a", "5", "--around", "3"])?
+        assert near.count("2 brief:") == 1 && !near.contains("1 you:")
+        assert h.run(["show", "a", "5", "--around", "4"])?.contains("1 you:")
+    }? }
+}
+
+test "a focused outline cannot pair a question with another brief's answer" {
+    provide { Real } { at_home { mut h =>
+        let first = "${said("check the copper box")}${said("[Cross-session] check the silver box")}"
+        put(h.file(), "${first}${said("The silver box is open.", role: "assistant")}")?
+        for k in 0..5 { add(h.file(), "${said("next task $k")}${said("task $k done", role: "assistant")}")? }
+        let out = h.run(["show", "a", "copper"])?
+        let blocks = out.split("Outline:\n")
+        assert blocks.len() == 2 && blocks[0].contains("1 you: check the copper box")
+        assert !blocks[0].contains("3 agent: The silver box is open.")
+        assert blocks[1].contains("2 brief:") && blocks[1].contains("3 agent: The silver box is open.")
+    }? }
+}
+
+test "a focused outline still pairs a request with its reply across tool calls" {
+    provide { Real } { at_home { mut h =>
+        let tools = "${called("1", "check metal")}${gave("1", "ready")}"
+        put(h.file(), "${said("check the copper box")}$tools${said("The lid is open.", role: "assistant")}")?
+        for k in 0..5 { add(h.file(), "${said("next task $k")}${said("task $k done", role: "assistant")}")? }
+        let out = h.run(["show", "a", "copper"])?
+        let blocks = out.split("Outline:\n")
+        assert blocks.len() == 2 && blocks[0].contains("1 you: check the copper box")
+        assert blocks[0].contains("4 agent: The lid is open.")
+    }? }
+}

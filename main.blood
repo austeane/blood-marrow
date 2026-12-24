@@ -1050,13 +1050,13 @@ priv fn show_line(segs: Vec<Segment>, mut cache: ViewCache, all: Vec<(u64, u64, 
     let hi = end + std.num.min(all.len() - end, around)
     let d_mid = all[mid].2
     let (ask_k, ans_k): (u64, u64) = (u64.MAX, u64.MAX)
-    if around > 0 && d_mid.role != 'm' && lo > 0 && !(for k in lo..mid { if all[k].2.role == 'm' { break true } } else { false }) {
+    if around > 0 && lo > 0 && !(for k in lo..(mid + 1) { if is_request(all[k].2.role) { break true } } else { false }) {
         let k = lo
         while k > (if lo > 20 { lo - 20 } else { 0 }) {
             k -= 1
             let e = all[k].2
             if e.began != d_mid.began { break }
-            if e.role == 'm' { ask_k = k; break }
+            if is_request(e.role) { ask_k = k; break }
         }
     }
     if around > 0 && hi < all.len() {
@@ -1064,7 +1064,7 @@ priv fn show_line(segs: Vec<Segment>, mut cache: ViewCache, all: Vec<(u64, u64, 
         if is_tool(last_r) || !(for k in (mid + 1)..hi { if all[k].2.role == 'a' { break true } } else { false }) {
             for k in hi..std.num.min(all.len(), hi + 20) {
                 let e = all[k].2
-                if e.role == 'm' || e.role == 'b' { break }
+                if is_request(e.role) { break }
                 if e.role == 'a' && e.len >= 12 { ans_k = k; break }
             }
         }
@@ -1087,6 +1087,9 @@ priv fn show_line(segs: Vec<Segment>, mut cache: ViewCache, all: Vec<(u64, u64, 
         put_show_entry(segs, mut cache, all[ans_k], false, true, focus, mut u, mut out)?
     }
 }
+
+/// A brief can start another request within the same search stretch.
+priv fn is_request(role: u8) -> bool { role == 'm' || role == 'b' }
 
 /// Whether a text comes from a tool call: the call, its result, or what it looked up.
 priv fn is_tool(role: u8) -> bool { role == 'c' || role == 't' || role == 's' }
@@ -1136,7 +1139,7 @@ priv fn outline(s: Source, segs: Vec<Segment>, mut cache: ViewCache, all: Vec<(u
     for idx in 0..all.len() {
         let role = all[idx].2.role
         if role == 'a' { answer = .Some(idx) }
-        if role != 'm' && role != 'b' { continue }
+        if !is_request(role) { continue }
         if answer is .Some(a) { rows.push(a) }
         answer = .None
         rows.push(idx)
@@ -1172,7 +1175,7 @@ priv fn outline(s: Source, segs: Vec<Segment>, mut cache: ViewCache, all: Vec<(u
                 if d.role == 'm' && out.len() - before < 2_600 {
                     for j in (idx + 1)..std.num.min(all.len(), idx + 15) {
                         let (an, ai, ad) = all[j]
-                        if ad.began != d.began { break }
+                        if ad.began != d.began || is_request(ad.role) { break }
                         if ad.role == 'a' && !shown_docs.contains(j) {
                             cache.unpack(segs, an, ai, mut u)?
                             out.push_str("${ad.line} ${role_name(ad.role)}: ${passage(u.text(ai), q, 360)}\n\n")
