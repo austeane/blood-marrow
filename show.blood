@@ -22,8 +22,9 @@ pub fn when(t: u32) -> str needs { std.sys.Clock } {
 
 /// `t` as a local `12 Dec`, or `12 Dec 2025` when that was another year.
 pub fn when_day(t: u32) -> str needs { std.sys.Clock } {
+    if t == 0 { return "undated" }
     let w = when(t)
-    if w.len() > 6 { w[0..w.len() - 6].clone() } else { w }
+    w[0..w.len() - 6].clone()
 }
 
 /// Short session id for an `also` copy, prefixed with its account when different or ambiguous.

@@ -241,6 +241,7 @@ test "a date too late to store" {
     provide { Real } { at_home { mut h =>
         put(h.file(), said("the walrus sings").replace("2026-12-01", "2200-12-01"))?
         assert h.run(["walrus"])?.contains("undated")
+        assert h.run(["walrus", "--mine"])?.contains("undated")
     }? }
 }
 
