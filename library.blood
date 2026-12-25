@@ -220,7 +220,7 @@ priv fn format_in(text: str) -> u64 {
     let lines = text.lines()
     if lines.len() == 0 { return 0 }
     let parts = lines[0].split(" ")
-    if parts.len() == 2 { std.num.parse_u64(parts[1]) ?? 0 } else { 0 }
+    if parts.len() == 2 && parts[0] == "marrow" { std.num.parse_u64(parts[1]) ?? 0 } else { 0 }
 }
 
 /// An index that another version made: whether that version is newer, where the index goes when it is
