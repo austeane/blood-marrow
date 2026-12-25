@@ -117,6 +117,15 @@ priv fn backup_name(name: str) -> bool {
     parts[0] == "old" && (parts.len() == 2 || (parts.len() == 3 && is_number(parts[2])))
 }
 
+/// A stopped writer can leave another copy of the catalog beside the current one.
+priv fn clear_notes(dir: str, entries: Vec<std.sys.DirEntry>) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let gone = drop_folders(dir)?
+    for e in entries {
+        if is_unfinished(e.name) && !remove_ours("$dir/${e.name}")? { gone = false }
+    }
+    gone
+}
+
 /// Takes what is forgotten out of every file in `home`. The caller has the lock.
 pub fn finish_forgetting(mut c: Catalog, home: str) -> Remains needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged } {
     let ids = forgotten_in(home)?
@@ -124,10 +133,9 @@ pub fn finish_forgetting(mut c: Catalog, home: str) -> Remains needs { std.sys.F
     let cleaned: Vec<str> = ["$home/$SEGMENTS"]
     let _ = purge(mut c, home, ids)?
     if put_out(mut c, home)? > 0 { r.stuck = true }
-    if !drop_folders(home)? { r.stuck = true }
-    for e in std.sys.Fs.list(home)? {
-        // A run that was killed can leave a file half written.
-        if is_unfinished(e.name) && !remove_ours("$home/${e.name}")? { r.stuck = true }
+    let entries = std.sys.Fs.list(home)?
+    if !clear_notes(home, entries)? { r.stuck = true }
+    for e in entries {
         if !backup_name(e.name) { continue }
         let dir = "$home/${e.name}"
         if e.kind is .Symlink { r.folders.push(dir); continue }
@@ -155,6 +163,7 @@ pub fn finish_forgetting(mut c: Catalog, home: str) -> Remains needs { std.sys.F
         if kind_at(dir)? is .Foreign { r.folders.push(dir); continue }
         let text = std.sys.Fs.read_text("$dir/catalog")?
         let old = catalog_in(text)
+        if !clear_notes(dir, std.sys.Fs.list(dir)?)? { r.stuck = true }
         // A run that was stopped may have cleaned it already.
         cleaned.push("$dir/$SEGMENTS")
         if !those_of(old, ids).contains(true) && unswept(old, dir)?.len() == 0 { continue }
