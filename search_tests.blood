@@ -44,9 +44,43 @@ test "a name with punctuation is kept whole as well as in words" {
 }
 
 test "other forms of a word" {
-    assert forms_of("volumes").contains("volume")
-    assert forms_of("fix").len() == 0
-    assert forms_of("failed").contains("fail") && forms_of("failed").contains("failing")
+    let pairs: Vec<(str, str)> = [
+        ("volumes", "volume"), ("failed", "fail"), ("failed", "failing"),
+        ("replace", "replaced"), ("replace", "replacing"), ("replace", "replaces"),
+        ("note", "notes"), ("note", "noted"), ("case", "cases"),
+        ("branch", "branches"), ("cache", "caches"), ("cache", "cached"),
+        ("query", "queries"), ("query", "queried"), ("retry", "retries"),
+        ("try", "tries"), ("try", "tried"), ("try", "trying"),
+        ("drop", "dropped"), ("drop", "dropping"), ("commit", "committed"),
+        ("run", "running"), ("run", "runs"), ("fix", "fixes"), ("fix", "fixed"),
+        ("bug", "bugs"), ("log", "logs"), ("log", "logging"), ("log", "logged"),
+        ("app", "apps"), ("add", "added"), ("set", "setting"), ("api", "apis"),
+        ("use", "used"), ("use", "using"), ("use", "uses"),
+        ("lie", "lying"), ("lie", "lies"), ("lie", "lied"),
+        ("status", "statuses"), ("focus", "focused"), ("focus", "focuses"),
+        ("class", "classes"), ("analysis", "analyses"),
+        ("agree", "agreed"), ("agree", "agrees"), ("agree", "agreeing"),
+        ("see", "seeing"), ("see", "sees"), ("speed", "speeds"), ("speed", "speeding"),
+    ]
+    for (a, b) in pairs {
+        std.test.assert_msg(forms_of(a).contains(b), "$a should match $b")
+        std.test.assert_msg(forms_of(b).contains(a), "$b should match $a")
+    }
+    for plain in ["the", "and", "for", "not", "was", "his", "has", "its", "but", "can", "you"] {
+        std.test.assert_msg(forms_of(plain).len() == 0, "$plain should stay unchanged")
+    }
+    let wrong: Vec<(str, str)> = [
+        ("note", "not"), ("notes", "not"), ("noted", "not"), ("not", "noted"),
+        ("the", "thing"), ("them", "theme"), ("themes", "them"),
+        ("stat", "state"), ("past", "paste"), ("plan", "plane"),
+        ("cases", "cas"), ("piping", "pip"), ("use", "us"), ("used", "us"), ("using", "us"),
+        ("status", "statu"), ("focus", "focu"), ("redis", "redi"), ("class", "clas"),
+        ("see", "seed"), ("seeing", "seed"), ("fee", "feed"), ("this", "thi"),
+        ("new", "news"), ("news", "new"),
+    ]
+    for (a, b) in wrong {
+        std.test.assert_msg(!forms_of(a).contains(b), "$a must not match $b")
+    }
 }
 
 test "curly quotes, dashes and escaped breaks separate words; accents do not" {

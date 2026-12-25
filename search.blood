@@ -142,28 +142,164 @@ pub fn Query.ask(mut q: Query, text: str) {
     }
 }
 
+/// Closed-class 3-letter words that are not verbs or nouns and must not take endings.
+const SHORT_PLAIN: [str; 32] = [
+    "the", "and", "for", "not", "all", "any", "are", "but", "can", "did",
+    "few", "had", "her", "him", "how", "may", "new", "nor", "now", "off",
+    "one", "our", "out", "per", "she", "too", "two", "via", "who", "why",
+    "yet", "you",
+]
+
+priv fn is_short_plain(w: str) -> bool {
+    if w.len() != 3 { return false }
+    if w.byte(2) == 's' { return true }
+    for s in SHORT_PLAIN { if w == s { return true } }
+    false
+}
+
 /// Whether `w` is long enough, and only letters, so that it can have other forms.
 priv fn is_plain_word(w: str) -> bool {
+    if w.len() < 3 || is_short_plain(w) { return false }
     for b in std.bytes.of_str(w) { if b < 'a' || b > 'z' { return false } }
-    w.len() >= 4
+    true
+}
+
+priv fn is_vowel(b: u8) -> bool { b == 'a' || b == 'e' || b == 'i' || b == 'o' || b == 'u' }
+
+priv fn can_double(b: u8) -> bool {
+    b == 'b' || b == 'd' || b == 'g' || b == 'm' || b == 'n' || b == 'p' || b == 'r' || b == 't'
+}
+
+priv fn is_sibilant_es(w: str) -> bool {
+    let n = w.len()
+    if n < 5 || !w.ends_with("es") { return false }
+    let c = w.byte(n - 3)
+    if c == 'x' || c == 'z' { return true }
+    if c == 'h' { return w.byte(n - 4) == 'c' || w.byte(n - 4) == 's' }
+    c == 's' && (w.byte(n - 4) == 's' || n >= 7)
+}
+
+priv fn ends_sibilant(s: str) -> bool {
+    let n = s.len()
+    if n < 2 { return false }
+    let c = s.byte(n - 1)
+    c == 's' || c == 'x' || c == 'z' || (c == 'h' && (s.byte(n - 2) == 'c' || s.byte(n - 2) == 's'))
+}
+
+priv fn is_short_cvc(s: str) -> bool {
+    s.len() == 3 && !is_vowel(s.byte(0)) && is_vowel(s.byte(1)) && can_double(s.byte(2))
+}
+
+priv fn push_form(w: str, f: str, mut out: Vec<str>) {
+    if f != w && !out.contains(f) { out.push(f.clone()) }
+}
+
+/// Stem of `w`, and whether a trailing silent `e` could have been dropped before the ending.
+priv fn stem_info(w: str) -> (str, bool) {
+    if !is_plain_word(w) { return (w.clone(), false) }
+    let n = w.len()
+    if n == 3 { return (w.clone(), false) }
+    if w.ends_with("ied") && n == 4 && !is_vowel(w.byte(0)) { return ("${w[0..2]}e", false) }
+    if (w.ends_with("ies") || w.ends_with("ied")) && n >= 5 && !is_vowel(w.byte(n - 4)) {
+        return ("${w[0..n - 3]}y", false)
+    }
+    if w.ends_with("ying") && n == 5 && !is_vowel(w.byte(0)) { return ("${w[0..1]}ie", false) }
+    if w.ends_with("ying") && n >= 6 && !is_vowel(w.byte(n - 5)) {
+        return (w[0..n - 3].clone(), false)
+    }
+    for end in ["ing", "ed"] {
+        if !w.ends_with(end) { continue }
+        let slen = n - end.len()
+        if slen == 2 && is_vowel(w.byte(0)) && !is_vowel(w.byte(1)) { return ("${w[0..2]}e", false) }
+        if slen >= 3 && !(end == "ed" && w.ends_with("eed")) {
+            let s = w[0..slen].clone()
+            let sn = s.len()
+            if sn >= 4 && s.byte(sn - 1) == s.byte(sn - 2) && can_double(s.byte(sn - 1)) && is_vowel(s.byte(sn - 3)) {
+                return (s[0..sn - 1].clone(), false)
+            }
+            if is_short_cvc(s) { return ("${s}e", false) }
+            let doubled_end = sn >= 2 && s.byte(sn - 1) == s.byte(sn - 2)
+            return (s, !doubled_end)
+        }
+    }
+    if is_sibilant_es(w) {
+        let c = w.byte(n - 3)
+        let dropped = c == 'h' || (c == 's' && w.byte(n - 4) != 's')
+        return (w[0..n - 2].clone(), dropped)
+    }
+    if w.ends_with("s") && n >= 4 {
+        let prev = w.byte(n - 2)
+        if prev != 's' && prev != 'u' && !(prev == 'i' && (n >= 5 || (w.byte(0) == 't' && w.byte(1) == 'h'))) {
+            let base = w[0..n - 1].clone()
+            if !is_short_plain(base) { return (base, false) }
+        }
+    }
+    (w.clone(), false)
 }
 
 /// What the forms of an English word have in common; `w` itself when it has no ending.
-pub fn stem_of(w: str) -> str {
-    if is_plain_word(w) {
-        for end in ["ing", "ed", "es", "s"] { if w.ends_with(end) && w.len() - end.len() >= 3 { return w[0..w.len() - end.len()].clone() } }
-    }
-    w.clone()
-}
+pub fn stem_of(w: str) -> str { stem_info(w).0 }
 
-/// Other forms of an English word worth matching: plural, past and `-ing`.
+/// Other forms of an English word worth matching: plural, past, `-ing`, silent `-e`, `-ee`, `-ie`,
+/// `-y`/`-ies`/`-ied`, `-sis`/`-ses`, and doubled final consonants.
 pub fn forms_of(w: str) -> Vec<str> {
     let out: Vec<str> = []
     if !is_plain_word(w) { return out }
-    let stem = stem_of(w)
-    for end in ["", "s", "e", "es", "ed", "ing"] {
-        let f = "$stem$end"
-        if f != w { out.push(f) }
+    let (stem, dropped_e) = stem_info(w)
+    let sn = stem.len()
+    if stem.ends_with("sis") && sn >= 5 {
+        push_form(w, "${stem[0..sn - 2]}es", mut out)
+        return out
+    }
+    if stem.ends_with("ie") && sn >= 3 && !is_vowel(stem.byte(sn - 3)) {
+        for f in [stem.clone(), "${stem}s", "${stem}d", "${stem[0..sn - 2]}ying"] {
+            push_form(w, f, mut out)
+        }
+        return out
+    }
+    if stem.ends_with("ee") && sn >= 3 {
+        for f in [stem.clone(), "${stem}s", "${stem}ing"] { push_form(w, f, mut out) }
+        if sn >= 4 { push_form(w, "${stem}d", mut out) }
+        return out
+    }
+    if stem.ends_with("e") && sn >= 3 && stem.byte(sn - 2) != 'e' && (sn >= 4 || (is_vowel(stem.byte(0)) && !is_vowel(stem.byte(1)))) {
+        let base = stem[0..sn - 1].clone()
+        for f in [stem.clone(), "${stem}s", "${stem}d", "${base}ing"] {
+            push_form(w, f, mut out)
+        }
+        return out
+    }
+    if stem.ends_with("y") && sn >= 3 && !is_vowel(stem.byte(sn - 2)) {
+        let base = stem[0..sn - 1].clone()
+        for f in [stem.clone(), "${base}ies", "${base}ied", "${stem}ing"] {
+            push_form(w, f, mut out)
+        }
+        return out
+    }
+    let plural = if ends_sibilant(stem) { "${stem}es" } else { "${stem}s" }
+    push_form(w, stem, mut out)
+    push_form(w, plural, mut out)
+    if is_short_cvc(stem) {
+        let ch = stem[sn - 1..sn].clone()
+        for end in ["ed", "ing"] { push_form(w, "$stem$ch$end", mut out) }
+        return out
+    }
+    push_form(w, "${stem}ed", mut out)
+    push_form(w, "${stem}ing", mut out)
+    if dropped_e {
+        push_form(w, "${stem}e", mut out)
+        push_form(w, "${stem}es", mut out)
+    }
+    if stem.ends_with("eed") && sn >= 5 {
+        let base = stem[0..sn - 1].clone()
+        for f in [base.clone(), "${base}s", "${base}ing"] { push_form(w, f, mut out) }
+    }
+    if w.ends_with("ses") && w.len() >= 7 {
+        push_form(w, "${w[0..w.len() - 2]}is", mut out)
+    }
+    if sn >= 4 && can_double(stem.byte(sn - 1)) && is_vowel(stem.byte(sn - 2)) && !is_vowel(stem.byte(sn - 3)) {
+        let ch = stem[sn - 1..sn].clone()
+        for end in ["ed", "ing"] { push_form(w, "$stem$ch$end", mut out) }
     }
     out
 }
