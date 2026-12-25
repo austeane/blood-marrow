@@ -240,8 +240,10 @@ pub fn foreign_index(home: str, dir: str) -> Foreign needs { std.sys.Fs } fails 
     for p in paths.items_view() { if p.len() > 0 && !std.sys.Fs.exists(p)? { gone += 1 } }
     let aside = "$home/old-$format"
     let n: u64 = 2
-    // One without a catalog is from a run that was stopped halfway.
-    while std.sys.Fs.exists("$aside/catalog")? {
+    // Moving out of home can resume in a folder without its catalog.
+    // An upgrade moves a whole folder and needs an unused name.
+    let suffix = if dir == home { "/catalog" } else { "" }
+    while std.sys.Fs.exists("$aside$suffix")? {
         aside = "$home/old-$format-$n"
         n += 1
     }
