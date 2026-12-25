@@ -1448,7 +1448,7 @@ priv fn forget(home: str, move have: Option<Catalog>, f: Forget)
         out.push_str("$id: ${counted(texts, "text")}${if subs > 0 { ", with those of ${counted(subs, "subagent")}," } else { "" }} ${if r.stuck { "will go" } else if texts == 1 { "is gone" } else { "are gone" }} from the index, and marrow won't read the session again\n")
     }
     if r.stuck { out.push_str("Not all of it is gone yet: another program, such as a search, still has files in $home open. The next marrow command removes them\n") }
-    for d in r.folders { out.push_str("$d can still hold the text. This version of marrow can't clean it; delete the folder if you don't need it\n") }
+    for d in r.folders { out.push_str("$d can still hold the text. This version of marrow can't clean it. Check it separately\n") }
     if left.len() > 0 {
         out.push_str("Marrow never deletes a transcript, so the text is still in:\n")
         for k in 0..std.num.min(left.len(), 10u64) { out.push_str("  ${left[k]}\n") }

@@ -122,6 +122,8 @@ pub fn finish_forgetting(mut c: Catalog, home: str) -> Remains needs { std.sys.F
         if is_unfinished(e.name) && !remove_ours("$home/${e.name}")? { r.stuck = true }
         if !e.name.starts_with("old-") && !e.name.starts_with("upgrading-") { continue }
         let dir = "$home/${e.name}"
+        if e.kind is .Symlink { r.folders.push(dir); continue }
+        if !(e.kind is .Dir) { continue }
         if !std.sys.Fs.exists("$dir/catalog")? {
             if std.sys.Fs.exists("$dir/$SEGMENTS")? { r.folders.push(dir) }
             continue
