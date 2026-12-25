@@ -21,7 +21,7 @@ test "a power cut after index fresh keeps the index set aside for the other vers
                         let r = h.ran(["index", "--fresh"])?
                         std.test.assert_msg(r.code == 0 && r.err.contains(old), "it was not set aside: ${r.out}${r.err}")
                     } else {
-                        let stopped = provide { NoFlush(path.clone(), "$old/catalog") } { h.ran(["index", "--fresh"])? }
+                        let stopped = provide { NoFlush(path, "$old/catalog") } { h.ran(["index", "--fresh"])? }
                         std.test.assert_msg(stopped.code != 0 && !stopped.err.contains("damaged"), "no refusal at $path: ${stopped.out}${stopped.err}")
                         let _ = h.run(["index", "--fresh"])?
                     }

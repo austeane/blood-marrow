@@ -86,7 +86,7 @@ test "an upgrade keeps the older copy until a retry can flush the new one" {
                 let h = sim_home()
                 h.waiting_upgrade()?
                 strict_disk()
-                let first = provide { NoFlush(path.clone(), "${h.path}/catalog") } { h.ran(["gonerword2"])? }
+                let first = provide { NoFlush(path, "${h.path}/catalog") } { h.ran(["gonerword2"])? }
                 assert first.err.contains("kept 6 texts")
                 std.test.assert_msg(first.err.contains("cannot write") && !first.err.contains("damaged"), "missed the failed flush of $path: ${first.err}")
                 assert std.sys.Fs.exists("${h.path}/upgrading-1/catalog")?

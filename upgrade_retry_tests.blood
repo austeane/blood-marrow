@@ -16,7 +16,7 @@ test "a power cut while the older index cannot be read keeps its texts" {
                     settle("/m")?
                     strict_disk()
                     if path.len() > 0 {
-                        let stopped = provide { NoFlush(path.clone(), "") } { h.ran(["index"])? }
+                        let stopped = provide { NoFlush(path, "") } { h.ran(["index"])? }
                         std.test.assert_msg(stopped.code != 0 && !stopped.err.contains("damaged"), "missed the failed flush of $path: ${stopped.err}")
                     }
                     let first = provide { Shut("/upgrading-1/segments/") } { h.ran(["heron"])? }
