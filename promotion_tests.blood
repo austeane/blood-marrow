@@ -1,0 +1,36 @@
+namespace marrow
+
+test "a fuller copy cannot inherit the first session's continuation" {
+    provide { Real } { at_home { mut h =>
+        let red = "Check the juniper label before packing the red crate and seal it carefully."
+        let tan = "Check the juniper label before packing the tan crate and seal it carefully."
+        let next = "Follow the juniper delivery to the station and record the number on the side of the wagon."
+        put(h.file("orig0001"), said(red, session: "orig0001"))?
+        put(h.file("side0002"), said(tan, session: "side0002").replace("10:00:00", "09:00:00"))?
+        let copy = said(tan, session: "orig0001").replace("10:00:00", "08:00:00")
+        put(h.file("part0003"), "$copy${said(next, session: "orig0001")}")?
+        let common = said(red, session: "more0004").replace("10:00:00", "07:00:00")
+        put(h.file("more0004"), "$common${said("Mark as received.", session: "more0004").replace("10:00:00", "11:00:00")}")?
+        assert h.finds("juniper")?
+        let segs: Vec<Segment> = []
+        defer close_all(move segs)
+        let c = open_index(h.path, .None, mut segs)?
+        for only in [0u8, 'm'] {
+            let q = Query.new()
+            q.ask("juniper")
+            q.only = only
+            q.now = 1_800_000_000
+            // Newest first among the same-length quotes. The copy in part0003
+            // is skipped. The resumed copy then takes the first result.
+            let hits = search(c, segs, mut q)?
+            assert c.sources[hits[0].file].session == "more0004"
+            assert c.sources[hits[1].file].session == "side0002"
+            for hit in hits {
+                for m in hit.matches { assert same_session(c.sources[hit.file], c.sources[m.file]) }
+            }
+            assert hits.len() == 3 && c.sources[hits[2].file].session == "orig0001"
+            assert hits[2].matches.len() == 1 && c.sources[hits[2].matches[0].file].path.ends_with("/part0003.jsonl")
+            assert hits[0].also.len() == 0
+        }
+    }? }
+}

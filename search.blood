@@ -1176,7 +1176,7 @@ fn gather(c: Catalog, segs: Vec<Segment>, segment_files: Vec<Vec<u32>>, all: Tal
         let at = of[file]
         if at == u64.MAX {
             for k in 0..found.len() {
-                if same_session(c.sources[found[k].file], c.sources[file]) { at = k; of[file] = k; break }
+                if same_session(c.sources[found[k].file], c.sources[file]) { at = k; break }
             }
         }
         if at >= found.len() && at != u64.MAX { continue }
@@ -1218,7 +1218,6 @@ fn gather(c: Catalog, segs: Vec<Segment>, segment_files: Vec<Vec<u32>>, all: Tal
                 continue
             }
             at = found.len()
-            of[file] = at
             found.push(Found { file, score, matches: [], sources: [], also: [] })
             if known_copy && lr != 0 { seen.put(lr, h, at, g) }
         } else {
@@ -1230,6 +1229,9 @@ fn gather(c: Catalog, segs: Vec<Segment>, segment_files: Vec<Vec<u32>>, all: Tal
             }
             if found[at].matches.len() == most { continue }
         }
+        // Only remember a file once it contributes a match. A skipped
+        // copy may belong to a session that later gives way to a fuller one.
+        of[file] = at
         found[at].matches.push(Match { file, began: all.keys[g] & 4_294_967_295, score, picks: picks_of(all, g) })
         if found[at].matches.len() == most { full += 1 }
     } else { false }
