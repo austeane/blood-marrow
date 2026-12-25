@@ -1,0 +1,81 @@
+/// Restricting a command search to one session can find the later calls in one request.
+namespace marrow
+
+test "find the fourth and tenth commands from a request inside this session" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("check all the jars"))?
+        for i in 0..10 { add(h.file(), called("tool$i", "scan jar saffron color$i"))? }
+        let q: Vec<str> = ["jar", "saffron", "--commands", "--session", "a", "--limit", "10"]
+        let hits = h.hits(q)?
+        assert hits.len() == 1 && hits[0].passages.len() == 10
+        let text = h.run(q)?
+        for i in 0..10 { assert text.count("color$i") == 1 }
+        let small = h.hits(["jar saffron", "scan", "--commands", "--limit", "7", "--session", "a"])?
+        assert small.len() == 1 && small[0].passages.len() == 7
+        let ordinary = h.hits(["jar", "saffron", "--commands"])?
+        assert ordinary.len() == 1 && ordinary[0].passages.len() == 3
+    }? }
+}
+
+test "one transcript line can hold many matching commands in a session" {
+    provide { Real } { at_home { mut h =>
+        let batch = called("c0", "brush lacquer 0")
+        for i in 1..6 {
+            let item = "{\"type\":\"tool_use\",\"id\":\"c$i\",\"name\":\"Bash\",\"input\":{\"command\":\"brush lacquer $i\"}}"
+            batch = batch.replace("}]", "},$item]")
+        }
+        put(h.file(), "${said("finish the rail")}$batch")?
+        let hits = h.hits(["brush", "lacquer", "--commands", "--session", "a"])?
+        assert hits.len() == 1 && hits[0].passages.len() == 6
+        for p in hits[0].passages { assert p.role == "tool" && p.line == 2 }
+        let out = h.run(["brush", "lacquer", "--commands", "--session", "a"])?
+        for i in 0..6 { assert out.count("brush lacquer $i") == 1 }
+    }? }
+}
+
+test "a command only earns its own words inside the selected session" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), "${said("go")}${called("1", "print kites plum green")}${called("2", "hang kites")}${called("3", "print kites plum black")}")?
+        let words: Vec<str> = ["print", "kites", "plum", "green", "--commands", "--session", "a", "--limit", "2"]
+        let text = h.run(words)?
+        assert text.contains("green") && text.contains("black") && !text.contains("hang")
+        let found = h.hits(words)?
+        assert found.len() == 1 && found[0].passages.len() == 2
+        assert found[0].passages[0].text.contains("green") && found[0].passages[1].text.contains("black")
+    }? }
+}
+
+test "appended commands in a session obey date and phrase filters" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("label jars"))?
+        for i in 0..5 { add(h.file(), called("c$i", "file birch seed sample$i"))? }
+        assert h.finds("birch")?
+        for i in 5..10 {
+            add(h.file(), called("c$i", "file birch seed sample$i").replace("2026-12-01", "2026-12-02"))?
+        }
+        add(h.file(), called("c11", "file birch flake seed extra").replace("2026-12-01", "2026-12-02"))?
+        let both = h.hits(["birch seed", "file", "--commands", "--session", "a", "--limit", "20"])?
+        assert both.len() == 1 && both[0].passages.len() == 10
+        let first = h.run(["birch seed", "file", "--commands", "--session", "a", "--until", "2026-12-01"])?
+        let last = h.run(["birch seed", "file", "--commands", "--session", "a", "--since", "2026-12-02"])?
+        assert first.count("sample") == 5 && last.count("sample") == 5
+        assert !first.contains("extra") && !last.contains("extra")
+        for i in 0..10 {
+            assert first.contains("sample$i") == (i < 5)
+            assert last.contains("sample$i") == (i >= 5)
+        }
+    }? }
+}
+
+test "a command search in one session still groups copies and similar endings" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("check the paint"))?
+        let start = "inspect paint --warehouse lakeside --material green --finish matte --shelf "
+        for i in 0..6 { add(h.file(), called("p$i", "${start}$i"))? }
+        add(h.file(), called("again", "${start}2"))?
+        let out = h.run(["inspect", "paint", "--commands", "--session", "a"])?
+        assert out.count("--shelf ") == 1 && out.count("also a ") == 2 && out.contains("+3 more")
+        let all = h.hits(["inspect", "paint", "--commands", "--session", "a"])?
+        assert all.len() == 1 && all[0].passages.len() == 7
+    }? }
+}

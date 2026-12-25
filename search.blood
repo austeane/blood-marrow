@@ -33,7 +33,7 @@ pub fn Query.new() -> Query { Query { words: [], exact: [], names: [] } }
 @derive(Copy)
 pub struct Pick { score: f64, seg: u32, doc: u32, at: u32 = 0, len: u32 = 0, role: u8 = 0 }
 
-/// One stretch of a session that matched: from one request to the next.
+/// From one request to the next, or one tool call when looking for commands inside a session.
 pub struct Match { file: u64, began: u64, score: f64, picks: Vec<Pick> }
 
 /// One session, with its best stretches first. `twin` says that another account has a session with
@@ -422,11 +422,15 @@ struct Tally { slot: Map<u64, u64>, keys: Vec<u64>, own: Vec<u64>, picks: Vec<Pi
 
 fn Tally.new() -> Tally { Tally { slot: Map.new(), keys: [], own: [], picks: [] } }
 
-/// The number of the stretch `key`, which gets one when it has none yet.
-fn Tally.stretch(mut y: Tally, key: u64) -> u64 {
-    if y.slot.lookup(key) is .Some(g) { return g }
+/// When looking for commands within one session each call has its own place,
+/// even if several calls belong to one request or share a line.
+priv fn Query.separate_calls(q: Query) -> bool { q.only == 'c' && q.within.len() > 0 }
+
+/// The number of the stretch `key`, or a fresh place for an individual call.
+fn Tally.stretch(mut y: Tally, key: u64, separate: bool = false) -> u64 {
+    if !separate && y.slot.lookup(key) is .Some(g) { return g }
     let g = y.keys.len()
-    y.slot.insert(key, g)
+    if !separate { y.slot.insert(key, g) }
     y.keys.push(key)
     y.own.push(0u64)
     for _ in 0..PICKS { y.picks.push(Pick { score: 0.0, seg: 0, doc: 0 }) }
@@ -449,9 +453,9 @@ priv fn TallyScratch.with_capacity(max_docs: u64) -> TallyScratch {
 }
 
 /// Adds what another segment found. A session read in several goes is spread over several.
-priv fn Tally.join_hits(mut y: Tally, x: SegmentHits) {
+priv fn Tally.join_hits(mut y: Tally, x: SegmentHits, separate: bool) {
     for k in 0..x.keys.len() {
-        let g = y.stretch(x.keys[k])
+        let g = y.stretch(x.keys[k], separate)
         y.own[g] |= x.own[k]
         for p in 0..PICKS { put_pick(mut y.picks, g * PICKS, x.picks[k * PICKS + p]) }
     }
@@ -521,6 +525,7 @@ fn terms_of(segs: Vec<Segment>, q: Query) -> Terms needs { std.sys.Fs, std.tasks
 /// Adds one term's postings in `v` to the per-document totals in `scratch`.
 priv fn score_place(v: View, docs: Docs, place: Place, share: f64, bit: u64, q: Query, ok: Vec<bool>, rare: f64, exact: bool, check_dates: bool, mut scratch: TallyScratch) {
     let only = q.only
+    let calls = q.separate_calls()
     let since = q.since
     let until = q.until
     let it = v.postings_of(place)
@@ -533,7 +538,7 @@ priv fn score_place(v: View, docs: Docs, place: Place, share: f64, bit: u64, q: 
         }
         let role = docs.role(doc)
         let aside = only != 0 && role != only
-        if aside && exact { continue }
+        if aside && (exact || calls) { continue }
         let length = docs.len(doc)
         let tf = occurrences.to_f64()
         let score = share * rare * tf * 2.2 / (tf + 1.2 * (0.25 + 0.75 * length.to_f64() / 800.0)) * role_weight_of(role, length)
@@ -577,10 +582,11 @@ priv fn tally_seg(s: Segment, n: u64, q: Query, ok: Vec<bool>, terms: Terms, pla
             slot += 1
         }
     }
+    let calls = q.separate_calls()
     let y = Tally.new()
     let last_key: u64 = u64.MAX
     let stretch: u64 = 0
-    if exact {
+    if exact && !calls {
         for doc_id in scratch.touched {
             let i = doc_id.to_u64()
             let words = scratch.words[i]
@@ -591,24 +597,28 @@ priv fn tally_seg(s: Segment, n: u64, q: Query, ok: Vec<bool>, terms: Terms, pla
                 scratch.words[i] = 0
             }
         }
+    }
+    if exact {
         for i in good {
             if (scratch.marks[i] & TOUCHED) == 0 {
                 scratch.touched.push(i.to_u32())
             }
             scratch.marks[i] |= TOUCHED | QUOTED
             // A quotation can begin or end inside a word, which then counts as well.
-            let at = y.stretch((docs.file(i) << 32) | docs.began(i))
+            let at = if calls { i } else { y.stretch((docs.file(i) << 32) | docs.began(i)) }
+            let held = if calls { scratch.words[at] } else { y.own[at] }
             let weight = role_weight_of(docs.role(i), docs.len(i))
             // A text that has the quotation only inside words of its own would count for nothing where another
             // text of the stretch has those words.
             let bare = scratch.scores[i] <= 0.0
             for t in 0..word_count {
                 let bit: u64 = 1 << (t & 63)
-                if !terms.quoted[t] || (!bare && (y.own[at] & bit) != 0) { continue }
+                if !terms.quoted[t] || (!bare && (held & bit) != 0) { continue }
                 let bonus = terms.rare[t] * weight
-                if bonus > 0.0 { y.own[at] |= bit }
+                if bonus > 0.0 { held |= bit }
                 scratch.scores[i] += bonus
             }
+            if calls { scratch.words[at] = held } else { y.own[at] = held }
         }
         last_key = u64.MAX
     }
@@ -622,9 +632,9 @@ priv fn tally_seg(s: Segment, n: u64, q: Query, ok: Vec<bool>, terms: Terms, pla
         scratch.marks[i] = 0
         if exact && (mark & QUOTED) == 0 { continue }
         let key = (docs.file(i) << 32) | docs.began(i)
-        if key != last_key {
+        if calls || key != last_key {
             last_key = key
-            stretch = y.stretch(key)
+            stretch = y.stretch(key, calls)
         }
         if words != 0 { y.own[stretch] |= words }
         if score > y.picks[stretch * PICKS + PICKS - 1].score {
@@ -684,7 +694,7 @@ pub fn search(c: Catalog, segs: Vec<Segment>, mut q: Query) -> Vec<Found>
         }
         for hit in move by_segment {
             let .Some(part) = move hit else { fail Damaged {} }
-            all.join_hits(part)
+            all.join_hits(part, q.separate_calls())
         }
     }
 
