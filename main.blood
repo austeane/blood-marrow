@@ -19,7 +19,8 @@ fn warn(s: str) needs { std.sys.Stdio } {
 }
 
 pub fn marrow_home() -> str needs { std.sys.Env } {
-    match std.sys.Env.var("MARROW_HOME") { .Some(v) => given_path(v), .None => "${home_dir()}/.marrow" }
+    let given = given_path(std.sys.Env.var("MARROW_HOME") ?? "")
+    if given.len() > 0 { given } else { "${home_dir()}/.marrow" }
 }
 
 pub const VERSION: str = "0.1.0"
@@ -301,7 +302,16 @@ priv fn upgrade(home: str)
     let (_, c) = refresh(home, roots, named, seconds_now(), .Quick, Copies {})?
     for k in 0..from.len() {
         let dir = from[from.len() - 1 - k].clone()
-        let kept = carry(mut c, home, dir)?
+        let kept = try { carry(mut c, home, dir)? } catch {
+            std.sys.IoError { kind, path } => {
+                if !path.starts_with("$dir/") { fail std.sys.IoError { kind, path } }
+                // Nothing of it is lost: the folder stays, and the next run copies it.
+                warn("could not read $path (${kind.message()}), so sessions from before the update may be missing for now. They are safe in $dir, and the next run tries again")
+                return
+            }
+            std.Malformed { at } => fail std.Malformed { at },
+            Damaged {} => fail Damaged {},
+        }
         if kept.sources > 0 { warn("kept ${counted(kept.texts, "text")} of ${counted(kept.sources, "transcript")} that ${if kept.sources == 1 { "is" } else { "are" }} gone or can't be read") }
         if kept.left.len() > 0 {
             let to = foreign_index(home, dir)?.aside

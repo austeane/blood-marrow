@@ -96,3 +96,60 @@ test "a forgotten session stays away after a power cut" {
         }
     }
 }
+
+/// Files whose path has `part` in it can't be opened just now.
+layer Shut(part: str): std.sys.Fs needs { std.sys.Fs } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        if path.contains(part) { fail std.sys.io_of(std.os.EMFILE, path) }
+        std.sys.Fs.open(path, how)?
+    }
+    ..
+}
+
+test "an upgrade that can't read an old segment for a moment is made up for later" {
+    provide { Real } { at_home { mut h =>
+        // Its transcripts are gone, so only this index has their text.
+        put_format(6, h.path)?
+        let r = provide { Shut("/upgrading-1/segments/") } { h.ran(["marmot"])? }
+        std.test.assert_msg(r.err.contains("could not read ${h.path}/upgrading-1/segments/") && r.err.contains("the next run tries again"), "it doesn't say what went wrong: ${r.err}")
+        assert !r.err.contains("cannot write") && !r.err.contains("damaged") && !std.sys.Fs.exists("${h.path}/old-6")?
+        // It stays that way for as long as the file can't be read, and new transcripts are found meanwhile.
+        put(h.file("a"), said("the heron came"))?
+        let again = provide { Shut("/upgrading-1/segments/") } { h.ran(["heron"])? }
+        assert again.code == 0 && again.out.contains("the heron came") && again.err.contains("the next run tries again")
+        assert h.finds("marmot")?
+        assert !std.sys.Fs.exists("${h.path}/upgrading-1")?
+    }? }
+}
+
+test "an empty MARROW_HOME counts as unset" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/me")
+        std.sys.Env.Test.set("MARROW_HOME", "")
+        assert marrow_home() == "${home_dir()}/.marrow"
+        std.sys.Env.Test.set("MARROW_HOME", "/elsewhere")
+        assert marrow_home() == "/elsewhere"
+    }
+}
+
+/// The transcripts can't be looked at, as in a folder that may be listed but not entered.
+layer NoEntry(): std.sys.Fs needs { std.sys.Fs } {
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        if path.ends_with(".jsonl") { fail std.sys.io_of(std.os.EACCES, path) }
+        std.sys.Fs.stat(path)?
+    }
+    ..
+}
+
+test "a transcript that can't be looked at is named, and read once it can be" {
+    // The plain way of listing folders asks for each file, so it stands in for the other systems here.
+    provide { Real } { at_home { mut h =>
+        put(h.file("a"), said("the walrus sings"))?
+        let w = provide { NoEntry() } {
+            let x = Walk { folders: [Folder { path: h.src.clone(), root: 0 }] }
+            let _ = walk_plain(Folder { path: h.src.clone(), root: 0 }, Set.new(), 0, mut x)?
+            x
+        }
+        assert w.closed == [h.file("a")] && w.out.len() == 0 && w.again
+    }? }
+}
