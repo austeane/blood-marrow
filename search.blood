@@ -166,6 +166,8 @@ priv fn is_plain_word(w: str) -> bool {
 
 priv fn is_vowel(b: u8) -> bool { b == 'a' || b == 'e' || b == 'i' || b == 'o' || b == 'u' }
 
+priv fn has_vowel(w: str) -> bool { for b in std.bytes.of_str(w) { if is_vowel(b) || b == 'y' { return true } } else { false } }
+
 priv fn can_double(b: u8) -> bool {
     b == 'b' || b == 'd' || b == 'g' || b == 'm' || b == 'n' || b == 'p' || b == 'r' || b == 't'
 }
@@ -211,7 +213,8 @@ priv fn stem_info(w: str) -> (str, bool) {
         if !w.ends_with(end) { continue }
         let slen = n - end.len()
         if slen == 2 && is_vowel(w.byte(0)) && !is_vowel(w.byte(1)) { return ("${w[0..2]}e", false) }
-        if slen >= 3 && !(end == "ed" && w.ends_with("eed")) {
+        // What is left of `string` without its ending isn't a word.
+        if slen >= 3 && has_vowel(w[0..slen]) && !(end == "ed" && w.ends_with("eed")) {
             let s = w[0..slen].clone()
             let sn = s.len()
             if sn >= 4 && s.byte(sn - 1) == s.byte(sn - 2) && can_double(s.byte(sn - 1)) && is_vowel(s.byte(sn - 3)) {
@@ -224,7 +227,7 @@ priv fn stem_info(w: str) -> (str, bool) {
     }
     if is_sibilant_es(w) {
         let c = w.byte(n - 3)
-        let dropped = c == 'h' || (c == 's' && w.byte(n - 4) != 's')
+        let dropped = c == 'h' || (c != 'x' && w.byte(n - 4) != c)
         return (w[0..n - 2].clone(), dropped)
     }
     if w.ends_with("s") && n >= 4 {
@@ -279,6 +282,7 @@ pub fn forms_of(w: str) -> Vec<str> {
     let plural = if ends_sibilant(stem) { "${stem}es" } else { "${stem}s" }
     push_form(w, stem, mut out)
     push_form(w, plural, mut out)
+    if !has_vowel(stem) { return out }
     if is_short_cvc(stem) {
         let ch = stem[sn - 1..sn].clone()
         for end in ["ed", "ing"] { push_form(w, "$stem$ch$end", mut out) }

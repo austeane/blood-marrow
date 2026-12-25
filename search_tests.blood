@@ -61,6 +61,7 @@ test "other forms of a word" {
         ("class", "classes"), ("analysis", "analyses"),
         ("agree", "agreed"), ("agree", "agrees"), ("agree", "agreeing"),
         ("see", "seeing"), ("see", "sees"), ("speed", "speeds"), ("speed", "speeding"),
+        ("size", "sizes"), ("box", "boxes"), ("type", "typing"), ("sync", "syncing"),
     ]
     for (a, b) in pairs {
         std.test.assert_msg(forms_of(a).contains(b), "$a should match $b")
@@ -77,6 +78,7 @@ test "other forms of a word" {
         ("status", "statu"), ("focus", "focu"), ("redis", "redi"), ("class", "clas"),
         ("see", "seed"), ("seeing", "seed"), ("fee", "feed"), ("this", "thi"),
         ("new", "news"), ("news", "new"),
+        ("string", "str"), ("str", "string"), ("spring", "spr"),
     ]
     for (a, b) in wrong {
         std.test.assert_msg(!forms_of(a).contains(b), "$a must not match $b")
