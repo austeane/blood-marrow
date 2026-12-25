@@ -166,6 +166,7 @@ pub fn finish_forgetting(mut c: Catalog, home: str) -> Remains needs { std.sys.F
         if !clear_notes(dir, std.sys.Fs.list(dir)?)? { r.stuck = true }
         // A run that was stopped may have cleaned it already.
         cleaned.push("$dir/$SEGMENTS")
+        cleaned.push(dir.clone())
         if !those_of(old, ids).contains(true) && unswept(old, dir)?.len() == 0 { continue }
         if purge(mut old, dir, ids, false)? > 0 { r.folders.push(dir.clone()) }
         if put_out(mut old, dir, text.lines()[0])? > 0 { r.stuck = true }
