@@ -295,6 +295,6 @@ fn write_segment(path: str, mut store: std.bytes.Bytes, docs: [u8], runs: [u8], 
     store.push_bytes(foot)
     store.push_u64_le(std.hash.wyhash(store, 0))
     store.push_u64_le(store.len() + 8)
-    std.sys.Fs.write_atomic(path, store)?
+    write_ordered(path, store)?
     store.len()
 }

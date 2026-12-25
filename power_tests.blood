@@ -1,0 +1,98 @@
+/// Power cuts and reads that fail for a moment: neither may lose the last copy of a session, and what was
+/// forgotten must stay away. A crash of the simulated disk keeps only what was flushed, plus some of the rest.
+namespace marrow
+
+bundle Simulated = { std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic }
+
+fn sim_home() -> Home { Home { path: "/m/home", src: "/m/src/-tmp-demo" } }
+
+/// Flushes every file and folder under `dir`, as a disk has long done with what earlier runs wrote.
+fn settle(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for e in std.sys.Fs.list(dir)? {
+        let p = "$dir/${e.name}"
+        if e.kind is .Dir { settle(p)? } else { std.sys.Fs.write(p, std.sys.Fs.read(p)?)? }
+    }
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))?
+}
+
+/// An index of seven sessions, each read by a run of its own. Only the transcript of the first still exists.
+fn Home.mostly_gone(h: Home) needs { Outside } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.make_dir_all("${h.path}/segments")?
+    std.sys.Fs.make_dir_all(h.src)?
+    std.sys.Fs.write("${h.path}/roots", std.bytes.of_str("me\tclaude\t/m/src\n"))?
+    for i in 0..7 {
+        std.sys.Fs.write(h.file("s$i"), std.bytes.of_str(said("the walrus gonerword$i", session: "dead000$i")))?
+        let _ = h.ran(["index"])?
+    }
+    for i in 1..7 { std.sys.Fs.remove(h.file("s$i"))? }
+    settle("/m")?
+}
+
+/// The disk from here on: an ordered flush, as macOS has it, only keeps later writes behind earlier ones, and the
+/// `stop`th write or flush fails, as when the power goes there. With 0 none does.
+fn strict_disk(stop: u64 = 0) needs { std.sim.Disk } {
+    std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: stop, space: 0, ordered_volatile: true })
+}
+
+test "a power cut at any point of a search that folds segments loses no deleted session" {
+    provide { std.os.Libc, Bulk } {
+        for stop in 1..24 {
+            for seed in 1..6 {
+                provide { Simulated, std.sim.SimDisk, std.sys.SimFs } {
+                    let h = sim_home()
+                    h.mostly_gone()?
+                    std.sys.Fs.write(h.file("live"), std.bytes.of_str(said("the heron came", session: "live0008")))?
+                    strict_disk(stop)
+                    let _ = h.ran(["heron"])?
+                    strict_disk()
+                    std.sim.Disk.crash(seed)
+                    let _ = h.ran(["index"])?
+                    for i in 1..7 {
+                        let after = h.ran(["gonerword$i"])?
+                        std.test.assert_msg(after.out.contains("gonerword$i"), "stop $stop, seed $seed: session $i is lost: ${after.out}${after.err}")
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "a power cut after a search that folds segments loses no deleted session" {
+    provide { std.os.Libc, Bulk } {
+        for seed in 1..40 {
+            provide { Simulated, std.sim.SimDisk, std.sys.SimFs } {
+                let h = sim_home()
+                h.mostly_gone()?
+                // The eighth small segment makes this search fold them all.
+                std.sys.Fs.write(h.file("live"), std.bytes.of_str(said("the heron came", session: "live0008")))?
+                strict_disk()
+                assert h.ran(["heron"])?.code == 0
+                std.sim.Disk.crash(seed)
+                let _ = h.ran(["index"])?
+                for i in 1..7 {
+                    let after = h.ran(["gonerword$i"])?
+                    std.test.assert_msg(after.out.contains("gonerword$i"), "seed $seed: session $i is lost: ${after.out}${after.err}")
+                }
+            }
+        }
+    }
+}
+
+test "a forgotten session stays away after a power cut" {
+    provide { std.os.Libc, Bulk } {
+        for seed in 1..40 {
+            provide { Simulated, std.sim.SimDisk, std.sys.SimFs } {
+                let h = sim_home()
+                h.mostly_gone()?
+                let r = h.ran(["forget", "dead0000", "--yes"])?
+                assert r.code == 0 && r.out.contains("won't read the session again")
+                std.sim.Disk.crash(seed)
+                let after = h.ran(["gonerword0"])?
+                std.test.assert_msg(!after.out.contains("the walrus gonerword0"), "seed $seed: the forgotten session is back")
+                // Nor is its text left in a file, where nobody would look for it.
+                std.test.assert_msg(h.having("onerword0")?.len() == 0, "seed $seed: the text is still in ${std.text.join(h.having("onerword0")?, ", ")}")
+                assert h.ran(["gonerword5"])?.out.contains("gonerword5")
+            }
+        }
+    }
+}

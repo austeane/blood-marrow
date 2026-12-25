@@ -102,8 +102,9 @@ pub struct Remains { stuck: bool = false, folders: Vec<str> }
 pub fn write_forgotten(home: str, ids: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let all = forgotten_in(home)?
     for x in ids { if !all.contains(x) { all.push(x.clone()) } }
-    std.sys.Fs.write_atomic("$home/$FORGETTING", [])?
-    std.sys.Fs.write_atomic("$home/$FORGOTTEN", std.bytes.of_str("${std.text.join(all, "\n")}\n"))?
+    // The person is told that it is gone for good, so that has to outlast a power cut.
+    std.sys.Fs.write_durable("$home/$FORGETTING", [], .Stable)?
+    std.sys.Fs.write_durable("$home/$FORGOTTEN", std.bytes.of_str("${std.text.join(all, "\n")}\n"), .Stable)?
 }
 
 pub fn is_forgetting(home: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.exists("$home/$FORGETTING")? }
@@ -112,6 +113,7 @@ pub fn is_forgetting(home: str) -> bool needs { std.sys.Fs } fails { std.sys.IoE
 pub fn finish_forgetting(mut c: Catalog, home: str) -> Remains needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged } {
     let ids = forgotten_in(home)?
     let r = Remains { folders: [] }
+    let cleaned: Vec<str> = ["$home/$SEGMENTS"]
     let _ = purge(mut c, home, ids)?
     if put_out(mut c, home)? > 0 { r.stuck = true }
     if !drop_folders(home)? { r.stuck = true }
@@ -131,10 +133,18 @@ pub fn finish_forgetting(mut c: Catalog, home: str) -> Remains needs { std.sys.F
             continue
         }
         let old = catalog_in(text)
+        // A run that was stopped may have cleaned it already.
+        cleaned.push("$dir/$SEGMENTS")
         if !those_of(old, ids).contains(true) && unswept(old, dir)?.len() == 0 { continue }
         if purge(mut old, dir, ids, false)? > 0 { r.folders.push(dir.clone()) }
         if put_out(mut old, dir, text.lines()[0])? > 0 { r.stuck = true }
     }
-    if !r.stuck && is_forgetting(home)? { std.sys.Fs.remove("$home/$FORGETTING")? }
+    if !r.stuck && is_forgetting(home)? {
+        // A power cut can bring back a file that was removed just before it. The mark goes only when that can't
+        // happen to these any more, so that the next run looks for them until then.
+        cleaned.push(home.clone())
+        for dir in cleaned { flush_names(dir)? }
+        std.sys.Fs.remove("$home/$FORGETTING")?
+    }
     r
 }

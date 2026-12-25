@@ -395,7 +395,7 @@ pub fn Catalog.save(mut c: Catalog, home: str, format: str = FORMAT) needs { std
     o.push_str("$format\nnext\t${c.next}\t${c.checked}\n")
     for p in c.parts { o.push_str("part\t${p.name}\t${p.count}\t${p.text}\t${p.size}\n") }
     for r in rows { o.push_bytes(r) }
-    std.sys.Fs.write_atomic("$home/catalog", o)?
+    write_ordered("$home/catalog", o)?
     c.stamp(home)?
 }
 
@@ -750,6 +750,38 @@ pub fn publish(mut c: Catalog, home: str) needs { std.sys.Fs, std.tasks.Tasks } 
     let _ = put_out(mut c, home)?
 }
 
+/// Replaces the file at `path` in such a way that its bytes are on the disk before anything that is written or
+/// removed later. Without that, a power cut can leave an empty file under its name while what it replaced is gone.
+/// The folder is not flushed, which takes several times as long: see `put_out`.
+pub fn write_ordered(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let at: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == '/' { at = i + 1 } }
+    let (dir, name) = (path[0..at].clone(), path[at..path.len()].clone())
+    let (pid, nonce) = std.sys.Fs.temp_seed(name)
+    let tmp = "$dir.$name.blood-tmp-$pid-$nonce"
+    // Nobody else writes a file of this name now, so one that is there is what a stopped run left.
+    let _ = dropped(tmp)
+    let fd = std.sys.Fs.open(tmp, .CreateNew)?
+    try {
+        defer std.sys.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, bytes)?
+        std.sys.Fs.sync(fd, .Ordered)?
+    } catch { std.sys.IoError { kind, .. } => {
+        let _ = dropped(tmp)
+        fail std.sys.IoError { kind, path: path.clone() }
+    } }
+    try { std.sys.Fs.rename(tmp, path)? } catch { std.sys.IoError { kind, .. } => {
+        let _ = dropped(tmp)
+        fail std.sys.IoError { kind, path: path.clone() }
+    } }
+}
+
+/// Removes the file at `path` and says whether that worked.
+priv fn dropped(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false } }
+
+/// Flushes the names of the files in `dir`.
+pub fn flush_names(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))? }
+
 /// Saves `c` as it is and removes the files that no longer count. Returns how many of those stay for now.
 /// A search holds the same lock while it opens segments, so none disappears between its reading the catalog
 /// and opening them.
@@ -759,7 +791,13 @@ pub fn put_out(mut c: Catalog, home: str, format: str = FORMAT) -> u64 needs { s
     std.sys.Fs.lock(lock, .Exclusive)?
     c.save(home, format)?
     let stay: u64 = 0
-    for name in unswept(c, home)? { if !remove_ours("$home/$SEGMENTS/$name")? { stay += 1 } }
+    let old = unswept(c, home)?
+    if old.len() == 0 { return 0 }
+    // They can hold the last copy of a session. What replaces them has to be found under its name after a power
+    // cut before they go.
+    flush_names("$home/$SEGMENTS")?
+    flush_names(home)?
+    for name in old { if !remove_ours("$home/$SEGMENTS/$name")? { stay += 1 } }
     stay
 }
 
@@ -770,10 +808,10 @@ pub fn unswept(c: Catalog, home: str) -> Vec<str> needs { std.sys.Fs } fails { s
     [e.name.clone() for e in std.sys.Fs.list("$home/$SEGMENTS")? if !used.contains(e.name) && (is_own(e.name) || is_unfinished(e.name))]
 }
 
-/// The files beside the segments that are written with `write_atomic`.
+/// The files beside the segments that are written under another name first.
 const WRITTEN: [str; 5] = ["catalog", FOLDERS, FORGOTTEN, FORGETTING, BARREN]
 
-/// Whether `name` is that of a file of the index which `write_atomic` had not finished, such as
+/// Whether `name` is that of a file of the index which was not finished, such as
 /// `.catalog.blood-tmp-7-8`. Another program's unfinished file can lie in the same folder.
 pub fn is_unfinished(name: str) -> bool {
     let end = name.find(".blood-tmp-") ?? 0
