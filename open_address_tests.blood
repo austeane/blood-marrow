@@ -63,7 +63,7 @@ test "a full address resolving a short-name collision can be copied from the hea
         put(h.file(other), said("change the venues", session: other.clone()))?
         let page = h.run(["show", other.clone(), "1"])?
         let name = page.split(" ")[0].clone()
-        assert h.run(["show", name.clone(), "1"])?.contains("change the venues")
+        assert h.run(["show", name, "1"])?.contains("change the venues")
         assert h.refused(["show", "abcd1234", "1"])?.contains(first)
     }? }
 }
