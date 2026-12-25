@@ -1369,9 +1369,9 @@ pub fn closest(d: [u8], q: Query, span: u64) -> (u64, u64) {
     (at, held)
 }
 
-/// Where to begin a passage about what stands at `at`: the start of its sentence or line, when that is
-/// at most `back` bytes before it.
-priv fn opening(d: [u8], at: u64, back: u64) -> u64 {
+/// Start at a nearby sentence or line break, leaving most of the window for the match.
+priv fn opening(d: [u8], at: u64, width: u64) -> u64 {
+    let back = width / 5
     if at <= back { return 0 }
     let i = at
     while i > at - back {
@@ -1380,7 +1380,11 @@ priv fn opening(d: [u8], at: u64, back: u64) -> u64 {
     }
     // Stepping past a long name could step past the match itself.
     let from = clear_cut(d, at - back, true)
-    if from > at { clear_cut(d, at, false) } else { from }
+    if from <= at { return from }
+    let start = clear_cut(d, at, false)
+    // Indexed text has already been masked. If the name won't fit at all,
+    // start at the matching word in it, just as for a search for that word.
+    if from - start > width { at } else { start }
 }
 
 /// All query word and whole-name occurrences in `d` for display window selection, sorted by offset.
@@ -1475,7 +1479,7 @@ pub fn passage(d: [u8], q: Query, width: u64) -> str {
             if pos < d.len() { at = pos }
         }
         if at == d.len() { at = 0 }
-        let from = opening(d, at, width / 5)
+        let from = opening(d, at, width)
         let out = std.bytes.Bytes.new()
         put_window(d, from, width, true, mut out)
         return out.to_str() ?? ""
@@ -1489,13 +1493,13 @@ pub fn passage(d: [u8], q: Query, width: u64) -> str {
         put_window(d, 0, width, true, mut out)
         return out.to_str() ?? ""
     }
-    let from1 = opening(d, at1, w1 / 5)
+    let from1 = opening(d, at1, w1)
     let end1 = std.num.min(d.len(), from1 + w1)
     let (at2, sc2) = best_window(spots, weights, w2 * 3 / 4, from1, end1)
     let out = std.bytes.Bytes.new()
     if at2 < d.len() && sc1 > 0.0 && sc2 >= sc1 * 0.60 {
         if at2 < from1 {
-            let from2 = opening(d, at2, w2 / 5)
+            let from2 = opening(d, at2, w2)
             if from2 + w2 <= from1 {
                 put_window(d, from2, w2, true, mut out)
                 out.push_byte(' ')
@@ -1503,7 +1507,7 @@ pub fn passage(d: [u8], q: Query, width: u64) -> str {
                 return out.to_str() ?? ""
             }
         } else {
-            let from2 = std.num.max(end1, opening(d, at2, w2 / 5))
+            let from2 = std.num.max(end1, opening(d, at2, w2))
             if from2 < d.len() {
                 put_window(d, from1, w1, true, mut out)
                 out.push_byte(' ')
@@ -1513,7 +1517,7 @@ pub fn passage(d: [u8], q: Query, width: u64) -> str {
         }
     }
     let (pos, _) = best_window(spots, weights, width * 3 / 4, 0, 0)
-    let from = opening(d, if pos < d.len() { pos } else { 0 }, width / 5)
+    let from = opening(d, if pos < d.len() { pos } else { 0 }, width)
     put_window(d, from, width, true, mut out)
     out.to_str() ?? ""
 }
@@ -1529,15 +1533,22 @@ pub fn put_focused(d: [u8], q: Query, head: u64, mid_w: u64, tail: u64, mut out:
         if pos < d.len() { at = pos }
     }
     if at >= d.len() { put_ends(d, head + mid_w / 2, tail, mut out); return }
-    let mid_lo = clear_cut(d, opening(d, at, mid_w / 5), false)
+    let mid_lo = opening(d, at, mid_w)
     let mid_hi = clear_cut(d, std.num.min(d.len(), mid_lo + mid_w), false)
-    if mid_lo <= head + 64 { put_ends(d, std.num.max(head, mid_hi), tail, mut out); return }
-    if mid_hi + tail + 64 >= d.len() { put_ends(d, head, std.num.max(tail, d.len() - mid_lo), mut out); return }
-    out.push_bytes(d[0..clear_cut(d, head, false)])
-    out.push_str("\n[... skipped to match ...]\n")
+    if mid_hi <= at { mid_hi = floor_cut(d, mid_lo + mid_w) }
+    // Keep the chosen window intact when it joins an end. Cutting it a second
+    // time at a word boundary can skip the very word we found inside a name.
+    if mid_lo <= head + 64 { mid_lo = 0 }
+    else {
+        out.push_bytes(d[0..clear_cut(d, head, false)])
+        out.push_str("\n[... skipped to match ...]\n")
+    }
+    if mid_hi + tail + 64 >= d.len() { mid_hi = d.len() }
     out.push_bytes(d[mid_lo..mid_hi])
-    out.push_str("\n[... ${d.len()} bytes]\n")
-    out.push_bytes(d[clear_cut(d, d.len() - tail, true)..d.len()])
+    if mid_hi < d.len() {
+        out.push_str("\n[... ${d.len()} bytes]\n")
+        out.push_bytes(d[clear_cut(d, d.len() - tail, true)..d.len()])
+    }
 }
 
 /// How strongly a single text matches `q` (for surfacing relevant turns inside `marrow show ID WORDS...`).

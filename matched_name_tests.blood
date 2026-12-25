@@ -39,3 +39,44 @@ test "opening before the name preserves accents and masking" {
         assert !out.contains("54986")
     }? }
 }
+
+test "a name longer than a JSON or outline excerpt still shows its matching word" {
+    provide { Real } { at_home { mut h =>
+        let name = "${"fittings.".repeat(53)}marigold"
+        let body = "${"plain trim ".repeat(230)}$name DB_PASSWORD=fictional54986${" plain trim".repeat(265)}"
+        put(h.file(), said(body))?
+        for args in [["marigold", "--mine"], ["marigold", "trim"]] {
+            let hits = h.hits([args[0].clone(), args[1].clone()])?
+            let text = hits[0].passages[0].text.clone()
+            assert text.contains("marigold") && text.contains("[secret]") && !text.contains("54986")
+            assert text.len() <= 406
+        }
+        let outline = h.run(["show", "a", "marigold"])?
+        assert outline.contains("marigold") && outline.contains("[secret]") && !outline.contains("54986")
+    }? }
+}
+
+test "a focused line can reach a word in the middle of a name wider than its window" {
+    provide { Real } { at_home { mut h =>
+        let name = "${"fixtures.".repeat(280)}wineglass${".fitting".repeat(280)}"
+        put(h.file(), said("Start ${"plain trim ".repeat(185)}$name${" more trim".repeat(164)} End"))?
+        let line = h.run(["show", "a", "1", "wineglass", "--around", "0"])?
+        assert line.contains("Start") && line.contains("wineglass") && line.contains("End")
+        assert line.len() < 4500
+    }? }
+}
+
+test "a match inside a long name survives joining the start or end of a line" {
+    provide { Real } { at_home { mut h =>
+        let name = "${"fitting.".repeat(56)}greenhouse${".fitting".repeat(330)}"
+        let filler = " ivory flake ".repeat(465)
+        let begin = "Café $name $filler DB_PASSWORD=fictional54986 end"
+        let end = "Café $filler $name DB_PASSWORD=fictional54986 end"
+        put(h.file(), "${said(begin)}${said(end)}")?
+        for number in ["1", "2"] {
+            let text = h.run(["show", "a", number.clone(), "greenhouse", "--around", "0"])?
+            assert text.contains("Café") && text.contains("greenhouse") && text.contains("[secret] end")
+            assert !text.contains("54986") && text.len() < 4500
+        }
+    }? }
+}
