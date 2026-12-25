@@ -1,0 +1,41 @@
+/// A cut inside a dotted name must leave the matching part in the excerpt.
+namespace marrow
+
+test "a name that fits stays visible in searches for a word and an exact phrase" {
+    provide { Real } { at_home { mut h =>
+        let name = "${"panels.".repeat(25)}silkshade"
+        put(h.file(), said("A pattern named $name reserved for Thursday."))?
+        let searches: Vec<Vec<str>> = [["silkshade"], ["silkshade reserved", "unrelated"]]
+        let variants: Vec<Vec<str>> = [[], ["--mine"], ["--session", "a"]]
+        for words in searches {
+            for flags in variants {
+                let args = words.clone()
+                for f in flags { args.push(f.clone()) }
+                let hits = h.hits(args)?
+                assert hits.len() == 1 && hits[0].passages.len() == 1
+                assert hits[0].passages[0].text.contains("$name reserved")
+                assert h.run(args)?.contains("$name reserved")
+            }
+        }
+    }? }
+}
+
+test "a long dotted name is in the focused part of the line" {
+    provide { Real } { at_home { mut h =>
+        let name = "${"fixtures.".repeat(53)}umberlight"
+        let body = "${"plain trim ".repeat(230)}$name${" plain trim".repeat(265)}"
+        put(h.file(), said(body))?
+        let out = h.run(["show", "a", "1", "umberlight", "--around", "0"])?
+        assert out.contains("skipped to match") && out.contains(name)
+    }? }
+}
+
+test "opening before the name preserves accents and masking" {
+    provide { Real } { at_home { mut h =>
+        let name = "${"panel-".repeat(30)}hazelwood"
+        put(h.file(), said("Crème $name DB_PASSWORD=fictional54986 café"))?
+        let out = h.run(["hazelwood", "--mine"])?
+        assert out.contains(name) && out.contains("[secret]") && out.contains("café")
+        assert !out.contains("54986")
+    }? }
+}
