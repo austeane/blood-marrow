@@ -194,7 +194,7 @@ Search
 
 Read
   marrow show ID LINE     that line and nearby texts. Add WORDS to focus a long line on a match
-  marrow show ID          a session's requests and answers; with WORDS after it, what fits them first
+  marrow show ID          a session's requests and answers, with --mine only the requests; add WORDS to see what fits them first
   marrow list             sessions of the last 7 days, or of the days you give; --limit N (40)
   marrow raw ID LINE      the original line of the transcript, as JSON
   marrow again            what agents looked up in several sessions, most often first
