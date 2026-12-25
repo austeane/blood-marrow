@@ -330,6 +330,7 @@ priv fn upgrade(home: str)
         if kept.left.len() > 0 {
             let to = foreign_index(home, dir)?.aside
             std.sys.Fs.rename(dir, to)?
+            flush_names(home)?
             warn("part of the old index is damaged, so it stays in $to")
         } else { std.sys.Fs.remove_tree(dir)? }
     }
