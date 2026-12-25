@@ -1013,21 +1013,30 @@ priv fn locate(mut c: Catalog, id: str) -> (Vec<u64>, u64) fails { marrow.Refuse
     (all[group].clone(), files[0])
 }
 
+/// Addresses for links to other parts of an opened session need to work
+/// without repeating the account selection that led to this page.
+priv fn part_id(c: Catalog, s: Source) -> str {
+    let twin = for other in c.sources {
+        if !other.dead && s.session.len() > 0 && s.session == other.session && !same_session(s, other) { break true }
+    } else { false }
+    id_of(s, twin)
+}
+
 /// The transcript that a line past the end of transcript `at` belongs to: the one of `others`, the transcripts
 /// of the same session that have such a line.
 priv fn with_line(c: Catalog, at: u64, line: u64, others: Vec<u64>, command: str) -> u64 fails { marrow.Refused } {
     if others.len() == 1 { return others[0] }
     let s = c.sources[at].clone()
-    let none = "${id_of(s, false)} has ${s.lines} lines, so no line $line"
+    let none = "${part_id(c, s)} has ${s.lines} lines, so no line $line"
     if others.len() == 0 { fail Refused { why: none } }
-    let which: Vec<str> = [("marrow $command ${id_of(c.sources[others[k]], false)} $line") for k in 0..std.num.min(others.len(), 5u64)]
+    let which: Vec<str> = [("marrow $command ${part_id(c, c.sources[others[k]])} $line") for k in 0..std.num.min(others.len(), 5u64)]
     fail Refused { why: "$none. Other transcripts of that session have one: ${std.text.join(which, ", ")}${if others.len() > 5 { " and ${others.len() - 5} more" } else { "" }}" }
 }
 
 /// Says that `others`, transcripts of the same session, have a line `line` too, with commands that open it.
 priv fn also_in(c: Catalog, others: Vec<u64>, line: u64, command: str) -> str needs { std.sys.Clock } {
     if others.len() == 0 { return "" }
-    let which: Vec<str> = [("marrow $command ${id_of(c.sources[others[k]], false)} $line (${when_day(c.sources[others[k]].from)})") for k in 0..std.num.min(others.len(), 3u64)]
+    let which: Vec<str> = [("marrow $command ${part_id(c, c.sources[others[k]])} $line (${when_day(c.sources[others[k]].from)})") for k in 0..std.num.min(others.len(), 3u64)]
     "Other transcripts of this session have a line $line too: ${std.text.join(which, ", ")}${if others.len() > 3 { " and ${others.len() - 3} more" } else { "" }}"
 }
 
@@ -1085,6 +1094,7 @@ priv fn show(home: str, move have: Option<Catalog>, s: Show)
     defer close_all(move segs)
     let c = open_index(home, move have, mut segs)?
     let (g, at) = locate(mut c, s.what[0])?
+    let requested = at
     let (line, focus) = parse_show(s.what)?
     let note = ""
     if line > 0 && line <= c.sources[at].lines && c.sources[at].sub.len() == 0 && !c.sources[at].part {
@@ -1097,7 +1107,10 @@ priv fn show(home: str, move have: Option<Catalog>, s: Show)
     }
     let out = std.bytes.Bytes.new()
     let whole = c.sources[at].sub.len() == 0 && !c.sources[at].part
-    heading(c, if whole { g } else { [at] }, false, mut out)
+    // The input already selected this exact file, even if its short ID
+    // would be ambiguous. A line past the end may have led to another part.
+    let id = if requested == at { s.what[0].clone() } else { part_id(c, c.sources[at]) }
+    named_heading(c, if whole { g } else { [at] }, id, mut out)
     out.push_str("   ${c.sources[at].path}\n")
     if whole && line == 0 { put_parts(c, g, mut out) }
     if note.len() > 0 { out.push_str("   $note\n") }
@@ -1107,7 +1120,7 @@ priv fn show(home: str, move have: Option<Catalog>, s: Show)
     defer ViewCache.close(move cache)
     let u = Unpacked.new()
     if line > 0 { show_line(segs, mut cache, all, line, s.around, focus, mut u, mut out)? }
-    else { outline(c.sources[at], segs, mut cache, all, focus, mut u, mut out)? }
+    else { outline(id, segs, mut cache, all, focus, mut u, mut out)? }
     say(out.to_str() ?? "")?
 }
 
@@ -1121,7 +1134,7 @@ priv fn put_parts(c: Catalog, g: Vec<u64>, mut out: std.bytes.Bytes) needs { std
     out.push_str("   This session has more transcripts:")
     for k in 0..few.len() {
         let s = c.sources[few[k]].clone()
-        out.push_str("${if k > 0 { "," } else { "" }} marrow show ${id_of(s, false)} (${when_day(s.from)}, ${s.lines} lines)")
+        out.push_str("${if k > 0 { "," } else { "" }} marrow show ${part_id(c, s)} (${when_day(s.from)}, ${s.lines} lines)")
     }
     out.push_str(if parts.len() > few.len() { " and ${parts.len() - few.len()} shorter ones\n" } else { "\n" })
 }
@@ -1238,7 +1251,7 @@ priv fn is_decision(d: [u8]) -> bool {
 
 /// Each request of a session, then the last thing the agent said before the next one. With `focus`
 /// words, leads with the turns that match them; on long sessions, also surfaces middle decision turns.
-priv fn outline(s: Source, segs: Vec<Segment>, mut cache: ViewCache, all: Vec<(u64, u64, Doc)>, focus: Option<Query>, mut u: Unpacked, mut out: std.bytes.Bytes) needs { std.sys.Fs } fails { Damaged } {
+priv fn outline(id: str, segs: Vec<Segment>, mut cache: ViewCache, all: Vec<(u64, u64, Doc)>, focus: Option<Query>, mut u: Unpacked, mut out: std.bytes.Bytes) needs { std.sys.Fs } fails { Damaged } {
     let rows: Vec<u64> = []
     let answer: Option<u64> = .None
     for idx in 0..all.len() {
@@ -1323,7 +1336,7 @@ priv fn outline(s: Source, segs: Vec<Segment>, mut cache: ViewCache, all: Vec<(u
     let skipped: u64 = 0
     for k in 0..rows.len() {
         if keep[k] == 0 { skipped += 1; continue }
-        if skipped > 0 { out.push_str("[... $skipped more; find them with marrow WORDS --session ${id_of(s, false)}]\n\n"); skipped = 0 }
+        if skipped > 0 { out.push_str("[... $skipped more; find them with marrow WORDS --session $id]\n\n"); skipped = 0 }
         let (n, i, d) = all[rows[k]]
         cache.unpack(segs, n, i, mut u)?
         let w = if keep[k] == 2 { std.num.max(width, 220u64) } else if d.role == 'm' && rows.len() > 8 { std.num.min(width, 280u64) } else { width }
@@ -1331,7 +1344,7 @@ priv fn outline(s: Source, segs: Vec<Segment>, mut cache: ViewCache, all: Vec<(u
         put_flat(u.text(i), w, mut out)
         out.push_str(if d.role == 'a' { "\n\n" } else { "\n" })
     }
-    if skipped > 0 { out.push_str("[... $skipped more; find them with marrow WORDS --session ${id_of(s, false)}]\n\n") }
+    if skipped > 0 { out.push_str("[... $skipped more; find them with marrow WORDS --session $id]\n\n") }
 }
 
 /// The whole id of the one session that `id` stands for. Unlike the others, this command never guesses.

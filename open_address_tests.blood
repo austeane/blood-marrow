@@ -1,0 +1,69 @@
+namespace marrow
+
+test "a continuation heading and line open the same words again" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("notebook"), said("keep the red bottle", session: "notebook"))?
+        put(h.file("appendix"), "${said("choose the blue bottle", session: "notebook")}${said("add a label", session: "notebook")}")?
+        let from_part = h.run(["show", "appendix", "1", "--around", "0"])?
+        let id = from_part.split(" ")[0].clone()
+        let again = h.run(["show", id.clone(), "1", "--around", "0"])?
+        assert again.contains("blue bottle") && !again.contains("red bottle")
+        assert id == "appendix"
+        assert h.run(["show", "notebook", "2"])?.starts_with("appendix  ")
+        assert h.run(["show", "notebook"])?.starts_with("notebook  ")
+    }? }
+}
+
+test "the heading of a helper belongs to the helper" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("notebook"), said("plan the trip", session: "notebook"))?
+        let helper = said("pack the tent", session: "notebook")
+        put(h.file("agent-f45a8801"), "{\"agentId\": \"f45a8801\", ${helper[1..]}")?
+        let page = h.run(["show", "f45a8801", "1"])?
+        let name = page.split(" ")[0].clone()
+        let again = h.run(["show", name.clone(), "1"])?
+        assert again.contains("pack the tent") && !again.contains("plan the trip")
+        assert name == "f45a8801" && h.run(["show", "f45a8801"])?.starts_with("f45a8801  ")
+    }? }
+}
+
+test "continuation suggestions stay in the chosen account" {
+    provide { Real } { at_home { mut h =>
+        let other = "${h.path}/other/-tmp-demo"
+        std.sys.Fs.make_dir_all(other)?
+        h.roots([("home", "claude", std.path.parent(h.src)?), ("work", "claude", std.path.parent(other)?)])?
+        for folder in [h.src.clone(), other.clone()] {
+            let label = if folder == other { "workbench" } else { "kitchen" }
+            put("$folder/notebook.jsonl", said("use the $label", session: "notebook"))?
+            let text = ""
+            for n in 0..80u64 {
+                text.push(said("arrange the $label for demonstration $n", session: "notebook"))
+            }
+            put("$folder/appendix.jsonl", text)?
+        }
+        let main = h.run(["show", "home/notebook"])?
+        assert main.starts_with("home/notebook  ") && main.contains("marrow show home/appendix (")
+        let notice = h.run(["show", "work/notebook", "1"])?
+        assert notice.contains("marrow show work/appendix 1 (") && notice.contains("workbench")
+        let raw = h.ran(["raw", "work/notebook", "1"])?
+        assert raw.code == 0 && raw.err.contains("marrow raw work/appendix 1 (")
+        let continued = h.run(["show", "home/notebook", "2"])?
+        assert continued.starts_with("home/appendix  ") && continued.contains("kitchen")
+        let outline = h.run(["show", "work/appendix"])?
+        assert outline.starts_with("work/appendix  ") && outline.contains("--session work/appendix]")
+        assert h.refused(["show", "notebook", "1"])?.contains("home/notebook")
+    }? }
+}
+
+test "a full address resolving a short-name collision can be copied from the heading" {
+    provide { Real } { at_home { mut h =>
+        let first = "abcd1234-aaaa-4000-8000-000000000001"
+        let other = "abcd1234-bbbb-4000-8000-000000000002"
+        put(h.file(first), said("supply the dates", session: first.clone()))?
+        put(h.file(other), said("change the venues", session: other.clone()))?
+        let page = h.run(["show", other.clone(), "1"])?
+        let name = page.split(" ")[0].clone()
+        assert h.run(["show", name.clone(), "1"])?.contains("change the venues")
+        assert h.refused(["show", "abcd1234", "1"])?.contains(first)
+    }? }
+}

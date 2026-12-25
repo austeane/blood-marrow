@@ -172,8 +172,15 @@ pub fn id_of(s: Source, twin: bool) -> str {
 /// One session's heading: id, title or first request, where, which agent, when.
 pub fn heading(c: Catalog, sources: Vec<u64>, twin: bool, mut out: std.bytes.Bytes) needs { std.sys.Clock } {
     let s = c.sources[lead(c, sources)].clone()
+    let id = "${if twin { "${s.account}/" } else { "" }}${short(s.session, s.agent is .Codex)}"
+    named_heading(c, sources, id, mut out)
+}
+
+/// An individual transcript can have a different address from its session.
+fn named_heading(c: Catalog, sources: Vec<u64>, id: str, mut out: std.bytes.Bytes) needs { std.sys.Clock } {
+    let s = c.sources[lead(c, sources)].clone()
     let (from, to) = span_of(c, sources)
-    out.push_str("${if twin { "${s.account}/" } else { "" }}${short(s.session, s.agent is .Codex)}  ")
+    out.push_str("$id  ")
     let title = title_of(c, sources)
     if title.len() > 0 { out.push_str(title) } else { put_flat(std.bytes.of_str(asked_first(s)), 90, mut out) }
     out.push_str("\n   ${project_of(s.cwd)} · ${agent_name(s)} · ${when(from)}")
