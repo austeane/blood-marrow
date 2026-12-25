@@ -1,0 +1,31 @@
+namespace marrow
+
+/// Two occurrences of the same word, far enough apart to get separate windows.
+priv fn indigo(cut: u64, into: u64, mark: str) -> str {
+    let start = "indigo at dawn "
+    let gap = cut - into - start.len()
+    "${start}${"ok ".repeat(gap / 3)}${" ".repeat(gap % 3)}$mark indigo at dusk ${"oak ".repeat(500)}"
+}
+
+test "a pair of adjacent windows keeps whole characters on either side of the cut" {
+    let q = Query.new()
+    q.ask("indigo")
+    for width in [450u64, 500u64, 750u64, 1200u64] {
+        for mark in ["é", "箱", "🌲"] {
+            for k in 0..(mark.len() + 1) {
+                let body = indigo(width * 3 / 5, k, mark)
+                let text = passage(std.bytes.of_str(body), q, width)
+                assert text.contains("indigo at dawn") && text.contains("indigo at dusk")
+                assert text.split(mark).len() == 2 && text.len() <= width + 7
+            }
+        }
+    }
+}
+
+test "a character between two matches does not leave an empty result inside a session" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said(indigo(450, 1, "é")))?
+        let out = h.run(["indigo", "--session", "a"])?
+        assert out.contains("é indigo at dusk")
+    }? }
+}

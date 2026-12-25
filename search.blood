@@ -1518,7 +1518,8 @@ pub fn passage(d: [u8], q: Query, width: u64) -> str {
         return out.to_str() ?? ""
     }
     let from1 = opening(d, at1, w1)
-    let end1 = std.num.min(d.len(), from1 + w1)
+    // Start the next window at or after the actual cut made by put_flat.
+    let end1 = floor_cut(d, from1 + w1)
     let (at2, sc2) = best_window(spots, weights, w2 * 3 / 4, from1, end1)
     let out = std.bytes.Bytes.new()
     if at2 < d.len() && sc1 > 0.0 && sc2 >= sc1 * 0.60 {
