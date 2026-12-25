@@ -1,0 +1,49 @@
+namespace marrow
+
+/// Another writer recorded its decision and stopped before replacing the catalog.
+priv fn Home.record_one(h: Home, id: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let lock = std.sys.Fs.open("${h.path}/lock", .ReadWriteCreate)?
+    defer std.sys.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .Exclusive)?
+    write_forgotten(h.path, [id.clone()])?
+}
+
+test "a read starting with a recent catalog respects a removal already recorded" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("orchard1"), said("collect the cobalt jars", session: "orchard1"))?
+        put(h.file("agent-vessel"), from_sub("store cobalt in a cupboard", "orchard1", "vessel"))?
+        put(h.file("orchard2"), said("collect the copper jars", session: "orchard2"))?
+        let _ = h.run(["index"])?
+        let saved = Catalog.load(h.path)?
+        assert named(saved, "orchard1").len() == 1 && named(saved, "vessel").len() == 1
+        h.record_one("orchard1")?
+        assert is_forgetting(h.path)?
+        let segs: Vec<Segment> = []
+        defer close_all(move segs)
+        let c = open_index(h.path, .Some(saved), mut segs)?
+        let q = Query.new()
+        q.ask("cobalt")
+        assert search(c, segs, mut q)?.len() == 0
+        assert named(c, "vessel").len() == 0 && named(c, "orchard1").len() == 0
+        assert named(c, "orchard2").len() == 1
+        let kept = Query.new()
+        kept.ask("copper")
+        assert search(c, segs, mut kept)?.len() == 1
+    }? }
+}
+
+test "a pending removal applies while the writer is busy and when reading resumes" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("orchard1"), said("collect the cobalt jars", session: "orchard1"))?
+        put(h.file("orchard2"), said("collect the copper jars", session: "orchard2"))?
+        let _ = h.run(["index"])?
+        h.record_one("orchard1")?
+        let busy = h.locked_out(["jars", "--json"])?
+        assert busy.code == 0 && busy.err.contains("another run") && busy.out.contains("orchard2")
+        assert !busy.out.contains("orchard1") && !busy.out.contains("cobalt")
+        let missing = h.locked_out(["show", "orchard1", "1"])?
+        assert missing.code == 1 && !missing.out.contains("cobalt")
+        assert !h.finds("cobalt")? && h.finds("copper")?
+        assert !is_forgetting(h.path)?
+    }? }
+}

@@ -194,8 +194,10 @@ priv fn Catalog.stamp(mut c: Catalog, home: str) needs { std.sys.Fs } fails { st
 /// A number that tells the saved catalog from every other.
 priv fn Catalog.mark(c: Catalog) -> u64 { std.num.max(std.hash.wyhash(std.bytes.of_str("${c.size} ${c.saved}"), 0), 1u64) }
 
-/// Whether the saved catalog is still this one.
-priv fn Catalog.is_current(c: Catalog, home: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+/// Whether a previously read catalog can still be used.
+pub fn Catalog.is_current(c: Catalog, home: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    // A removal can be recorded before the catalog itself changes.
+    if is_forgetting(home)? { return false }
     let s = std.sys.Fs.stat("$home/catalog")?
     s.len == c.size && s.modified.ns == c.saved
 }
