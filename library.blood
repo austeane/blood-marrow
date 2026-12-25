@@ -782,6 +782,12 @@ priv fn dropped(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.remov
 /// Flushes the names of the files in `dir`.
 pub fn flush_names(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))? }
 
+/// Keep the segments and then the catalog under their names before removing what they replace.
+pub fn flush_index(home: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    flush_names("$home/$SEGMENTS")?
+    flush_names(home)?
+}
+
 /// Saves `c` as it is and removes the files that no longer count. Returns how many of those stay for now.
 /// A search holds the same lock while it opens segments, so none disappears between its reading the catalog
 /// and opening them.
@@ -795,8 +801,7 @@ pub fn put_out(mut c: Catalog, home: str, format: str = FORMAT) -> u64 needs { s
     if old.len() == 0 { return 0 }
     // They can hold the last copy of a session. What replaces them has to be found under its name after a power
     // cut before they go.
-    flush_names("$home/$SEGMENTS")?
-    flush_names(home)?
+    flush_index(home)?
     for name in old { if !remove_ours("$home/$SEGMENTS/$name")? { stay += 1 } }
     stay
 }

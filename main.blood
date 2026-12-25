@@ -313,6 +313,9 @@ priv fn upgrade(home: str)
             Damaged {} => fail Damaged {},
         }
         if kept.sources > 0 { warn("kept ${counted(kept.texts, "text")} of ${counted(kept.sources, "transcript")} that ${if kept.sources == 1 { "is" } else { "are" }} gone or can't be read") }
+        // This folder can hold the last copy, even when a previous run copied its texts but stopped
+        // before flushing the new index. In that case there was nothing to copy this time.
+        flush_index(home)?
         if kept.left.len() > 0 {
             let to = foreign_index(home, dir)?.aside
             std.sys.Fs.rename(dir, to)?
