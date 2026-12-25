@@ -466,9 +466,12 @@ priv fn is_day_number(s: str) -> bool { s.len() < 3 && (std.num.parse_u64(s) ?? 
 fn days_joined(args: Vec<str>) -> Vec<str> {
     let out: Vec<str> = []
     let k: u64 = 0
+    let options = true
     while k < args.len() {
         out.push(args[k].clone())
         k += 1
+        if args[k - 1] == "--" { options = false }
+        if !options { continue }
         if args[k - 1] != "--since" && args[k - 1] != "--until" || k + 1 >= args.len() { continue }
         let (a, b) = (args[k].clone(), args[k + 1].clone())
         if !(is_day_number(a) && month_in(b) > 0 || month_in(a) > 0 && is_day_number(b)) { continue }
@@ -1654,7 +1657,10 @@ priv fn answer(typed: Vec<str>)
         stats(home)?
         return
     }
-    for a in args { if a == "--help" || a == "-h" { say(HELP)?; return } }
+    for a in args {
+        if a == "--" { break }
+        if a == "--help" || a == "-h" { say(HELP)?; return }
+    }
     let f = cli.parse<marrow.Find>(args)?
     find(home, current(home)?, f)?
 }

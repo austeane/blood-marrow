@@ -1,0 +1,25 @@
+/// A bare -- ends options in a search.
+namespace marrow
+
+test "help after the separator is a search word" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("The kettle --help command lists cup sizes."))?
+        let out = h.run(["--", "--help"])?
+        assert out != HELP && out.contains("lists cup sizes")
+        assert h.run(["kettle", "--mine", "--", "--help"])?.contains("1: The kettle")
+        assert h.run(["kettle", "--help", "--", "sizes"])? == HELP
+        assert h.ran(["--never-steep", "kettle"])?.code == 2
+        assert h.run(["--", "--never-steep", "kettle"])?.contains("lists cup sizes")
+    }? }
+}
+
+test "month names after the separator stay separate search words" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("A rowboat since early March carried 27 tins until May, then 31 tins."))?
+        let out = h.run(["rowboat", "--", "--since", "27", "March", "--until", "May", "31"])?
+        assert out.contains("carried 27 tins")
+        let parts = days_joined(["--since", "5", "Feb", "2026", "--", "--until", "May", "31"])
+        assert parts.len() == 6 && parts[1] == "5 Feb 2026"
+        assert parts[2] == "--" && parts[3] == "--until" && parts[4] == "May" && parts[5] == "31"
+    }? }
+}
