@@ -480,10 +480,24 @@ priv fn day_in(s: str) -> (u32, bool) needs { std.sys.Clock } fails { marrow.Ref
         fail none
     }
     if midnight(text) is .Some(start) { return (start, true) }
-    let parts: Vec<str> = [p.clone() for p in text.replace(",", " ").split(" ") if p.len() > 0]
+    let parts: Vec<str> = [p.clone() for p in text.replace(",", " ").replace("-", " ").split(" ") if p.len() > 0]
     let day = ""
     if text.len() == 5 && text.byte(2) == '-' {
         day = dated(std.num.parse_u64(text[0..2]) ?? 0, std.num.parse_u64(text[3..5]) ?? 0, "")
+    } else if parts.len() == 1 {
+        let d_end: u64 = 0
+        while d_end < text.len() && text.byte(d_end) >= '0' && text.byte(d_end) <= '9' { d_end += 1 }
+        if d_end > 0 && d_end <= 2 && d_end < text.len() {
+            let m = month_in(text[d_end..text.len()])
+            if m > 0 { day = dated(m, std.num.parse_u64(text[0..d_end]) ?? 0, "") }
+        } else if d_end == 0 {
+            let l_end: u64 = 0
+            while l_end < text.len() && text.byte(l_end) >= 'a' && text.byte(l_end) <= 'z' { l_end += 1 }
+            if l_end >= 3 && l_end < text.len() && text.len() - l_end <= 2 {
+                let m = month_in(text[0..l_end])
+                if m > 0 { day = dated(m, std.num.parse_u64(text[l_end..text.len()]) ?? 0, "") }
+            }
+        }
     } else if parts.len() == 2 || (parts.len() == 3 && parts[2].len() == 4) {
         let first = month_in(parts[0])
         let month = if first > 0 { first } else { month_in(parts[1]) }
