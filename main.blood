@@ -378,14 +378,32 @@ priv fn lines_in(path: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoE
     out
 }
 
-/// The start of the local day `year-month-day`, in seconds; nothing when there is no such day.
-priv fn midnight(day: str) -> Option<u32> needs { std.sys.Clock } {
+priv fn offset_at(at: i64) -> i64 needs { std.sys.Clock } {
+    std.sys.Clock.zone_offset(std.time.Timestamp { ns: at * 1_000_000_000 }) ?? 0
+}
+
+/// The date as written, before applying the local zone.
+priv fn day_seconds(day: str) -> Option<i64> {
     let t = std.time.parse_rfc3339("${day}T00:00:00Z") ?? std.time.Timestamp { ns: -1 }
     if t.ns < 0 { return .None }
-    let at = t.ns / 1_000_000_000
-    // The clock can change between midnight here and midnight in London, so the offset is that of the hour itself.
-    let near = at - (std.sys.Clock.zone_offset(t) ?? 0)
-    .Some(in_range(at - (std.sys.Clock.zone_offset(std.time.Timestamp { ns: near * 1_000_000_000 }) ?? 0)))
+    .Some(t.ns / 1_000_000_000)
+}
+
+/// Convert a local clock reading to seconds since the epoch. Try the earlier
+/// offset first so a repeated hour names its first occurrence.
+priv fn local_second(wall: i64, whole: bool) -> Option<u32> needs { std.sys.Clock } {
+    let guess = wall - offset_at(wall - 86_400)
+    let at = wall - offset_at(guess)
+    if at + offset_at(at) == wall { return .Some(in_range(at)) }
+    // A clock can jump straight from the preceding day to 01:00. A whole
+    // day still begins at the jump, but an explicit 00:00 doesn't exist.
+    if whole && guess > at && guess - at < 86_400 { return .Some(in_range(guess)) }
+    .None
+}
+
+/// The start of the local day `year-month-day`, in seconds; nothing when there is no such day.
+priv fn midnight(day: str) -> Option<u32> needs { std.sys.Clock } {
+    if day_seconds(day) is .Some(t) { local_second(t, true) } else { .None }
 }
 
 /// The number of the month that `name` begins with, as `Dec` or `december`; 0 for none.
@@ -416,13 +434,16 @@ priv fn day_in(s: str) -> (u32, bool) needs { std.sys.Clock } fails { marrow.Ref
         if text == "today" { return (start, true) }
         return (midnight(local((start.to_i64() - 43_200) * 1_000_000_000)[0..10]) ?? 0, true)
     }
-    if text.len() > 10 && (text.byte(10) == 't' || text.byte(10) == ' ') && midnight(text[0..text.floor_char_boundary(10)]) is .Some(start) {
+    if text.len() > 10 && (text.byte(10) == 't' || text.byte(10) == ' ') && day_seconds(text[0..text.floor_char_boundary(10)]) is .Some(start) {
         let exact = std.time.parse_rfc3339(s.trim()) ?? std.time.Timestamp { ns: -1 }
         if exact.ns >= 0 { return (in_range(exact.ns / 1_000_000_000), false) }
         let rest = text[11..text.len()].clone()
         let clock = rest.split(":")
         let (h, m) = (std.num.parse_u64(clock[0]) ?? 99, if clock.len() > 1 { std.num.parse_u64(clock[1]) ?? 99 } else { 0 })
-        if h < 24 && m < 60 && clock.len() < 4 { return ((start.to_u64() + h * 3600 + m * 60).to_u32(), false) }
+        let sec = if clock.len() > 2 { std.num.parse_u64(clock[2]) ?? 99 } else { 0 }
+        if h >= 24 || m >= 60 || sec >= 60 || clock.len() > 3 { fail none }
+        let wall = start + (h * 3600 + m * 60 + sec).to_i64()
+        if local_second(wall, false) is .Some(at) { return (at, false) }
         fail none
     }
     if midnight(text) is .Some(start) { return (start, true) }

@@ -1,0 +1,39 @@
+/// A local time denotes what the wall clock read on that date.
+namespace marrow
+
+test "a local clock retains seconds and can name one instant for both bounds" {
+    provide { Real } {
+        let when = "2026-02-06 12:38:17"
+        let at = since_when(when)?
+        assert local(at.to_i64() * 1_000_000_000).starts_with("2026-02-06T12:38:17")
+        assert until_when("2026-02-06T12:38:17")? == at
+        assert since_when("2026-02-06 12:38")? == at - 17
+        assert since_when("2026-02-06 12")? == at - 2_297
+    }
+}
+
+test "an explicit offset names the same instant in every local zone" {
+    provide { Real } {
+        let utc = since_when("2026-03-08T18:38:17Z")?
+        assert since_when("2026-03-08T12:38:17-06:00")? == utc
+        assert until_when("2026-03-08T12:38:17-06:00")? == utc
+    }
+}
+
+test "local time filters honor the clock at that hour" {
+    provide { Real } {
+        for date in ["2026-03-08", "2026-04-05", "2026-10-04", "2026-11-01"] {
+            let at = since_when("${date}T12:38")?
+            assert local(at.to_i64() * 1_000_000_000).starts_with("${date}T12:38:00")
+            assert until_when(date)? >= at
+        }
+    }
+}
+
+test "the seconds in a local clock must be valid" {
+    provide { Real } {
+        for bad in ["23:59:60", "12:38:oops", "12:38:", "12:38:17:01", "24:00:01", "12:60:01"] {
+            assert (try { let _ = day_in("2026-02-06T$bad")?; "" } catch { Refused { why } => why }).contains("is not a day")
+        }
+    }
+}
