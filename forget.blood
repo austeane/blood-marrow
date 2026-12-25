@@ -128,12 +128,19 @@ pub fn finish_forgetting(mut c: Catalog, home: str) -> Remains needs { std.sys.F
             if std.sys.Fs.exists("$dir/$SEGMENTS")? { r.folders.push(dir) }
             continue
         }
-        let text = std.sys.Fs.read_text("$dir/catalog")?
         if kind_at(dir)? is .Foreign {
+            let text = std.sys.Fs.read_text("$dir/catalog")?
             let has = for x in ids { if text.contains(x) { break true } } else { false }
             if has || foreign_index(home, dir)?.newer { r.folders.push(dir) }
             continue
         }
+        // A previous version may be searching here with its own MARROW_HOME.
+        let lock = std.sys.Fs.open("$dir/lock", .ReadWriteCreate)?
+        defer std.sys.close_quiet(move lock)
+        let free = try { std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?; true } catch { std.sys.IoError { .. } => false }
+        if !free { r.stuck = true; continue }
+        if kind_at(dir)? is .Foreign { r.folders.push(dir); continue }
+        let text = std.sys.Fs.read_text("$dir/catalog")?
         let old = catalog_in(text)
         // A run that was stopped may have cleaned it already.
         cleaned.push("$dir/$SEGMENTS")

@@ -1,0 +1,27 @@
+namespace marrow
+
+test "an active older writer cannot lose its files to a removal" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("6a6a6a6a-1"), said("the walrus watches", session: "6a6a6a6a-1"))?
+        let _ = h.run(["index"])?
+        let dir = "${h.path}/old-6"
+        put_format(6, dir)?
+        let saved = std.sys.Fs.read("$dir/catalog")?
+        let part = std.sys.Fs.read("$dir/segments/0w0-0")?
+        let name = "$dir/.catalog.blood-tmp-8-9"
+        {
+            let lock = std.sys.Fs.open("$dir/lock", .ReadWriteCreate)?
+            defer std.sys.close_quiet(move lock)
+            std.sys.Fs.lock(lock, .Exclusive)?
+            std.sys.Fs.write(name, saved)?
+            let done = h.run(["forget", "6a6a6a6a", "--yes"])?
+            assert std.sys.Fs.read(name)? == saved && std.sys.Fs.read("$dir/catalog")? == saved
+            assert std.sys.Fs.read("$dir/segments/0w0-0")? == part
+            assert is_forgetting(h.path)? && done.contains("Not all of it is gone yet")
+            // The older writer finishes its own work before releasing its lock.
+            std.sys.Fs.remove(name)?
+        }
+        let _ = h.run(["index"])?
+        assert !is_forgetting(h.path)? && h.having("marmot")?.len() == 0 && h.having("6a6a6a6a")? == ["forgotten"]
+    }? }
+}
