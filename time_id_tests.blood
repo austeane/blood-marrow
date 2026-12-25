@@ -1,0 +1,49 @@
+/// A time-ordered session id can occur in any transcript format.
+namespace marrow
+
+test "the ids on two requests started together lead back to the right lines" {
+    provide { Real } { at_home { mut h =>
+        let one = "018e1073-28a2-7100-8904-5678a9b0d101"
+        let two = "018e1073-28a3-7471-b704-9876f502d302"
+        put(h.file(one), said("Lift the copper kettle", session: one.clone()))?
+        put(h.file(two), said("Find the brass tray", session: two.clone()))?
+        for (term, id, words) in [("copper", "a9b0d101", "copper kettle"), ("brass", "f502d302", "brass tray")] {
+            let hits = h.hits([term.clone()])?
+            assert hits.len() == 1 && hits[0].id == id && hits[0].passages[0].id == id
+            assert h.run([term.clone()])?.contains("1. $id ")
+            assert h.run([term.clone(), "--mine"])?.contains(" $id 1: ")
+            assert h.run(["show", id.clone()])?.contains("$id  ")
+            assert h.run(["show", id.clone(), "1"])?.contains(words)
+            assert h.run(["raw", id.clone(), "1"])?.contains(words)
+            assert h.run([term.clone(), "--session", id.clone()])?.contains(words)
+        }
+        let why = h.refused(["show", "018e1073", "1"])?
+        assert why.contains(one) && why.contains(two)
+        assert h.run(["show", "018e1073-28a2", "1"])?.contains("copper kettle")
+        assert h.run(["show", two.clone(), "1"])?.contains("brass tray")
+    }? }
+}
+
+test "a time-ordered id uses its tail without changing the short form of other names" {
+    assert short("018e1073-28a2-7100-8904-5678A9B0D101", false) == "A9B0D101"
+    assert short("018e1073-28a2-4100-8904-5678a9b0d101", false) == "018e1073"
+    assert short("018e1073-28a2-4100-8904-5678a9b0d101", true) == "a9b0d101"
+    assert short("018e1073-28a2-7100-8904-5678a9b0d10z", false) == "018e1073"
+    assert short("018e1073-28a2-7100-8904-5678a9b0d10", false) == "018e1073"
+    assert short("018e1073-28a2-7100-0904-5678a9b0d101", false) == "018e1073"
+    assert short("018e1073-28a2-7100-8904:5678a9b0d101", false) == "018e1073"
+    assert short("early", false) == "early"
+}
+
+test "two time-ordered ids can still have an ambiguous ending" {
+    provide { Real } { at_home { mut h =>
+        let one = "018e1073-28a2-7100-8904-5678a9b0d101"
+        let two = "019b2044-28a2-7100-8904-ab87a9b0d101"
+        put(h.file(one), said("Lift the copper kettle", session: one.clone()))?
+        put(h.file(two), said("Find the brass tray", session: two.clone()))?
+        let why = h.refused(["show", "a9b0d101", "1"])?
+        assert why.contains(one) && why.contains(two)
+        assert h.run(["show", "018e1073", "1"])?.contains("copper kettle")
+        assert h.run(["show", "019b2044", "1"])?.contains("brass tray")
+    }? }
+}

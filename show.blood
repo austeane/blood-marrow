@@ -71,12 +71,27 @@ pub fn compact_heading(c: Catalog, sources: Vec<u64>, twin: bool, also: Vec<(u64
     multi
 }
 
-/// The first eight characters of an id, or the last eight when it starts with a timestamp, as
-/// Codex ids do.
+/// The first eight digits of a version 7 UUID can be the same for a whole
+/// minute of sessions. A transcript in any format can carry such an id.
+priv fn timed_uuid(id: str) -> bool {
+    if id.len() != 36 || id.byte(14) != '7' { return false }
+    let v = id.byte(19)
+    if v != '8' && v != '9' && v != 'a' && v != 'b' && v != 'A' && v != 'B' { return false }
+    for i in 0..36 {
+        let b = id.byte(i)
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if b != '-' { return false }
+        } else if !(b >= '0' && b <= '9' || b >= 'a' && b <= 'f' || b >= 'A' && b <= 'F') { return false }
+    }
+    true
+}
+
+/// The first eight bytes of an id, or the last eight for timestamped ids,
+/// Codex sessions and helpers, keeping whole characters.
 pub fn short(id: str, by_time: bool) -> str {
     if id.len() <= 8 { return id.clone() }
     // Ids come from the transcripts, and one can hold any letter.
-    if by_time { id[id.floor_char_boundary(id.len() - 8)..id.len()].clone() } else { id[0..id.floor_char_boundary(8)].clone() }
+    if by_time || timed_uuid(id) { id[id.floor_char_boundary(id.len() - 8)..id.len()].clone() } else { id[0..id.floor_char_boundary(8)].clone() }
 }
 
 /// The source that speaks for a session: its main transcript, else its first subagent.
