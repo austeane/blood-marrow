@@ -696,3 +696,14 @@ test "a matching reply in another request is still a search result" {
         assert h.run(["copper", "box"])?.contains("silver hinges fit")
     }? }
 }
+
+test "hyphenated and underscored query compounds match joined words" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("a"), said("rerunning the pipeline fixed the stale build", session: "a"))?
+        put(h.file("b"), said("cleaned up the old worktrees on disk", session: "b"))?
+        let a = h.hits(["re-run"])?
+        let b = h.hits(["work_tree"])?
+        assert a.len() == 1 && a[0].session == "a"
+        assert b.len() == 1 && b[0].session == "b"
+    }? }
+}

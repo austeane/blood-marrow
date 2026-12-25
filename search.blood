@@ -620,8 +620,51 @@ priv fn segment_places(s: Segment, words: Vec<str>, forms: Vec<Vec<str>>, term_s
     .Some((s.count(), out, v.files()))
 }
 
-fn terms_of(segs: Vec<Segment>, q: Query) -> Terms needs { std.sys.Fs, std.tasks.Tasks } fails { Damaged } {
+/// If `name` is two ASCII-letter words joined by one hyphen or underscore (like `re-run` or
+/// `work_tree`), returns its left part, right part, and joined form (`rerun`, `worktree`).
+priv fn compound_join(name: str) -> Option<(str, str, str)> {
+    let d = std.bytes.of_str(name)
+    let lo: u64 = 0
+    while lo < d.len() && (d[lo] < 'a' || d[lo] > 'z') { lo += 1 }
+    let hi = d.len()
+    while hi > lo && (d[hi - 1] < 'a' || d[hi - 1] > 'z') { hi -= 1 }
+    if hi - lo < 5 || hi - lo > 25 { return .None }
+    let sep = hi
+    for i in lo..hi {
+        let b = d[i]
+        if b == '-' || b == '_' {
+            if sep < hi { return .None }
+            sep = i
+        } else if b < 'a' || b > 'z' { return .None }
+    }
+    if sep == hi || sep - lo < 2 || hi - sep - 1 < 2 { return .None }
+    let a = name[lo..sep].clone()
+    let b = name[sep + 1..hi].clone()
+    let joined = "$a$b"
+    .Some((a, b, joined))
+}
+
+/// Forms for every word in `q`, adding joined forms of hyphenated or underscored compounds (`re-run` -> `rerun`).
+priv fn forms_for(q: Query) -> Vec<Vec<str>> {
     let forms: Vec<Vec<str>> = [forms_of(w) for w in q.words]
+    for name in q.names {
+        let .Some((a, b, joined)) = compound_join(name) else { continue }
+        let extras: Vec<str> = [joined.clone()]
+        for f in forms_of(joined) { if !extras.contains(f) { extras.push(f.clone()) } }
+        for part in [a, b] {
+            for t in 0..q.words.len() {
+                if q.words[t] != part { continue }
+                for f in extras {
+                    if f != q.words[t] && !forms[t].contains(f) { forms[t].push(f.clone()) }
+                }
+            }
+        }
+    }
+    forms
+}
+
+fn terms_of(segs: Vec<Segment>, q: Query) -> Terms needs { std.sys.Fs, std.tasks.Tasks } fails { Damaged } {
+    let forms = forms_for(q)
     let term_slots: u64 = 0
     for f in forms { term_slots += 1 + f.len() }
     let workers = search_workers(q)
@@ -1258,8 +1301,16 @@ priv fn told(s: Segment, v: View, p: Pick, q: Query, which: Map<u64, u64>, mut u
     let y = Telling { near: 0, names: 0, before: 0 }
     let (seg, doc) = (p.seg.to_u64(), p.doc.to_u64())
     if text_at(s, v, seg, doc, mut u) {
-        y.near = closest(u.text(doc), q, SPAN).1
-        for n in q.names { if find_fold(u.text(doc), std.bytes.of_str(n)) < v.doc(doc).len { y.names += 1 } }
+        y.near = closest_with(u.text(doc), q, which, SPAN).1
+        for n in q.names {
+            let hit = find_fold(u.text(doc), std.bytes.of_str(n)) < v.doc(doc).len
+            if !hit {
+                if compound_join(n) is .Some((_, _, joined)) {
+                    hit = find_fold(u.text(doc), std.bytes.of_str(joined)) < v.doc(doc).len
+                }
+            }
+            if hit { y.names += 1 }
+        }
     }
     let d = v.doc(doc)
     let i = doc
@@ -1424,8 +1475,9 @@ fn gather(c: Catalog, segs: Vec<Segment>, segment_files: Vec<Vec<u32>>, all: Tal
 /// Hash of each query word and its other forms to its index in `q.words`.
 pub fn query_words_map(q: Query) -> Map<u64, u64> {
     let which: Map<u64, u64> = Map.new()
+    let forms = forms_for(q)
     for t in 0..q.words.len() {
-        for f in forms_of(q.words[t]) { which.insert(std.hash.wyhash(std.bytes.of_str(f), 0), t) }
+        for f in forms[t] { which.insert(std.hash.wyhash(std.bytes.of_str(f), 0), t) }
     }
     for t in 0..q.words.len() { which.insert(std.hash.wyhash(std.bytes.of_str(q.words[t]), 0), t) }
     which
@@ -1513,10 +1565,14 @@ priv fn word_spots(d: [u8], which: Map<u64, u64>, count: u64) -> Vec<(u64, u64)>
 /// The window of `span` bytes that holds the most telling words of `q`: where it starts, and which
 /// words. The length of `d` and nothing when it holds none.
 pub fn closest(d: [u8], q: Query, span: u64) -> (u64, u64) {
+    closest_with(d, q, query_words_map(q), span)
+}
+
+priv fn closest_with(d: [u8], q: Query, which: Map<u64, u64>, span: u64) -> (u64, u64) {
     let at = d.len()
     let most: f64 = 0.0
     let held: u64 = 0
-    let spots = spots_of(d, q)
+    let spots = word_spots(d, which, q.words.len())
     for i in 0..spots.len() {
         let mask: u64 = 0
         let sum: f64 = 0.0
@@ -1574,15 +1630,19 @@ priv fn display_spots(d: [u8], q: Query) -> (Vec<(u64, u64)>, Vec<f64>) {
         if which.lookup(std.hash.wyhash(low[0..n], 0)) is .Some(t) { out.push((x.from, t)) }
     }
     for k in 0..q.names.len() {
-        let needle = std.bytes.of_str(q.names[k])
-        if needle.len() == 0 { continue }
-        let from: u64 = 0
-        while from < d.len() {
-            let rel = find_fold(d[from..d.len()], needle)
-            if rel == d.len() - from { break }
-            let pos = from + rel
-            out.push((pos, nt + k))
-            from = pos + needle.len()
+        let needles: Vec<str> = [q.names[k].clone()]
+        if compound_join(q.names[k]) is .Some((_, _, joined)) { needles.push(joined) }
+        for nstr in needles {
+            let needle = std.bytes.of_str(nstr)
+            if needle.len() == 0 { continue }
+            let from: u64 = 0
+            while from < d.len() {
+                let rel = find_fold(d[from..d.len()], needle)
+                if rel == d.len() - from { break }
+                let pos = from + rel
+                out.push((pos, nt + k))
+                from = pos + needle.len()
+            }
         }
     }
     if q.names.len() > 0 {
