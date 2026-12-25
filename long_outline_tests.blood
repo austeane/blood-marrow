@@ -1,0 +1,35 @@
+namespace marrow
+
+test "an absent sixty-fifth word does not hide a matching reply" {
+    provide { Real } { at_home { mut h =>
+        let text = said("Which delivery did you check?")
+        text.push(said("The mosaic is on its way.", role: "assistant"))
+        for k in 1..5u64 { text.push(said("The cathedral sent crate $k.", role: "assistant")) }
+        text.push(said("Those are all the deliveries.", role: "assistant"))
+        put(h.file(), text)?
+        let terms = "mosaic cathedral"
+        for k in 0..62u64 { terms.push(" tile$k") }
+        let before = h.run(["show", "a", terms.clone()])?
+        std.test.assert_msg(before.contains("cathedral sent crate 4") && !before.contains("mosaic is on its way"), "unexpected 64-word result: $before")
+        let after = h.run(["show", "a", "$terms parcel"])?
+        std.test.assert_msg(after == before, "one absent word changed the matching turns: $after")
+    }? }
+}
+
+test "a focused read counts every matching word once across three groups of 64" {
+    let long = Query.new()
+    long.ask("mosaic")
+    for k in 1..64u64 { long.ask("tile$k") }
+    long.ask("parcel")
+    for k in 65..128u64 { long.ask("tile$k") }
+    long.ask("paint")
+    assert long.words.len() == 129
+    let which = query_words_map(long)
+    let short = Query.new()
+    short.ask("mosaic parcel paint")
+    let few = query_words_map(short)
+    for sample in ["the mosaic", "parcels", "PAINT and painting", "mosaic parcel painted", "a separate order"] {
+        let d = std.bytes.of_str(sample)
+        assert focus_score(d, long, which) == focus_score(d, short, few)
+    }
+}

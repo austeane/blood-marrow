@@ -1354,8 +1354,11 @@ priv fn own_head(s: Source, which: Map<u64, u64>) -> u64 {
 
 /// Where the words of `q`, or other forms of them, stand in `d`, each up to 20 times: place, word.
 pub fn spots_of(d: [u8], q: Query) -> Vec<(u64, u64)> {
-    let which = query_words_map(q)
-    let times: Vec<u64> = Vec.filled(q.words.len(), 0)
+    word_spots(d, query_words_map(q), q.words.len())
+}
+
+priv fn word_spots(d: [u8], which: Map<u64, u64>, count: u64) -> Vec<(u64, u64)> {
+    let times: Vec<u64> = Vec.filled(count, 0)
     let out: Vec<(u64, u64)> = []
     let low: [u8; 40] = [0; 40]
     let i: u64 = 0
@@ -1578,9 +1581,18 @@ pub fn put_focused(d: [u8], q: Query, head: u64, mid_w: u64, tail: u64, mut out:
 
 /// How strongly a single text matches `q` (for surfacing relevant turns inside `marrow show ID WORDS...`).
 pub fn focus_score(d: [u8], q: Query, which: Map<u64, u64>) -> f64 {
-    let mask = held_in(d, which)
+    // Beyond 64 words a bit can stand for several of them. Count only the ones actually here.
+    let seen: Vec<bool> = []
+    let mask: u64 = if q.words.len() <= 64 { held_in(d, which) } else {
+        seen = Vec.filled(q.words.len(), false)
+        for (_, t) in word_spots(d, which, q.words.len()) { seen[t] = true }
+        0
+    }
     let score: f64 = 0.0
-    for t in 0..q.words.len() { if mask & (1 << (t & 63)) != 0 { score += 0.5 + 0.15 * std.num.min(10u64, q.words[t].len()).to_f64() } }
+    for t in 0..q.words.len() {
+        let here = if seen.len() > 0 { seen[t] } else { mask & (1 << t) != 0 }
+        if here { score += 0.5 + 0.15 * std.num.min(10u64, q.words[t].len()).to_f64() }
+    }
     for e in q.exact { if find_fold(d, std.bytes.of_str(e)) < d.len() { score += 3.0 } }
     for n in q.names { if find_fold(d, std.bytes.of_str(n)) < d.len() { score += 1.5 } }
     score
