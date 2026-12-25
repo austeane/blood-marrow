@@ -108,3 +108,61 @@ test "list says what it leaves out" {
         assert h.run(["list", "--project", "zoo"])?.starts_with("No session ran in a folder with zoo in its name")
     }? }
 }
+
+/// Extracts `--flag` names from `cli.Command` help text into `(value_flags, bool_flags)`.
+fn help_flags(help: str) -> (Vec<str>, Vec<str>) {
+    let vals: Vec<str> = []
+    let bools: Vec<str> = []
+    let in_opts = false
+    for raw in help.lines() {
+        let line = raw.trim()
+        if line == "Options:" { in_opts = true; continue }
+        if !in_opts { continue }
+        if line.len() == 0 { break }
+        let pos = line.find("--") ?? line.len()
+        if pos == line.len() { continue }
+        let rest = line[pos..line.len()].clone()
+        let end = rest.find(" ") ?? rest.len()
+        let flag = rest[0..end].clone()
+        if flag == "--help" || flag == "--version" { continue }
+        let after = rest[end..rest.len()].trim_start()
+        if after.starts_with("<") { vals.push(flag) } else { bools.push(flag) }
+    }
+    (vals, bools)
+}
+
+fn same_flags(a: Vec<str>, b: [str]) -> bool {
+    if a.len() != b.len() { return false }
+    for x in b { if !a.contains(x.clone()) { return false } }
+    true
+}
+
+test "known flag tables stay in sync with Find and Show options" {
+    let find_help = try { let _ = cli.parse<marrow.Find>(["--help"])?; "" } catch { cli.Usage { message, usage, .. } => if message.len() > 0 { message } else { usage } }
+    let (fv, fb) = help_flags(find_help)
+    assert same_flags(fv, FIND_VALUE_FLAGS) && same_flags(fb, FIND_BOOL_FLAGS)
+    let show_help = try { let _ = cli.parse<marrow.Show>(["--help"])?; "" } catch { cli.Usage { message, usage, .. } => if message.len() > 0 { message } else { usage } }
+    let (sv, sb) = help_flags(show_help)
+    assert same_flags(sv, SHOW_VALUE_FLAGS) && same_flags(sb, SHOW_BOOL_FLAGS)
+}
+
+test "foreign command flags in searches are searched as words with a single stderr note" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), "${said("run claude -p --force and tmux capture-pane -p -S -")}${said("retry policy changed after 2026-12-01", role: "assistant")}")?
+        let r1 = h.ran(["claude", "-p", "--force"])?
+        assert r1.code == 0 && r1.out.contains("claude -p --force")
+        assert r1.err.trim() == "marrow has no options -p, --force, so it looked for them as words"
+        let r2 = h.ran(["retry", "--after", "2026-12-01"])?
+        assert r2.code == 0 && r2.out.contains("retry policy changed")
+        assert r2.err.trim() == "marrow has no option --after, so it looked for that as a word"
+        let r3 = h.ran(["show", "a", "capture-pane", "-p", "-S"])?
+        assert r3.code == 0 && r3.out.contains("capture-pane -p -S")
+        assert r3.err.trim() == "marrow has no options -p, -S, so it looked for them as words"
+        let r4 = h.ran(["--", "--force", "claude"])?
+        assert r4.code == 0 && r4.err.len() == 0
+        let lead = h.ran(["--force", "otter"])?
+        assert lead.code == 2 && lead.err.contains("-- --force")
+        assert h.ran(["claude", "--mnie"])?.code == 2
+        assert h.ran(["claude", "--session"])?.code == 2
+    }? }
+}

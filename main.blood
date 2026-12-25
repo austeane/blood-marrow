@@ -1646,6 +1646,88 @@ pub struct Files {}
 @cli.Command(name: "marrow stats")
 pub struct Stats {}
 
+const FIND_VALUE_FLAGS: [str; 7] = ["--days", "--since", "--until", "--project", "--account", "--session", "--limit"]
+const FIND_BOOL_FLAGS: [str; 4] = ["--mine", "--commands", "--own", "--json"]
+const SHOW_VALUE_FLAGS: [str; 1] = ["--around"]
+const SHOW_BOOL_FLAGS: [str; 0] = []
+
+priv fn flag_name(arg: str) -> str {
+    let end = arg.find("=") ?? arg.len()
+    arg[0..end].clone()
+}
+
+priv fn in_list(list: [str], name: str) -> bool {
+    for item in list { if item == name { return true } }
+    false
+}
+
+priv fn is_flag_slip(arg: str, val_flags: [str], bool_flags: [str]) -> bool {
+    if !arg.starts_with("--") || arg.len() <= 4 { return false }
+    let name = flag_name(arg)
+    let stem = name[2..name.len()].clone()
+    for f in val_flags { if is_slip(stem, f[2..f.len()].clone()) { return true } }
+    for f in bool_flags { if is_slip(stem, f[2..f.len()].clone()) { return true } }
+    is_slip(stem, "help")
+}
+
+/// Moves foreign CLI flags (such as `-p`, `-S`, `--force`, `--after`) past `--` so searching for
+/// shell commands works without quoting, while keeping Marrow's own flags and typos of them parsed.
+/// Returns the rewritten arguments and the distinct foreign flags treated as words.
+fn keep_foreign_flags(args: Vec<str>, val_flags: [str], bool_flags: [str], min_plain: u64) -> (Vec<str>, Vec<str>) {
+    let flags: Vec<str> = []
+    let words: Vec<str> = []
+    let foreign: Vec<str> = []
+    let plain: u64 = 0
+    let k: u64 = 0
+    let after = false
+    while k < args.len() {
+        let a = args[k].clone()
+        k += 1
+        if after { words.push(a); continue }
+        if a == "--" { after = true; continue }
+        if a == "-h" || a == "--help" || a == "-V" || a == "--version" { flags.push(a); continue }
+        let name = flag_name(a)
+        if in_list(val_flags, name) {
+            if !a.contains("=") && k == args.len() { return (args.clone(), []) }
+            flags.push(a.clone())
+            if !a.contains("=") { flags.push(args[k].clone()); k += 1 }
+            continue
+        }
+        if in_list(bool_flags, a) { flags.push(a); continue }
+        if a.starts_with("-") && a.len() > 1 {
+            if plain < min_plain || is_flag_slip(a, val_flags, bool_flags) {
+                flags.push(a)
+            } else {
+                if !foreign.contains(a) { foreign.push(a.clone()) }
+                words.push(a)
+            }
+            continue
+        }
+        plain += 1
+        words.push(a)
+    }
+    if plain < min_plain { return (args.clone(), []) }
+    if words.len() > 0 {
+        flags.push("--")
+        for w in words { flags.push(w.clone()) }
+    }
+    (flags, foreign)
+}
+
+/// Tells the caller in one stderr line when unknown options were searched as literal words.
+priv fn note_foreign(foreign: Vec<str>) needs { std.sys.Stdio } {
+    if foreign.len() == 0 { return }
+    let list = std.text.join(foreign, ", ")
+    let msg = if foreign.len() == 1 {
+        "marrow has no option $list, so it looked for that as a word"
+    } else {
+        "marrow has no options $list, so it looked for them as words"
+    }
+    let out = std.bytes.Bytes.new()
+    put_visible(std.bytes.of_str(msg), mut out)
+    std.sys.Stdio.eprintln(out.to_str() ?? "")
+}
+
 /// Does what `args` ask.
 priv fn answer(typed: Vec<str>)
     needs { Machine, std.os.Libc, Bulk, std.tasks.Tasks }
@@ -1660,7 +1742,10 @@ priv fn answer(typed: Vec<str>)
     if (search || args[0] != "index") && kind_at(home)? is .Foreign { fail Refused { why: another(home, foreign_index(home, home)?) } }
     if search {
         warn("taken as a search, since these words are not for `marrow ${args[0]}`")
-        find(home, current(home)?, cli.parse<marrow.Find>(args)?)?
+        let (rewritten, foreign) = keep_foreign_flags(args, FIND_VALUE_FLAGS, FIND_BOOL_FLAGS, 1)
+        let f = cli.parse<marrow.Find>(rewritten)?
+        note_foreign(foreign)
+        find(home, current(home)?, f)?
         return
     }
     let rest = args_after(args)
@@ -1690,7 +1775,13 @@ priv fn answer(typed: Vec<str>)
         return
     }
     if args[0] == "files" { let _ = cli.parse<marrow.Files>(no_words("files", rest)?)?; files(current(home)? ?? Catalog.load(home)?)?; return }
-    if args[0] == "show" { let s = cli.parse<marrow.Show>(rest)?; show(home, current(home)?, s)?; return }
+    if args[0] == "show" {
+        let (rewritten, foreign) = keep_foreign_flags(rest, SHOW_VALUE_FLAGS, SHOW_BOOL_FLAGS, 2)
+        let s = cli.parse<marrow.Show>(rewritten)?
+        note_foreign(foreign)
+        show(home, current(home)?, s)?
+        return
+    }
     if args[0] == "raw" { let r = cli.parse<marrow.Raw>(rest)?; raw(home, current(home)?, r)?; return }
     if args[0] == "list" { let l = cli.parse<marrow.Listing>(no_words("list", rest)?)?; list(home, current(home)? ?? Catalog.load(home)?, l)?; return }
     if args[0] == "forget" { let f = cli.parse<marrow.Forget>(rest)?; forget(home, current(home)?, f)?; return }
@@ -1705,7 +1796,9 @@ priv fn answer(typed: Vec<str>)
         if a == "--" { break }
         if a == "--help" || a == "-h" { say(HELP)?; return }
     }
-    let f = cli.parse<marrow.Find>(args)?
+    let (rewritten, foreign) = keep_foreign_flags(args, FIND_VALUE_FLAGS, FIND_BOOL_FLAGS, 1)
+    let f = cli.parse<marrow.Find>(rewritten)?
+    note_foreign(foreign)
     find(home, current(home)?, f)?
 }
 
