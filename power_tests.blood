@@ -1,5 +1,6 @@
 /// Power cuts and reads that fail for a moment: neither may lose the last copy of a session, and what was
 /// forgotten must stay away. A crash of the simulated disk keeps only what was flushed, plus some of the rest.
+/// That disk has the paths of macOS and Linux, so Windows leaves those tests out.
 namespace marrow
 
 bundle Simulated = { std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic }
@@ -35,6 +36,7 @@ fn strict_disk(stop: u64 = 0) needs { std.sim.Disk } {
 }
 
 test "a power cut at any point of a search that folds segments loses no deleted session" {
+    if std.os.windows() { return }
     provide { std.os.Libc, Bulk } {
         for stop in 1..24 {
             for seed in 1..6 {
@@ -58,6 +60,7 @@ test "a power cut at any point of a search that folds segments loses no deleted 
 }
 
 test "a power cut after a search that folds segments loses no deleted session" {
+    if std.os.windows() { return }
     provide { std.os.Libc, Bulk } {
         for seed in 1..40 {
             provide { Simulated, std.sim.SimDisk, std.sys.SimFs } {
@@ -79,6 +82,7 @@ test "a power cut after a search that folds segments loses no deleted session" {
 }
 
 test "a forgotten session stays away after a power cut" {
+    if std.os.windows() { return }
     provide { std.os.Libc, Bulk } {
         for seed in 1..40 {
             provide { Simulated, std.sim.SimDisk, std.sys.SimFs } {
