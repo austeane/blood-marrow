@@ -132,6 +132,46 @@ priv fn clear_notes(dir: str, entries: Vec<std.sys.DirEntry>) -> bool needs { st
     gone
 }
 
+/// Takes the sessions in `ids` out of the backup in `dir`. Returns the folders to flush before that counts as done.
+priv fn clean_backup(dir: str, home: str, ids: Vec<str>, mut r: Remains) -> Vec<str>
+    needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged } {
+    if !std.sys.Fs.exists("$dir/catalog")? {
+        if std.sys.Fs.exists("$dir/$SEGMENTS")? { r.folders.push(dir.clone()) }
+        return []
+    }
+    if std.sys.Fs.lstat("$dir/catalog")?.kind is .Symlink ||
+        (std.sys.Fs.exists("$dir/$SEGMENTS")? && std.sys.Fs.lstat("$dir/$SEGMENTS")?.kind is .Symlink) {
+        r.folders.push(dir.clone())
+        return []
+    }
+    if kind_at(dir)? is .Foreign {
+        let text = std.sys.Fs.read_text("$dir/catalog")?
+        let has = for x in ids { if text.contains(x) { break true } } else { false }
+        if has || foreign_index(home, dir)?.newer { r.folders.push(dir.clone()) }
+        return []
+    }
+    // A previous version may be searching here with its own MARROW_HOME.
+    let lock = std.sys.Fs.open("$dir/lock", .ReadWriteCreate)?
+    defer std.sys.close_quiet(move lock)
+    let free = try { std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?; true } catch { std.sys.IoError { .. } => false }
+    if !free { r.stuck = true; return [] }
+    if kind_at(dir)? is .Foreign { r.folders.push(dir.clone()); return [] }
+    let text = std.sys.Fs.read_text("$dir/catalog")?
+    let old = catalog_in(text)
+    if !clear_notes(dir, std.sys.Fs.list(dir)?)? { r.stuck = true }
+    // A run that was stopped may have cleaned it already.
+    let cleaned: Vec<str> = ["$dir/$SEGMENTS", dir.clone()]
+    if !those_of(old, ids, true).contains(true) && unswept(old, dir)?.len() == 0 { return cleaned }
+    if purge(mut old, dir, ids, false)? > 0 { r.folders.push(dir.clone()) }
+    if put_out(mut old, dir, text.lines()[0])? > 0 { r.stuck = true }
+    cleaned
+}
+
+/// Whether the backup in `dir` names one of the sessions in `ids`, or can't be read.
+priv fn may_hold(dir: str, ids: Vec<str>) -> bool needs { std.sys.Fs } {
+    try { those_of(catalog_in(std.sys.Fs.read_text("$dir/catalog")?), ids, true).contains(true) } catch { std.sys.IoError { .. } => true, std.Malformed { .. } => true }
+}
+
 /// Takes what is forgotten out of every file in `home`. The caller has the lock.
 pub fn finish_forgetting(mut c: Catalog, home: str) -> Remains needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged } {
     let ids = forgotten_in(home)?
@@ -146,36 +186,16 @@ pub fn finish_forgetting(mut c: Catalog, home: str) -> Remains needs { std.sys.F
         let dir = "$home/${e.name}"
         if e.kind is .Symlink { r.folders.push(dir); continue }
         if !(e.kind is .Dir) { continue }
-        if !std.sys.Fs.exists("$dir/catalog")? {
-            if std.sys.Fs.exists("$dir/$SEGMENTS")? { r.folders.push(dir) }
-            continue
+        try { for d in clean_backup(dir, home, ids, mut r)? { cleaned.push(d.clone()) } } catch {
+            std.sys.IoError { kind, path } => {
+                if !(kind is .Denied) || (path != dir && !path.starts_with("$dir/")) { fail std.sys.IoError { kind, path } }
+                // Someone can have made a backup read-only. It stays as it is, and must not keep the index from
+                // taking in new messages.
+                if may_hold(dir, ids) && !r.folders.contains(dir) { r.folders.push(dir) }
+            }
+            std.Malformed { at } => fail std.Malformed { at },
+            Damaged {} => fail Damaged {},
         }
-        if std.sys.Fs.lstat("$dir/catalog")?.kind is .Symlink ||
-            (std.sys.Fs.exists("$dir/$SEGMENTS")? && std.sys.Fs.lstat("$dir/$SEGMENTS")?.kind is .Symlink) {
-            r.folders.push(dir)
-            continue
-        }
-        if kind_at(dir)? is .Foreign {
-            let text = std.sys.Fs.read_text("$dir/catalog")?
-            let has = for x in ids { if text.contains(x) { break true } } else { false }
-            if has || foreign_index(home, dir)?.newer { r.folders.push(dir) }
-            continue
-        }
-        // A previous version may be searching here with its own MARROW_HOME.
-        let lock = std.sys.Fs.open("$dir/lock", .ReadWriteCreate)?
-        defer std.sys.close_quiet(move lock)
-        let free = try { std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?; true } catch { std.sys.IoError { .. } => false }
-        if !free { r.stuck = true; continue }
-        if kind_at(dir)? is .Foreign { r.folders.push(dir); continue }
-        let text = std.sys.Fs.read_text("$dir/catalog")?
-        let old = catalog_in(text)
-        if !clear_notes(dir, std.sys.Fs.list(dir)?)? { r.stuck = true }
-        // A run that was stopped may have cleaned it already.
-        cleaned.push("$dir/$SEGMENTS")
-        cleaned.push(dir.clone())
-        if !those_of(old, ids, true).contains(true) && unswept(old, dir)?.len() == 0 { continue }
-        if purge(mut old, dir, ids, false)? > 0 { r.folders.push(dir.clone()) }
-        if put_out(mut old, dir, text.lines()[0])? > 0 { r.stuck = true }
     }
     if !r.stuck && is_forgetting(home)? {
         // A power cut can bring back a file that was removed just before it. The mark goes only when that can't

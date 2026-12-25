@@ -1,0 +1,481 @@
+namespace marrow
+
+// Older indexes that stay beside the current one: what is forgotten leaves them too, and other files stay as they are.
+
+test "a second removal can finish a backup that was briefly unavailable" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("6a6a6a6a-1"), said("the walrus watches", session: "6a6a6a6a-1"))?
+        put(h.file("aaaa0002"), said("the heron came", session: "aaaa0002"))?
+        let _ = h.run(["index"])?
+        let dir = "${h.path}/old-6"
+        put_format(6, dir)?
+        let r = provide { Shut("$dir/segments/") } { h.ran(["forget", "6a6a6a6a", "--yes"])? }
+        std.test.assert_msg(r.code == 0 && r.out.contains("$dir can still hold the text"), "did not refuse the old segment: ${r.err}${r.out}")
+        assert h.having("marmot")?.len() > 0 && !h.finds("marmot")?
+        let retry = h.run(["forget", "6a6a6a6a", "--yes"])?
+        std.test.assert_msg(h.having("marmot")?.len() == 0 && h.having("adger")?.len() == 0, "a readable segment still holds the words: $retry")
+        assert !retry.contains(dir) && h.having("6a6a6a6a")? == ["forgotten"]
+        assert h.finds("heron")? && !h.finds("walrus")?
+    }? }
+}
+
+test "a damaged backup is still reported on a second removal" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("6a6a6a6a-1"), said("the walrus watches", session: "6a6a6a6a-1"))?
+        put(h.file("aaaa0002"), said("the heron came", session: "aaaa0002"))?
+        let _ = h.run(["index"])?
+        let dir = "${h.path}/old-6"
+        put_format(6, dir)?
+        let file = "$dir/segments/0w0-0"
+        let bytes = std.sys.Fs.read(file)?
+        bytes[20] ^= 255
+        std.sys.Fs.write(file, bytes)?
+        for id in ["6a6a6a6a", "6a6a6a6a", "aaaa0002"] {
+            let done = h.run(["forget", id.clone(), "--yes"])?
+            std.test.assert_msg(done.contains("$dir can still hold the text"), "no warning for $id: $done")
+            assert std.sys.Fs.read(file)? == bytes && !std.sys.Fs.read_text("$dir/catalog")?.contains("marmot")
+        }
+        assert !h.finds("walrus")? && !h.finds("heron")?
+    }? }
+}
+
+test "the unfinished copy stays gone if power fails after removal" {
+    if std.os.windows() { return }
+    provide { std.os.Libc, Bulk } {
+        let (catalog, part) = provide { std.sys.Host } {
+            (std.sys.Fs.read("tests/format-6/catalog")?, std.sys.Fs.read("tests/format-6/segments/0w0-0")?)
+        }
+        for seed in 1..40 {
+            provide { Simulated, std.sim.SimDisk, std.sys.SimFs } {
+                let h = sim_home()
+                h.mostly_gone()?
+                let dir = "${h.path}/old-6"
+                std.sys.Fs.make_dir_all("$dir/segments")?
+                std.sys.Fs.write("$dir/catalog", catalog)?
+                std.sys.Fs.write("$dir/segments/0w0-0", part)?
+                std.sys.Fs.write("$dir/.catalog.blood-tmp-7-8", std.bytes.of_str("the walrus gonerword0"))?
+                std.sys.Fs.write("$dir/barren", std.bytes.of_str("dead0000"))?
+                std.sys.Fs.write("$dir/.notes.blood-tmp-7-8", std.bytes.of_str("a note"))?
+                settle("/m")?
+                strict_disk()
+                if seed > 20 {
+                    let r = provide { NoFlush(dir, "") } { h.ran(["forget", "dead0000", "--yes"])? }
+                    assert r.code != 0 && is_forgetting(h.path)?
+                    std.sim.Disk.crash(seed)
+                    let _ = h.run(["index"])?
+                } else {
+                    let _ = h.run(["forget", "dead0000", "--yes"])?
+                }
+                assert !is_forgetting(h.path)?
+                std.sim.Disk.crash(seed + 42)
+                std.test.assert_msg(h.having("onerword0")?.len() == 0, "seed $seed left a copy")
+                assert !std.sys.Fs.exists("$dir/barren")? && std.sys.Fs.read_text("$dir/.notes.blood-tmp-7-8")? == "a note"
+                assert std.sys.Fs.read("$dir/catalog")? == catalog && std.sys.Fs.read("$dir/segments/0w0-0")? == part
+                assert h.finds("gonerword1")? && !h.finds("gonerword0")?
+            }
+        }
+    }
+}
+
+test "a link named like an earlier index does not give permission to change its target" {
+    if std.os.windows() { return }
+    provide { Real } { at_home { mut h =>
+        put(h.file("6a6a6a6a-1"), said("the walrus watches", session: "6a6a6a6a-1"))?
+        let _ = h.run(["index"])?
+        let dir = "${h.path}/other"
+        put_format(6, dir)?
+        let part = std.sys.Fs.read("$dir/segments/0w0-0")?
+        let saved = std.sys.Fs.read("$dir/catalog")?
+        link(dir, "${h.path}/old-6")?
+        let done = h.run(["forget", "6a6a6a6a", "--yes"])?
+        assert std.sys.Fs.read("$dir/catalog")? == saved && std.sys.Fs.read("$dir/segments/0w0-0")? == part
+        assert done.contains("old-6 can still hold the text") && !h.finds("walrus")?
+    }? }
+}
+
+test "an active older writer cannot lose its files to a removal" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("6a6a6a6a-1"), said("the walrus watches", session: "6a6a6a6a-1"))?
+        let _ = h.run(["index"])?
+        let dir = "${h.path}/old-6"
+        put_format(6, dir)?
+        let saved = std.sys.Fs.read("$dir/catalog")?
+        let part = std.sys.Fs.read("$dir/segments/0w0-0")?
+        let name = "$dir/.catalog.blood-tmp-8-9"
+        {
+            let lock = std.sys.Fs.open("$dir/lock", .ReadWriteCreate)?
+            defer std.sys.close_quiet(move lock)
+            std.sys.Fs.lock(lock, .Exclusive)?
+            std.sys.Fs.write(name, saved)?
+            let done = h.run(["forget", "6a6a6a6a", "--yes"])?
+            assert std.sys.Fs.read(name)? == saved && std.sys.Fs.read("$dir/catalog")? == saved
+            assert std.sys.Fs.read("$dir/segments/0w0-0")? == part
+            assert is_forgetting(h.path)? && done.contains("Not all of it is gone yet")
+            // The older writer finishes its own work before releasing its lock.
+            std.sys.Fs.remove(name)?
+        }
+        let _ = h.run(["index"])?
+        assert !is_forgetting(h.path)? && h.having("marmot")?.len() == 0 && h.having("6a6a6a6a")? == ["forgotten"]
+    }? }
+}
+
+test "an old folder with a different name stays independent of a removal" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("6a6a6a6a-1"), said("the walrus watches", session: "6a6a6a6a-1"))?
+        let _ = h.run(["index"])?
+        let dir = "${h.path}/old-notes"
+        put_format(6, dir)?
+        let saved = std.sys.Fs.read("$dir/catalog")?
+        let bytes = std.sys.Fs.read("$dir/segments/0w0-0")?
+        let copy = "${h.path}/old-6-2"
+        put_format(6, copy)?
+        let _ = h.run(["forget", "6a6a6a6a", "--yes"])?
+        assert std.sys.Fs.read("$dir/catalog")? == saved && std.sys.Fs.read("$dir/segments/0w0-0")? == bytes
+        assert !std.sys.Fs.exists("$dir/lock")? && !std.sys.Fs.exists("$copy/segments/0w0-0")?
+        assert !h.finds("walrus")?
+    }? }
+}
+
+test "an unrelated inventory with the same version number stays untouched" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("aaaa0001"), said("the copper jug", session: "aaaa0001"))?
+        let _ = h.run(["index"])?
+        let dir = "${h.path}/old-6"
+        std.sys.Fs.make_dir_all("$dir/segments")?
+        put("$dir/catalog", "inventory 6\n")?
+        put("$dir/segments/1f-1", "the first shelf")?
+        put("$dir/folders", "the lower drawer")?
+        let _ = h.run(["forget", "aaaa0001", "--yes"])?
+        assert std.sys.Fs.read_text("$dir/catalog")? == "inventory 6\n"
+        assert std.sys.Fs.read_text("$dir/segments/1f-1")? == "the first shelf"
+        assert std.sys.Fs.read_text("$dir/folders")? == "the lower drawer" && !std.sys.Fs.exists("$dir/lock")?
+        assert !h.finds("copper")?
+    }? }
+}
+
+test "an older index can point at segments that do not belong to this home" {
+    if std.os.windows() { return }
+    provide { Real } { at_home { mut h =>
+        put(h.file("6a6a6a6a-1"), said("the walrus watches", session: "6a6a6a6a-1"))?
+        let _ = h.run(["index"])?
+        let dir = "${h.path}/old-6"
+        put_format(6, dir)?
+        let dest = "${h.path}/other"
+        std.sys.Fs.rename("$dir/segments", dest)?
+        link(dest, "$dir/segments")?
+        let saved = std.sys.Fs.read("$dir/catalog")?
+        let bytes = std.sys.Fs.read("$dest/0w0-0")?
+        let done = h.run(["forget", "6a6a6a6a", "--yes"])?
+        assert std.sys.Fs.read("$dir/catalog")? == saved && std.sys.Fs.read("$dest/0w0-0")? == bytes
+        assert done.contains("old-6 can still hold the text") && !h.finds("walrus")?
+    }? }
+}
+
+test "a catalog linked from an older index stays in place during removal" {
+    if std.os.windows() { return }
+    provide { Real } { at_home { mut h =>
+        put(h.file("6a6a6a6a-1"), said("the walrus watches", session: "6a6a6a6a-1"))?
+        let _ = h.run(["index"])?
+        let dir = "${h.path}/old-6"
+        put_format(6, dir)?
+        let dest = "${h.path}/other"
+        std.sys.Fs.rename("$dir/catalog", dest)?
+        link(dest, "$dir/catalog")?
+        let saved = std.sys.Fs.read(dest)?
+        let part = std.sys.Fs.read("$dir/segments/0w0-0")?
+        let done = h.run(["forget", "6a6a6a6a", "--yes"])?
+        assert std.sys.Fs.lstat("$dir/catalog")?.kind is .Symlink && std.sys.Fs.read(dest)? == saved
+        assert std.sys.Fs.read("$dir/segments/0w0-0")? == part && done.contains("old-6 can still hold the text")
+    }? }
+}
+
+test "a command finishing an interrupted removal reports a damaged backup" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("6a6a6a6a-1"), said("the walrus watches", session: "6a6a6a6a-1"))?
+        put(h.file("aaaa0002"), said("the heron came", session: "aaaa0002"))?
+        let _ = h.run(["index"])?
+        let dir = "${h.path}/old-6"
+        put_format(6, dir)?
+        let file = "$dir/segments/0w0-0"
+        let bytes = std.sys.Fs.read(file)?
+        bytes[20] ^= 255
+        std.sys.Fs.write(file, bytes)?
+        {
+            let lock = std.sys.Fs.open("${h.path}/lock", .ReadWriteCreate)?
+            defer std.sys.close_quiet(move lock)
+            std.sys.Fs.lock(lock, .Exclusive)?
+            write_forgotten(h.path, ["6a6a6a6a-1"])?
+        }
+        let first = h.ran(["index"])?
+        assert first.code == 0 && first.err.contains("$dir can still hold the text")
+        assert std.sys.Fs.read(file)? == bytes && !is_forgetting(h.path)?
+        let again = h.ran(["heron"])?
+        assert again.code == 0 && again.out.contains("heron") && !again.err.contains(dir)
+        assert !h.finds("walrus")?
+    }? }
+}
+
+/// Stop after writing the unfinished file but before installing it or cleaning it up.
+layer StoppedCatalog: std.sys.Fs needs { std.sys.Fs } {
+    fn rename(from: str, to: str) fails { std.sys.IoError } { fail std.sys.io_of(std.os.EIO, to) }
+    fn remove(path: str) fails { std.sys.IoError } { fail std.sys.io_of(std.os.EIO, path) }
+    ..
+}
+
+test "forgetting also clears an interrupted catalog write in an older index" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("6a6a6a6a-1"), said("the walrus watches", session: "6a6a6a6a-1"))?
+        put(h.file("aaaa0002"), said("the heron came", session: "aaaa0002"))?
+        let _ = h.run(["index"])?
+        let dir = "${h.path}/old-6"
+        put_format(6, dir)?
+        let c = catalog_in(std.sys.Fs.read_text("$dir/catalog")?)
+        let saved = provide { StoppedCatalog } { try { c.save(dir, "marrow 6")?; true } catch { std.sys.IoError { .. } => false } }
+        let left = [x.clone() for x in names_in(dir)? if is_unfinished(x)]
+        std.test.assert_msg(!saved && left.len() == 1, "expected an unfinished catalog, got ${std.text.join(left, ", ")}")
+        assert std.sys.Fs.read_text("$dir/${left[0]}")?.contains("marmot")
+        put("$dir/.notes.blood-tmp-7-9", "keep these notes")?
+        let done = h.run(["forget", "6a6a6a6a", "--yes"])?
+        std.test.assert_msg(h.having("marmot")?.len() == 0, "an earlier write was left: $done")
+        assert !std.sys.Fs.exists("$dir/${left[0]}")? && std.sys.Fs.read_text("$dir/.notes.blood-tmp-7-9")? == "keep these notes"
+        assert h.finds("heron")? && h.having("6a6a6a6a")? == ["forgotten"]
+    }? }
+}
+
+test "forgetting removes names from an older index even if only its temporary files mention them" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("aaaa0001"), said("the verdigris jug", session: "aaaa0001"))?
+        let _ = h.run(["index"])?
+        let dir = "${h.path}/old-6"
+        put_format(6, dir)?
+        let catalog = std.sys.Fs.read("$dir/catalog")?
+        let part = std.sys.Fs.read("$dir/segments/0w0-0")?
+        put("$dir/.catalog.blood-tmp-8-9", "the verdigris jug")?
+        put("$dir/barren", "aaaa0001.jsonl")?
+        put("$dir/folders", "aaaa0001.jsonl")?
+        let _ = h.run(["forget", "aaaa0001", "--yes"])?
+        assert std.sys.Fs.read("$dir/catalog")? == catalog && std.sys.Fs.read("$dir/segments/0w0-0")? == part
+        assert h.having("verdigris")?.len() == 0 && h.having("aaaa0001")? == ["forgotten"]
+    }? }
+}
+
+test "a catalog that cannot be recognized does not justify deleting the files" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("abcd1234"), said("a new kite", session: "abcd1234"))?
+        std.sys.Fs.make_dir_all("${h.path}/segments")?
+        put("${h.path}/catalog", "unknown\nblue book\n")?
+        put("${h.path}/segments/7f-8", "the only list")?
+        let before = h.ran(["kite"])?
+        let moved = h.ran(["index", "--fresh"])?
+        let dir = "${h.path}/old-0"
+        assert before.code != 0 && before.err.contains("index --fresh")
+        assert moved.code == 0 && moved.err.contains(dir) && h.finds("kite")?
+        assert std.sys.Fs.read_text("$dir/catalog")? == "unknown\nblue book\n"
+        assert std.sys.Fs.read_text("$dir/segments/7f-8")? == "the only list"
+        std.test.assert_msg(!before.err.contains("nothing is lost") && !moved.err.contains("you can delete"), "${before.err}${moved.err}")
+    }? }
+}
+
+test "a catalog with another program's name cannot be taken for an older index" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("abcd1234"), said("a new kite", session: "abcd1234"))?
+        std.sys.Fs.make_dir_all("${h.path}/segments")?
+        put("${h.path}/catalog", "inventory 6\nthe blue book\n")?
+        put("${h.path}/segments/7f-8", "the only list")?
+        let r = h.ran(["index"])?
+        assert r.code != 0 && r.err.contains("index --fresh")
+        assert std.sys.Fs.read_text("${h.path}/catalog")? == "inventory 6\nthe blue book\n"
+        assert std.sys.Fs.read_text("${h.path}/segments/7f-8")? == "the only list"
+    }? }
+}
+
+test "a version number alone cannot make a file a current index" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("abcd1234"), said("a new kite", session: "abcd1234"))?
+        put("${h.path}/catalog", "inventory 7\nnot an index\n")?
+        let r = h.ran(["kite"])?
+        assert r.code != 0 && r.err.contains("index --fresh")
+        assert std.sys.Fs.read_text("${h.path}/catalog")? == "inventory 7\nnot an index\n"
+    }? }
+}
+
+test "a power cut after index fresh keeps the index set aside for the other version" {
+    if std.os.windows() { return }
+    provide { std.os.Libc, Bulk } {
+        let (sample, part) = provide { std.sys.Host } {
+            (std.sys.Fs.read("tests/format-6/catalog")?, std.sys.Fs.read("tests/format-6/segments/0w0-0")?)
+        }
+        let catalog = std.bytes.of_str(std.bytes.to_str(sample)?.replace("marrow 6\n", "marrow 3\n"))
+        for path in ["", "/m/home/old-3/segments", "/m/home/old-3", "/m/home"] {
+            let end: u64 = if path.len() == 0 { 100 } else { 44 }
+            for seed in 1..end {
+                provide { Simulated, std.sim.SimDisk, std.sys.SimFs } {
+                    let h = sim_home()
+                    h.older(catalog, part)?
+                    std.sys.Fs.write(h.file("live"), std.bytes.of_str(said("the heron came", session: "live0008")))?
+                    settle("/m")?
+                    strict_disk()
+                    let old = "${h.path}/old-3"
+                    if path.len() == 0 {
+                        let r = h.ran(["index", "--fresh"])?
+                        std.test.assert_msg(r.code == 0 && r.err.contains(old), "it was not set aside: ${r.out}${r.err}")
+                    } else {
+                        let stopped = provide { NoFlush(path, "$old/catalog") } { h.ran(["index", "--fresh"])? }
+                        std.test.assert_msg(stopped.code != 0 && !stopped.err.contains("damaged"), "no refusal at $path: ${stopped.out}${stopped.err}")
+                        let _ = h.run(["index", "--fresh"])?
+                    }
+                    assert std.sys.Fs.read("$old/catalog")? == catalog && std.sys.Fs.read("$old/segments/0w0-0")? == part
+                    std.sim.Disk.crash(seed)
+                    let _ = h.ran(["index"])?
+                    std.test.assert_msg((std.sys.Fs.read("$old/catalog") ?? []) == catalog, "path $path, seed $seed: the older catalog is gone")
+                    std.test.assert_msg((std.sys.Fs.read("$old/segments/0w0-0") ?? []) == part, "path $path, seed $seed: the older segment is gone")
+                    assert h.run(["heron"])?.contains("heron came")
+                }
+            }
+        }
+    }
+}
+
+test "a damaged older index gets an unused folder even when the first has no catalog" {
+    provide { Real } { at_home { mut h =>
+        let dir = "${h.path}/upgrading-1"
+        let old = "${h.path}/old-6"
+        put_format(6, dir)?
+        let data = std.sys.Fs.read("$dir/segments/0w0-0")?
+        data[9] = data[9] ^ 1
+        std.sys.Fs.write("$dir/segments/0w0-0", data)?
+        std.sys.Fs.make_dir_all(old)?
+        put("$old/other", "keep me")?
+        put_format(6, "${old}-2")?
+        let r = h.ran(["index"])?
+        std.test.assert_msg(r.code == 0 && r.err.contains("${old}-3"), "no fresh backup: ${r.err}")
+        assert std.sys.Fs.read_text("$old/other")? == "keep me"
+        assert std.sys.Fs.read("${old}-2/segments/0w0-0")? == std.sys.Fs.read("tests/format-6/segments/0w0-0")?
+        assert std.sys.Fs.exists("${old}-3/catalog")? && std.sys.Fs.read("${old}-3/segments/0w0-0")? == data
+        assert !std.sys.Fs.exists(dir)? && h.ran(["index"])?.code == 0
+    }? }
+}
+
+test "a command that names a damaged backup leaves it at that address through a power cut" {
+    if std.os.windows() { return }
+    provide { std.os.Libc, Bulk } {
+        let (catalog, part) = provide { std.sys.Host } {
+            (std.sys.Fs.read("tests/format-6/catalog")?, std.sys.Fs.read("tests/format-6/segments/0w0-0")?)
+        }
+        part[9] = part[9] ^ 1
+        for seed in 1..100u64 {
+            provide { Simulated, std.sim.SimDisk, std.sys.SimFs } {
+                let h = sim_home()
+                h.older(catalog, part)?
+                strict_disk()
+                let old = "${h.path}/old-6"
+                let report = seed < 60
+                if report {
+                    let result = h.ran(["index"])?
+                    std.test.assert_msg(result.code == 0 && result.err.contains(old), "no backup reported: ${result.err}")
+                } else {
+                    let result = provide { NoFlush(h.path, "$old/catalog") } { h.ran(["index"])? }
+                    assert result.code != 0 && !result.err.contains("so it stays")
+                }
+                assert std.sys.Fs.read("$old/catalog")? == catalog && std.sys.Fs.read("$old/segments/0w0-0")? == part
+                std.sim.Disk.crash(seed)
+                if !report { let _ = h.run(["index"])? }
+                let pending = std.sys.Fs.exists("${h.path}/upgrading-1/catalog")?
+                std.test.assert_msg((std.sys.Fs.read("$old/catalog") ?? []) == catalog, "seed $seed: backup missing, pending=$pending")
+                std.test.assert_msg((std.sys.Fs.read("$old/segments/0w0-0") ?? []) == part, "seed $seed: changed backup, pending=$pending")
+            }
+        }
+    }
+}
+
+/// Leave the last rename of a damaged index for another run.
+layer NoBackup(at: str): std.sys.Fs needs { std.sys.Fs } {
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        if to == at { fail std.sys.io_of(std.os.EIO, at) }
+        std.sys.Fs.rename(from, to)?
+    }
+    ..
+}
+
+test "a retry still sets a damaged older index aside when the new catalog already exists" {
+    provide { Real } { at_home { mut h =>
+        let dir = "${h.path}/upgrading-1"
+        let old = "${h.path}/old-6"
+        put_format(6, dir)?
+        let data = std.sys.Fs.read("$dir/segments/0w0-0")?
+        data[9] = data[9] ^ 1
+        std.sys.Fs.write("$dir/segments/0w0-0", data)?
+        let first = provide { NoBackup(old) } { h.ran(["index"])? }
+        std.test.assert_msg(first.code != 0 && first.err.contains(old), "the first rename should fail: ${first.err}")
+        assert std.sys.Fs.exists("${h.path}/catalog")? && std.sys.Fs.exists("$dir/catalog")?
+        let again = h.ran(["index"])?
+        let pending = std.sys.Fs.exists("$dir/catalog")?
+        std.test.assert_msg(again.code == 0 && std.sys.Fs.exists("$old/catalog")?, "lost the older index, pending=$pending, status=${again.code}: ${again.err}")
+        assert again.err.contains(old) && !std.sys.Fs.exists("$dir/catalog")?
+        assert std.sys.Fs.read("$old/segments/0w0-0")? == data
+    }? }
+}
+
+test "a damaged older index stays after an interrupted flush" {
+    if std.os.windows() { return }
+    provide { std.os.Libc, Bulk } {
+        let (catalog, part) = provide { std.sys.Host } {
+            (std.sys.Fs.read("tests/format-6/catalog")?, std.sys.Fs.read("tests/format-6/segments/0w0-0")?)
+        }
+        part[9] = part[9] ^ 1
+        provide { Simulated, std.sim.SimDisk, std.sys.SimFs } {
+            let h = sim_home()
+            h.older(catalog, part)?
+            strict_disk()
+            let first = provide { NoFlush(h.path, "${h.path}/catalog") } { h.ran(["index"])? }
+            std.test.assert_msg(first.code != 0 && first.err.contains("kept 0 texts") && first.err.contains("Input/output error: ${h.path}"), "expected a failed flush: ${first.err}")
+            assert std.sys.Fs.exists("${h.path}/upgrading-1/catalog")?
+            let again = h.ran(["index"])?
+            let pending = std.sys.Fs.exists("${h.path}/upgrading-1/catalog")?
+            std.test.assert_msg(again.code == 0 && std.sys.Fs.exists("${h.path}/old-6/catalog")?, "lost the older index, pending=$pending, status=${again.code}: ${again.err}")
+            assert std.sys.Fs.read("${h.path}/old-6/segments/0w0-0")? == part
+        }
+    }
+}
+
+test "a different name after the temporary marker belongs to the reader" {
+    for name in [".catalog.blood-tmp-draft", ".barren.blood-tmp-", ".folders.blood-tmp-2-", ".0w0-0.blood-tmp-1-2.notes", ".catalog.blood-tmp-1-2-3"] {
+        std.test.assert_msg(!is_unfinished(name), "$name was mistaken for a temporary file")
+    }
+    assert is_unfinished(".catalog.blood-tmp-7-8") && is_unfinished(".900w0-0.blood-tmp-71-12345")
+}
+
+test "forgetting leaves another file that starts like a stopped write alone" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("aaaa0001"), said("the vessel", session: "aaaa0001"))?
+        let _ = h.run(["index"])?
+        let a = "${h.path}/.catalog.blood-tmp-draft"
+        let b = "${h.path}/segments/.0w0-0.blood-tmp-7-8.notes"
+        put(a, "an unrelated note")?
+        put(b, "a second note")?
+        let _ = h.run(["forget", "aaaa0001", "--yes"])?
+        assert std.sys.Fs.exists(a)? && std.sys.Fs.exists(b)?
+        assert std.sys.Fs.read_text(a)? == "an unrelated note" && std.sys.Fs.read_text(b)? == "a second note"
+        assert !h.finds("vessel")?
+    }? }
+}
+
+test "a read-only backup doesn't keep the index from taking in new messages" {
+    if std.os.windows() { return }
+    provide { Real } { at_home { mut h =>
+        put(h.file("6a6a6a6a-1"), said("the walrus watches", session: "6a6a6a6a-1"))?
+        put(h.file("aaaa0002"), said("the heron came", session: "aaaa0002"))?
+        let _ = h.run(["index"])?
+        let dir = "${h.path}/old-6"
+        put_format(6, dir)?
+        while_closed(dir) {
+            let other = h.ran(["forget", "aaaa0002", "--yes"])?
+            std.test.assert_msg(other.code == 0 && !other.out.contains("$dir can still hold"), "a session that isn't in the backup: ${other.err}${other.out}")
+            let held = h.ran(["forget", "6a6a6a6a", "--yes"])?
+            std.test.assert_msg(held.code == 0 && held.out.contains("$dir can still hold the text"), "a session that is in the backup: ${held.err}${held.out}")
+            put(h.file("bbbb0003"), said("the badger dug", session: "bbbb0003"))?
+            let r = h.ran(["badger"])?
+            std.test.assert_msg(r.out.contains("the badger dug") && r.err.len() == 0, "the new message is missing: ${r.err}${r.out}")
+        }?
+    }? }
+}
