@@ -241,6 +241,8 @@ priv fn say_incomplete(c: Catalog) needs { std.sys.Fs, std.sys.Stdio } {
     if n > 0 { warn("${counted(n, "transcript")} could not be read, so results may be incomplete. `marrow index` tries again and names ${if n == 1 { "it" } else { "them" }}") }
 }
 
+priv fn still_holds(dir: str) -> str { "$dir can still hold the text. This version of marrow can't clean it. Check it separately" }
+
 /// Reads new transcripts. When another run is already doing so, a quick refresh leaves it at that and
 /// the others wait.
 priv fn update(home: str, effort: Effort, copies: Copies) -> Option<(Added, Catalog)>
@@ -283,7 +285,8 @@ priv fn update(home: str, effort: Effort, copies: Copies) -> Option<(Added, Cata
     let r = refresh(home, load_roots(home)?, names_given(home)?, seconds_now(), effort, copies)?
     if is_forgetting(home)? {
         let c = r.1.clone()
-        let _ = finish_forgetting(mut c, home)?
+        let remains = finish_forgetting(mut c, home)?
+        for d in remains.folders { warn(still_holds(d)) }
         r = (r.0.clone(), c)
     }
     let shut = r.0.closed.clone()
@@ -1448,7 +1451,7 @@ priv fn forget(home: str, move have: Option<Catalog>, f: Forget)
         out.push_str("$id: ${counted(texts, "text")}${if subs > 0 { ", with those of ${counted(subs, "subagent")}," } else { "" }} ${if r.stuck { "will go" } else if texts == 1 { "is gone" } else { "are gone" }} from the index, and marrow won't read the session again\n")
     }
     if r.stuck { out.push_str("Not all of it is gone yet: another program, such as a search, still has files in $home open. The next marrow command removes them\n") }
-    for d in r.folders { out.push_str("$d can still hold the text. This version of marrow can't clean it. Check it separately\n") }
+    for d in r.folders { out.push_str("${still_holds(d)}\n") }
     if left.len() > 0 {
         out.push_str("Marrow never deletes a transcript, so the text is still in:\n")
         for k in 0..std.num.min(left.len(), 10u64) { out.push_str("  ${left[k]}\n") }
