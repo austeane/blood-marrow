@@ -166,3 +166,13 @@ test "foreign command flags in searches are searched as words with a single stde
         assert h.ran(["claude", "--session"])?.code == 2
     }? }
 }
+
+test "show --mine lists only what the person typed" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), "${said("keep the copper latch")}${said("Agent switched to bronze instead.", role: "assistant")}${said("stick with copper")}")?
+        let out = h.run(["show", "a", "--mine"])?
+        assert out.contains("keep the copper latch") && out.contains("stick with copper") && !out.contains("bronze")
+        let focused = h.run(["show", "a", "copper", "--mine"])?
+        assert focused.contains("copper") && !focused.contains("bronze")
+    }? }
+}

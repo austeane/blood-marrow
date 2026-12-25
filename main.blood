@@ -143,6 +143,7 @@ pub struct Find {
 pub struct Show {
     @cli.Command(positional: true, value_name: "ID LINE WORDS", help: "A session id; then, if you like, a line number, words to look for first, or both") what: Vec<str>,
     @cli.Command(last_wins: true, default: "5", value_name: "N", help: "Texts to show on each side of LINE") around: u64,
+    @cli.Command(help: "Only what the person typed") mine: bool,
 }
 
 /// `marrow raw ID LINE`: the original transcript line, whole.
@@ -1152,7 +1153,7 @@ priv fn show(home: str, move have: Option<Catalog>, s: Show)
     defer ViewCache.close(move cache)
     let u = Unpacked.new()
     if line > 0 { show_line(segs, mut cache, all, line, s.around, focus, mut u, mut out)? }
-    else { outline(id, segs, mut cache, all, focus, mut u, mut out)? }
+    else { outline(id, segs, mut cache, all, focus, s.mine, mut u, mut out)? }
     say(out.to_str() ?? "")?
 }
 
@@ -1283,18 +1284,30 @@ priv fn is_decision(d: [u8]) -> bool {
 
 /// Each request of a session, then the last thing the agent said before the next one. With `focus`
 /// words, leads with the turns that match them; on long sessions, also surfaces middle decision turns.
-priv fn outline(id: str, segs: Vec<Segment>, mut cache: ViewCache, all: Vec<(u64, u64, Doc)>, focus: Option<Query>, mut u: Unpacked, mut out: std.bytes.Bytes) needs { std.sys.Fs } fails { Damaged } {
+/// With `only_mine`, keeps only what the person typed.
+priv fn outline(id: str, segs: Vec<Segment>, mut cache: ViewCache, all: Vec<(u64, u64, Doc)>, focus: Option<Query>, only_mine: bool, mut u: Unpacked, mut out: std.bytes.Bytes) needs { std.sys.Fs } fails { Damaged } {
     let rows: Vec<u64> = []
-    let answer: Option<u64> = .None
-    for idx in 0..all.len() {
-        let role = all[idx].2.role
-        if role == 'a' { answer = .Some(idx) }
-        if !is_request(role) { continue }
+    let mine_role: u8 = 0
+    if only_mine {
+        for idx in 0..all.len() { if all[idx].2.role == 'm' { rows.push(idx) } }
+        if rows.len() > 0 {
+            mine_role = 'm'
+        } else {
+            for idx in 0..all.len() { if all[idx].2.role == 'b' { rows.push(idx) } }
+            mine_role = 'b'
+        }
+    } else {
+        let answer: Option<u64> = .None
+        for idx in 0..all.len() {
+            let role = all[idx].2.role
+            if role == 'a' { answer = .Some(idx) }
+            if !is_request(role) { continue }
+            if answer is .Some(a) { rows.push(a) }
+            answer = .None
+            rows.push(idx)
+        }
         if answer is .Some(a) { rows.push(a) }
-        answer = .None
-        rows.push(idx)
     }
-    if answer is .Some(a) { rows.push(a) }
     if rows.len() == 0 { return }
     let shown_docs: Vec<u64> = []
     let rem_budget = OUTLINE
@@ -1303,7 +1316,9 @@ priv fn outline(id: str, segs: Vec<Segment>, mut cache: ViewCache, all: Vec<(u64
         let scored: Vec<(f64, u64)> = []
         for idx in 0..all.len() {
             let (n, i, d) = all[idx]
-            if d.role != 'a' && d.role != 'm' && d.role != 'b' { continue }
+            if only_mine {
+                if d.role != mine_role { continue }
+            } else if d.role != 'a' && d.role != 'm' && d.role != 'b' { continue }
             cache.unpack(segs, n, i, mut u)?
             let sc = focus_score(u.text(i), q, which)
             if sc > 0.0 { scored.push((sc, idx)) }
@@ -1311,7 +1326,7 @@ priv fn outline(id: str, segs: Vec<Segment>, mut cache: ViewCache, all: Vec<(u64
         scored.sort_by { x, y => if x.0 > y.0 { .Less } else if x.0 < y.0 { .Greater } else if x.1 < y.1 { .Less } else if x.1 > y.1 { .Greater } else { .Equal } }
         let top_idx: Vec<u64> = [scored[k].1 for k in 0..std.num.min(4u64, scored.len())]
         top_idx.sort()
-        let need_lead = rows.len() > 8 || (for idx in top_idx { if !rows.contains(idx) || all[idx].2.len > ENTRY_MAX { break true } } else { false })
+        let need_lead = rows.len() > 8 || (for idx in top_idx { if (!only_mine && !rows.contains(idx)) || all[idx].2.len > ENTRY_MAX { break true } } else { false })
         if need_lead && top_idx.len() > 0 {
             let before = out.len()
             out.push_str("Matching turns:\n")
@@ -1322,7 +1337,7 @@ priv fn outline(id: str, segs: Vec<Segment>, mut cache: ViewCache, all: Vec<(u64
                 cache.unpack(segs, n, i, mut u)?
                 out.push_str("${d.line} ${role_name(d.role)}: ${passage(u.text(i), q, 420)}${if d.role == 'a' { "\n\n" } else { "\n" }}")
                 shown_docs.push(idx)
-                if d.role == 'm' && out.len() - before < 2_600 {
+                if !only_mine && d.role == 'm' && out.len() - before < 2_600 {
                     for j in (idx + 1)..std.num.min(all.len(), idx + 15) {
                         let (an, ai, ad) = all[j]
                         if ad.began != d.began || is_request(ad.role) { break }
@@ -1649,7 +1664,7 @@ pub struct Stats {}
 const FIND_VALUE_FLAGS: [str; 7] = ["--days", "--since", "--until", "--project", "--account", "--session", "--limit"]
 const FIND_BOOL_FLAGS: [str; 4] = ["--mine", "--commands", "--own", "--json"]
 const SHOW_VALUE_FLAGS: [str; 1] = ["--around"]
-const SHOW_BOOL_FLAGS: [str; 0] = []
+const SHOW_BOOL_FLAGS: [str; 1] = ["--mine"]
 
 priv fn flag_name(arg: str) -> str {
     let end = arg.find("=") ?? arg.len()
