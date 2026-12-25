@@ -1,0 +1,54 @@
+namespace marrow
+
+priv fn packing(id: str, second: bool, same: bool) -> str {
+    let head = "Label each juniper box, juniper jar, juniper crate and juniper tin for inspection."
+    let request = "Verify the juniper delivery for the workshop before opening the loading gate."
+    let other = "Verify the delivery for the warehouse at the other end of the village."
+    let report = "I accepted the juniper delivery, checked the seal and signed both copies of the receipt."
+    let text = said(head, session: id.clone())
+    text.push(said(request, session: id.clone()))
+    if !second {
+        text.push(said("Nothing arrived at the workshop today.", Who { role: "assistant", session: id.clone() }))
+        text.push(said(if same { request } else { other }, session: id.clone()))
+    }
+    text.push(said(report, Who { role: "assistant", session: id.clone() }))
+    text
+}
+
+test "a request in one turn and a reply in another cannot hide a new pairing" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("main0001"), packing("main0001", false, false))?
+        put(h.file("fork0002"), packing("fork0002", true, false))?
+        let hits = h.hits(["juniper"])?
+        assert hits.len() == 2 && hits[0].session == "main0001" && hits[1].session == "fork0002"
+        assert hits[0].also.len() == 0 && hits[1].passages.len() == 2
+        assert hits[1].passages[0].text.contains("workshop") && hits[1].passages[1].text.contains("signed")
+        assert h.run(["juniper"])?.contains("fork0002")
+        assert h.run(["show", "fork0002", "3"])?.contains("signed")
+    }? }
+}
+
+test "a second identical request can own an exact copy of a reply" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("main0001"), packing("main0001", false, true))?
+        put(h.file("fork0002"), packing("fork0002", true, true))?
+        let hits = h.hits(["juniper"])?
+        assert hits.len() == 1 && hits[0].session == "main0001" && hits[0].also == ["fork0002"]
+    }? }
+}
+
+test "the prompt and reply of a matching exchange can straddle two appends" {
+    provide { Real } { at_home { mut h =>
+        let whole = packing("main0001", false, true)
+        let prefix = std.bytes.Bytes.new()
+        let lines = whole.trim().split("\n")
+        assert lines.len() == 5
+        for i in 0..4u64 { prefix.push_str("${lines[i]}\n") }
+        put(h.file("main0001"), prefix.to_str()?)?
+        assert h.finds("juniper")?
+        add(h.file("main0001"), "${lines[4]}\n")?
+        put(h.file("fork0002"), packing("fork0002", true, true))?
+        let hits = h.hits(["juniper"])?
+        assert hits.len() == 1 && hits[0].session == "main0001" && hits[0].also == ["fork0002"]
+    }? }
+}

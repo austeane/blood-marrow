@@ -851,16 +851,25 @@ priv fn CopyMap.check(mut s: CopyMap, segs: Vec<Segment>, mut cache: ViewCache, 
     }
 }
 
+/// A paired match must have the same request and reply in one stretch.
+@derive(Copy)
+enum CopyPart { Single, First, Second }
+
 /// Whether segment `n` holds a doc of `file` whose exact text matches `(len, role, hash)`.
-priv fn seg_has_hash(segs: Vec<Segment>, mut cache: ViewCache, n: u64, file: u64, len: u64, role: u8, hash: u64, mut u: Unpacked) -> bool needs { std.sys.Fs } {
+priv fn seg_has_hash(segs: Vec<Segment>, mut cache: ViewCache, n: u64, file: u64, len: u64, role: u8, hash: u64, part: CopyPart, mut starts: Set<u64>, mut u: Unpacked) -> bool needs { std.sys.Fs } {
     let runs: Vec<(u64, u64)> = try { cache.runs_of(segs, n, file)? } catch { Damaged {} => [] }
     for (from, end) in runs {
         for i in from..end {
             let ok_doc = try {
                 let d = cache.doc(segs, n, i)?
-                if d.len == len && d.role == role {
+                if d.len == len && d.role == role && (!(part is .Second) || starts.contains(d.began)) {
                     cache.unpack(segs, n, i, mut u)?
-                    std.hash.wyhash(u.text(i), 0) == hash
+                    let same = std.hash.wyhash(u.text(i), 0) == hash
+                    if same && part is .First {
+                        // The same request can have more than one answer.
+                        starts.insert(d.began)
+                        false
+                    } else { same }
                 } else { false }
             } catch { Damaged {} => false }
             if ok_doc { return true }
@@ -883,20 +892,23 @@ priv fn file_segs(segment_files: Vec<Vec<u32>>, file: u64, mut segs_of: Map<u64,
 
 /// Whether source `file` contains any text matching pick `p`, checking `hint_seg` first before
 /// scanning (and caching) which segments hold `file`.
-priv fn has_pick_text(segs: Vec<Segment>, segment_files: Vec<Vec<u32>>, mut cache: ViewCache, file: u64, hint_seg: u64, mut segs_of: Map<u64, Vec<u64>>, p: Pick, mut u: Unpacked) -> bool needs { std.sys.Fs } {
+priv fn has_pick_text(segs: Vec<Segment>, segment_files: Vec<Vec<u32>>, mut cache: ViewCache, file: u64, hint_seg: u64, mut segs_of: Map<u64, Vec<u64>>, p: Pick, part: CopyPart, mut starts: Set<u64>, mut u: Unpacked) -> bool needs { std.sys.Fs } {
     if p.len.to_u64() < COPY_MIN || !cached_text(segs, mut cache, p.seg.to_u64(), p.doc.to_u64(), mut u) { return false }
     let hash = std.hash.wyhash(u.text(p.doc.to_u64()), 0)
-    if seg_has_hash(segs, mut cache, hint_seg, file, p.len.to_u64(), p.role, hash, mut u) { return true }
+    if seg_has_hash(segs, mut cache, hint_seg, file, p.len.to_u64(), p.role, hash, part, mut starts, mut u) { return true }
     for n in file_segs(segment_files, file, mut segs_of) {
-        if n != hint_seg && seg_has_hash(segs, mut cache, n, file, p.len.to_u64(), p.role, hash, mut u) { return true }
+        if n != hint_seg && seg_has_hash(segs, mut cache, n, file, p.len.to_u64(), p.role, hash, part, mut starts, mut u) { return true }
     }
-    false
+    part is .First && starts.len() > 0
 }
 
 /// Whether source `owner_file` already holds the exact matched text of stretch `g`.
 priv fn stretch_in_session(segs: Vec<Segment>, segment_files: Vec<Vec<u32>>, mut cache: ViewCache, all: Tally, g: u64, owner_file: u64, owner_seg: u64, mut segs_of: Map<u64, Vec<u64>>, only_first: bool, mut u: Unpacked) -> bool needs { std.sys.Fs } {
-    if !has_pick_text(segs, segment_files, mut cache, owner_file, owner_seg, mut segs_of, all.picks[g * PICKS], mut u) { return false }
-    if pair_pick(all, g, only_first) is .Some(p1) { return has_pick_text(segs, segment_files, mut cache, owner_file, owner_seg, mut segs_of, p1, mut u) }
+    let starts: Set<u64> = Set.new()
+    let pair = pair_pick(all, g, only_first)
+    let part: CopyPart = if pair.is_some() { .First } else { .Single }
+    if !has_pick_text(segs, segment_files, mut cache, owner_file, owner_seg, mut segs_of, all.picks[g * PICKS], part, mut starts, mut u) { return false }
+    if pair is .Some(p1) { return has_pick_text(segs, segment_files, mut cache, owner_file, owner_seg, mut segs_of, p1, .Second, mut starts, mut u) }
     true
 }
 
