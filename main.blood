@@ -271,8 +271,11 @@ priv fn update(home: str, effort: Effort, copies: Copies) -> Option<(Added, Cata
         if !(effort is .Fresh) { fail Refused { why: another(home, f) } }
         set_aside(home, f.aside)?
         flush_move(home, f.aside)?
-        let left = if f.gone == 0 { "All its transcripts still exist, so you can delete it" } else { "It alone has the text of ${f.gone} transcripts that are gone. Search it with the version that made it and MARROW_HOME=${f.aside}" }
-        warn("the index of the other version is now in ${f.aside}. $left")
+        if f.unknown { warn("the unrecognized catalog and its files are now in ${f.aside}. Check them separately") }
+        else {
+            let left = if f.gone == 0 { "All its transcripts still exist, so you can delete it" } else { "It alone has the text of ${f.gone} transcripts that are gone. Search it with the version that made it and MARROW_HOME=${f.aside}" }
+            warn("the index of the other version is now in ${f.aside}. $left")
+        }
     } else if !std.sys.Fs.exists("$home/catalog")? {
         // A stopped --fresh can have moved the catalog without flushing its new folder.
         for e in std.sys.Fs.list(home)? {
@@ -341,6 +344,7 @@ priv fn upgrade(home: str)
 
 /// What to do about an index of another version.
 priv fn another(home: str, f: Foreign) -> str {
+    if f.unknown { return "marrow doesn't recognize the catalog in $home. Check the files before using `marrow index --fresh` to set them aside in ${f.aside}" }
     let gone = if f.gone == 0 { "All its transcripts still exist, so nothing is lost" } else { "${f.gone} of its transcripts are gone: their text stays in the old index, which only the version that made it can search" }
     "the index in $home was made by ${if f.newer { "a newer version of marrow. Update this one, or run" } else { "another version of marrow. Run" }} `marrow index --fresh`: it puts that index into ${f.aside} and makes a new one from the transcripts. $gone"
 }

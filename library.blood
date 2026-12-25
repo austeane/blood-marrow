@@ -225,7 +225,7 @@ priv fn format_in(text: str) -> u64 {
 
 /// An index that another version made: whether that version is newer, where the index goes when it is
 /// set aside, and how many of its transcripts are gone, so that nothing else holds their text.
-pub struct Foreign { newer: bool, aside: str, gone: u64 }
+pub struct Foreign { newer: bool, unknown: bool, aside: str, gone: u64 }
 
 /// Looks at the index of another version in `dir`.
 pub fn foreign_index(home: str, dir: str) -> Foreign needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
@@ -247,7 +247,7 @@ pub fn foreign_index(home: str, dir: str) -> Foreign needs { std.sys.Fs } fails 
         aside = "$home/old-$format-$n"
         n += 1
     }
-    Foreign { newer: format > format_in(FORMAT), aside, gone }
+    Foreign { newer: format > format_in(FORMAT), unknown: format == 0, aside, gone }
 }
 
 /// Moves the index of another version to `to`, with the settings, so that the version that made it can
