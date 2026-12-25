@@ -268,8 +268,16 @@ priv fn update(home: str, effort: Effort, copies: Copies) -> Option<(Added, Cata
         let f = foreign_index(home, home)?
         if !(effort is .Fresh) { fail Refused { why: another(home, f) } }
         set_aside(home, f.aside)?
+        flush_move(home, f.aside)?
         let left = if f.gone == 0 { "All its transcripts still exist, so you can delete it" } else { "It alone has the text of ${f.gone} transcripts that are gone. Search it with the version that made it and MARROW_HOME=${f.aside}" }
         warn("the index of the other version is now in ${f.aside}. $left")
+    } else if !std.sys.Fs.exists("$home/catalog")? {
+        // A stopped --fresh can have moved the catalog without flushing its new folder.
+        for e in std.sys.Fs.list(home)? {
+            if e.kind is .Dir && e.name.starts_with("old-") && std.sys.Fs.exists("$home/${e.name}/catalog")? {
+                flush_move(home, "$home/${e.name}")?
+            }
+        }
     }
     upgrade(home)?
     let r = refresh(home, load_roots(home)?, names_given(home)?, seconds_now(), effort, copies)?
@@ -300,11 +308,7 @@ priv fn upgrade(home: str)
     if from.len() == 0 { return }
     // The new index can reuse the same names. Keep every older index in its new place first,
     // even if a previous run moved it but could not flush it.
-    for dir in from {
-        if std.sys.Fs.exists("$dir/$SEGMENTS")? { flush_names("$dir/$SEGMENTS")? }
-        flush_names(dir)?
-    }
-    flush_names(home)?
+    for dir in from { flush_move(home, dir)? }
     warn("this version stores its index in a new way, so it reads all transcripts once more")
     let (_, c) = refresh(home, roots, named, seconds_now(), .Quick, Copies {})?
     for k in 0..from.len() {

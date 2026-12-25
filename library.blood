@@ -264,6 +264,13 @@ pub fn set_aside(home: str, to: str) needs { std.sys.Fs } fails { std.sys.IoErro
     if std.sys.Fs.exists("$home/catalog")? { std.sys.Fs.rename("$home/catalog", "$to/catalog")? }
 }
 
+/// Keep an index where it was set aside, even if a later run reuses the original names.
+pub fn flush_move(home: str, dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists("$dir/$SEGMENTS")? { flush_names("$dir/$SEGMENTS")? }
+    flush_names(dir)?
+    flush_names(home)?
+}
+
 /// Moves a folder of files. Each file goes by itself when a stopped run has moved some already, and on
 /// Windows when a search has one open, because the folder can't be moved then. The empty folder stays for
 /// the new index.
