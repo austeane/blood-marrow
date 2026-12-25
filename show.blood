@@ -201,6 +201,18 @@ pub fn sessions(c: Catalog) -> Vec<Vec<u64>> {
     out
 }
 
+/// Sessions that need their account in a printed address. A later read
+/// need not have the account or date filter used to find these sessions.
+fn shared_ids(c: Catalog, groups: Vec<Vec<u64>>) -> Set<str> {
+    let seen: Set<str> = Set.new()
+    let shared: Set<str> = Set.new()
+    for g in groups {
+        let id = c.sources[g[0]].session.clone()
+        if id.len() > 0 && !seen.insert(id.clone()) { shared.insert(id) }
+    }
+    shared
+}
+
 /// Whether `part` begins or ends `id`.
 pub fn fits(id: str, part: str) -> bool { part.len() > 0 && (id.starts_with(part) || id.ends_with(part)) }
 

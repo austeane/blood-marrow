@@ -1515,8 +1515,7 @@ priv fn list(home: str, c: Catalog, l: Listing) needs { Machine } fails { std.sy
     let rows: Vec<(u32, Vec<u64>)> = []
     let latest: u32 = 0
     let all = sessions(c)
-    let times: Map<str, u64> = Map.new()
-    for g in all { times.insert(c.sources[g[0]].session.clone(), (times.lookup(c.sources[g[0]].session) ?? 0) + 1) }
+    let shared = shared_ids(c, all)
     for g in all {
         let s = c.sources[lead(c, g)].clone()
         if s.auto || s.asks == 0 { continue }
@@ -1532,7 +1531,7 @@ priv fn list(home: str, c: Catalog, l: Listing) needs { Machine } fails { std.sy
     for k in 0..rows.len() {
         if k == l.limit { break }
         let id = c.sources[rows[k].1[0]].session.clone()
-        heading(c, rows[k].1, id.len() > 0 && (times.lookup(id) ?? 0) > 1, mut out)
+        heading(c, rows[k].1, shared.contains(id), mut out)
     }
     if rows.len() > l.limit { out.push_str("and ${rows.len() - l.limit} more; --limit ${rows.len()} shows all\n") }
     if rows.len() == 0 {

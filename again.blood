@@ -229,24 +229,24 @@ priv fn examples(all: Vec<Asked>, x: Lexicon, g: Group, most: u64) -> Vec<u64> {
     out
 }
 
-priv fn put_topic(c: Catalog, all: Vec<Asked>, x: Lexicon, g: Group, most: u64, mut out: std.bytes.Bytes) needs { std.sys.Clock } {
+priv fn put_topic(c: Catalog, shared: Set<str>, all: Vec<Asked>, x: Lexicon, g: Group, most: u64, mut out: std.bytes.Bytes) needs { std.sys.Clock } {
     let names: Vec<str> = [x.names[g.words[k]].clone() for k in 0..std.num.min(g.words.len(), 8u64)]
     let (first, last) = (when_day(all[g.asked[0]].at), when_day(all[g.asked[g.asked.len() - 1]].at))
     out.push_str("${std.text.join(names, ", ")}: ${g.sessions} ${if g.sessions == 1 { "session" } else { "sessions" }} on ${g.days} ${if g.days == 1 { "day" } else { "days" }}, ${if first == last { first.clone() } else { "$first to $last" }}\n")
     for i in examples(all, x, g, most) {
         let a = all[i].clone()
-        out.push_str("  ${id_of(c.sources[a.file], false)} ${a.line} (${when_day(a.at)}) ")
+        out.push_str("  ${id_of(c.sources[a.file], shared.contains(c.sources[a.file].session))} ${a.line} (${when_day(a.at)}) ")
         put_flat(std.bytes.of_str(a.text), EXAMPLE, mut out)
         out.push_byte('\n')
     }
 }
 
-priv fn as_topic(c: Catalog, all: Vec<Asked>, x: Lexicon, g: Group) -> Topic {
+priv fn as_topic(c: Catalog, shared: Set<str>, all: Vec<Asked>, x: Lexicon, g: Group) -> Topic {
     let searches: Vec<LookUp> = []
     for i in g.asked {
         let a = all[i].clone()
         let s = c.sources[a.file].clone()
-        searches.push(LookUp { id: id_of(s, false), session: s.session.clone(), project: project_of(s.cwd), line: a.line, at: a.at, text: a.text })
+        searches.push(LookUp { id: id_of(s, shared.contains(s.session)), session: s.session.clone(), project: project_of(s.cwd), line: a.line, at: a.at, text: a.text })
     }
     Topic {
         words: [x.names[w].clone() for w in g.words], sessions: g.sessions, days: g.days,
@@ -265,7 +265,9 @@ fn again(home: str, move have: Option<Catalog>, a: Again)
     let c = open_index(home, move have, mut segs)?
     if c.sources.len() == 0 { fail no_transcripts(home)? }
     if a.account is .Some(name) { check_account(c, name)? }
-    for g in sessions(c) { tell_apart(mut c, g) }
+    let groups = sessions(c)
+    let shared = shared_ids(c, groups)
+    for g in groups { tell_apart(mut c, g) }
     let all = asked_before(c, segs, q)?
     let x = Lexicon.of(mut all, segs)?
     let found: Vec<Group> = []
@@ -277,13 +279,13 @@ fn again(home: str, move have: Option<Catalog>, a: Again)
         for g in topics(all, x) { if found.len() < a.limit { found.push(g.clone()) } }
     }
     if a.json {
-        say("${std.json.encode([as_topic(c, all, x, g) for g in found])}\n")?
+        say("${std.json.encode([as_topic(c, shared, all, x, g) for g in found])}\n")?
         return
     }
     let out = std.bytes.Bytes.new()
     let most = if a.words.len() > 0 { a.limit } else { EXAMPLES }
     for g in found {
-        put_topic(c, all, x, g, most, mut out)
+        put_topic(c, shared, all, x, g, most, mut out)
         if a.words.len() > 0 && g.sessions > most { out.push_str("  and ${g.sessions - most} more; --limit N shows more\n") }
     }
     if found.len() == 0 {

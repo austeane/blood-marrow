@@ -1,0 +1,52 @@
+namespace marrow
+
+priv fn Home.twin_searches(h: Home) needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } {
+    let other = "${h.path}/other/-tmp-demo"
+    std.sys.Fs.make_dir_all(other)?
+    h.roots([("home", "claude", std.path.parent(h.src)?), ("work", "claude", std.path.parent(other)?)])?
+    put(h.file("sharedid"), asking(Asking { session: "sharedid", first: "make a garden plan" }, ["marrow cedar garden trellis"]))?
+    put("$other/sharedid.jsonl", asking(Asking { session: "sharedid", first: "revise the budget", day: "03" }, ["marrow cedar lumber estimate"]))?
+    put(h.file("oak"), asking(Asking { session: "ordinary", day: "05" }, ["marrow cedar campsite notes"]))?
+}
+
+test "each example of a repeated search opens the right account" {
+    provide { Real } { at_home { mut h =>
+        h.twin_searches()?
+        let text = h.run(["again", "cedar"])?
+        assert text.contains("3 sessions on 3 days")
+        assert text.contains("home/sharedid 2") && text.contains("work/sharedid 2")
+        assert text.contains("  ordinary 2") && !text.contains("home/ordinary")
+        assert h.refused(["show", "sharedid", "2"])?.contains("work/sharedid")
+        assert h.run(["show", "home/sharedid", "2"])?.contains("cedar garden trellis")
+        assert h.run(["show", "work/sharedid", "2"])?.contains("cedar lumber estimate")
+    }? }
+}
+
+test "an account filter keeps a repeated search address usable outside the filter" {
+    provide { Real } { at_home { mut h =>
+        h.twin_searches()?
+        let text = h.run(["again", "cedar", "--account", "work"])?
+        assert text.contains("work/sharedid 2") && !text.contains("home/") && !text.contains("garden")
+        let data = std.json.decode<Vec<Topic>>(h.run(["again", "cedar", "--account", "home", "--json"])?)?
+        assert data.len() == 1 && data[0].sessions == 2
+        assert data[0].searches[0].id == "home/sharedid" && data[0].searches[1].id == "ordinary"
+        for search in data[0].searches {
+            assert h.run(["show", search.id.clone(), "${search.line}"])?.contains("looked up: ${search.text}")
+        }
+    }? }
+}
+
+test "repeated searches distinguish continued files inside twin sessions" {
+    provide { Real } { at_home { mut h =>
+        h.twin_searches()?
+        let other = "${h.path}/other/-tmp-demo"
+        put(h.file("partabcd"), asking(Asking { session: "sharedid", first: "choose the plants", day: "06" }, ["marrow cedar maple orchard"]))?
+        put("$other/partabcd.jsonl", asking(Asking { session: "sharedid", first: "approve the quote", day: "07" }, ["marrow cedar gutter invoice"]))?
+        let data = std.json.decode<Vec<Topic>>(h.run(["again", "cedar", "--json"])?)?
+        assert data[0].sessions == 3 && data[0].searches.len() == 5
+        assert data[0].searches[3].id == "home/partabcd" && data[0].searches[4].id == "work/partabcd"
+        for search in data[0].searches {
+            assert h.run(["show", search.id.clone(), "${search.line}"])?.contains("looked up: ${search.text}")
+        }
+    }? }
+}
