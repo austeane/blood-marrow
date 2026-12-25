@@ -69,10 +69,10 @@ test "a power cut during the upgrade from format 6 loses neither transcript" {
     }
 }
 
-/// Refuse the flush of either directory making up the new index.
-layer NoFlush(at: str): std.sys.Fs needs { std.sys.Fs } {
+/// Refuse the flush of a directory, optionally only once the file `after` exists.
+layer NoFlush(at: str, after: str): std.sys.Fs needs { std.sys.Fs } {
     fn sync_dir_os(dir: std.path.OsPath) fails { std.sys.IoError } {
-        if dir.to_str_lossy() == at { fail std.sys.io_of(std.os.EIO, at) }
+        if dir.to_str_lossy() == at && (after.len() == 0 || std.sys.Fs.exists(after)?) { fail std.sys.io_of(std.os.EIO, at) }
         std.sys.Fs.sync_dir_os(dir)?
     }
     ..
@@ -86,7 +86,8 @@ test "an upgrade keeps the older copy until a retry can flush the new one" {
                 let h = sim_home()
                 h.waiting_upgrade()?
                 strict_disk()
-                let first = provide { NoFlush(path.clone()) } { h.ran(["gonerword2"])? }
+                let first = provide { NoFlush(path.clone(), "${h.path}/catalog") } { h.ran(["gonerword2"])? }
+                assert first.err.contains("kept 6 texts")
                 std.test.assert_msg(first.err.contains("cannot write") && !first.err.contains("damaged"), "missed the failed flush of $path: ${first.err}")
                 assert std.sys.Fs.exists("${h.path}/upgrading-1/catalog")?
                 let again = h.ran(["gonerword2"])?

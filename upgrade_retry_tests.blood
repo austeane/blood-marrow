@@ -1,0 +1,35 @@
+namespace marrow
+
+test "a power cut while the older index cannot be read keeps its texts" {
+    if std.os.windows() { return }
+    provide { std.os.Libc, Bulk } {
+        let (catalog, part) = provide { std.sys.Host } {
+            (std.sys.Fs.read("tests/format-6/catalog")?, std.sys.Fs.read("tests/format-6/segments/0w0-0")?)
+        }
+        for path in ["", "/m/home/upgrading-1/segments", "/m/home/upgrading-1", "/m/home"] {
+            for seed in 1..40u64 {
+                provide { Simulated, std.sim.SimDisk, std.sys.SimFs } {
+                    let h = sim_home()
+                    h.older(catalog, part)?
+                    // The new index gets its own segment with the same name as the old one.
+                    std.sys.Fs.write(h.file("live"), std.bytes.of_str(said("the heron came", session: "live0008")))?
+                    settle("/m")?
+                    strict_disk()
+                    if path.len() > 0 {
+                        let stopped = provide { NoFlush(path.clone(), "") } { h.ran(["index"])? }
+                        std.test.assert_msg(stopped.code != 0 && !stopped.err.contains("damaged"), "missed the failed flush of $path: ${stopped.err}")
+                    }
+                    let first = provide { Shut("/upgrading-1/segments/") } { h.ran(["heron"])? }
+                    std.test.assert_msg(first.out.contains("heron came") && first.err.contains("the next run tries again"), "expected a retry: ${first.out}${first.err}")
+                    assert std.sys.Fs.exists("${h.path}/segments/0w0-0")? && std.sys.Fs.exists("${h.path}/upgrading-1/segments/0w0-0")?
+                    std.sim.Disk.crash(seed)
+                    let _ = h.ran(["index"])?
+                    for phrase in ["marmot sleeps", "badger digs", "heron came"] {
+                        let after = h.ran([phrase.clone()])?
+                        std.test.assert_msg(after.code == 0 && after.out.contains(phrase), "path $path, seed $seed: lost $phrase: ${after.out}${after.err}")
+                    }
+                }
+            }
+        }
+    }
+}

@@ -298,6 +298,13 @@ priv fn upgrade(home: str)
         set_aside(home, from[from.len() - 1])?
     }
     if from.len() == 0 { return }
+    // The new index can reuse the same names. Keep every older index in its new place first,
+    // even if a previous run moved it but could not flush it.
+    for dir in from {
+        if std.sys.Fs.exists("$dir/$SEGMENTS")? { flush_names("$dir/$SEGMENTS")? }
+        flush_names(dir)?
+    }
+    flush_names(home)?
     warn("this version stores its index in a new way, so it reads all transcripts once more")
     let (_, c) = refresh(home, roots, named, seconds_now(), .Quick, Copies {})?
     for k in 0..from.len() {
