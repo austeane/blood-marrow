@@ -23,7 +23,7 @@ pub fn marrow_home() -> str needs { std.sys.Env } {
     if given.len() > 0 { given } else { "${home_dir()}/.marrow" }
 }
 
-pub const VERSION: str = "0.1.1"
+pub const VERSION: str = "0.1.2"
 
 /// Makes the folder of the index, which only its owner may look into: it holds all they said. On Windows
 /// it gets the rights of the folder it is in, and a person's own folder is closed to others there.
