@@ -1,0 +1,71 @@
+namespace marrow
+
+test "an old folder with a different name stays independent of a removal" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("6a6a6a6a-1"), said("the walrus watches", session: "6a6a6a6a-1"))?
+        let _ = h.run(["index"])?
+        let dir = "${h.path}/old-notes"
+        put_format(6, dir)?
+        let saved = std.sys.Fs.read("$dir/catalog")?
+        let bytes = std.sys.Fs.read("$dir/segments/0w0-0")?
+        let copy = "${h.path}/old-6-2"
+        put_format(6, copy)?
+        let _ = h.run(["forget", "6a6a6a6a", "--yes"])?
+        assert std.sys.Fs.read("$dir/catalog")? == saved && std.sys.Fs.read("$dir/segments/0w0-0")? == bytes
+        assert !std.sys.Fs.exists("$dir/lock")? && !std.sys.Fs.exists("$copy/segments/0w0-0")?
+        assert !h.finds("walrus")?
+    }? }
+}
+
+test "an unrelated inventory with the same version number stays untouched" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("aaaa0001"), said("the copper jug", session: "aaaa0001"))?
+        let _ = h.run(["index"])?
+        let dir = "${h.path}/old-6"
+        std.sys.Fs.make_dir_all("$dir/segments")?
+        put("$dir/catalog", "inventory 6\n")?
+        put("$dir/segments/1f-1", "the first shelf")?
+        put("$dir/folders", "the lower drawer")?
+        let _ = h.run(["forget", "aaaa0001", "--yes"])?
+        assert std.sys.Fs.read_text("$dir/catalog")? == "inventory 6\n"
+        assert std.sys.Fs.read_text("$dir/segments/1f-1")? == "the first shelf"
+        assert std.sys.Fs.read_text("$dir/folders")? == "the lower drawer" && !std.sys.Fs.exists("$dir/lock")?
+        assert !h.finds("copper")?
+    }? }
+}
+
+test "an older index can point at segments that do not belong to this home" {
+    if std.os.windows() { return }
+    provide { Real } { at_home { mut h =>
+        put(h.file("6a6a6a6a-1"), said("the walrus watches", session: "6a6a6a6a-1"))?
+        let _ = h.run(["index"])?
+        let dir = "${h.path}/old-6"
+        put_format(6, dir)?
+        let dest = "${h.path}/other"
+        std.sys.Fs.rename("$dir/segments", dest)?
+        link(dest, "$dir/segments")?
+        let saved = std.sys.Fs.read("$dir/catalog")?
+        let bytes = std.sys.Fs.read("$dest/0w0-0")?
+        let done = h.run(["forget", "6a6a6a6a", "--yes"])?
+        assert std.sys.Fs.read("$dir/catalog")? == saved && std.sys.Fs.read("$dest/0w0-0")? == bytes
+        assert done.contains("old-6 can still hold the text") && !h.finds("walrus")?
+    }? }
+}
+
+test "a catalog linked from an older index stays in place during removal" {
+    if std.os.windows() { return }
+    provide { Real } { at_home { mut h =>
+        put(h.file("6a6a6a6a-1"), said("the walrus watches", session: "6a6a6a6a-1"))?
+        let _ = h.run(["index"])?
+        let dir = "${h.path}/old-6"
+        put_format(6, dir)?
+        let dest = "${h.path}/other"
+        std.sys.Fs.rename("$dir/catalog", dest)?
+        link(dest, "$dir/catalog")?
+        let saved = std.sys.Fs.read(dest)?
+        let part = std.sys.Fs.read("$dir/segments/0w0-0")?
+        let done = h.run(["forget", "6a6a6a6a", "--yes"])?
+        assert std.sys.Fs.lstat("$dir/catalog")?.kind is .Symlink && std.sys.Fs.read(dest)? == saved
+        assert std.sys.Fs.read("$dir/segments/0w0-0")? == part && done.contains("old-6 can still hold the text")
+    }? }
+}

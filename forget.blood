@@ -109,6 +109,14 @@ pub fn write_forgotten(home: str, ids: Vec<str>) needs { std.sys.Fs } fails { st
 
 pub fn is_forgetting(home: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.exists("$home/$FORGETTING")? }
 
+/// The names used when setting an index aside or carrying it over.
+priv fn backup_name(name: str) -> bool {
+    let parts = name.split("-")
+    if parts.len() < 2 || !is_number(parts[1]) { return false }
+    if parts[0] == "upgrading" { return parts.len() == 2 }
+    parts[0] == "old" && (parts.len() == 2 || (parts.len() == 3 && is_number(parts[2])))
+}
+
 /// Takes what is forgotten out of every file in `home`. The caller has the lock.
 pub fn finish_forgetting(mut c: Catalog, home: str) -> Remains needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged } {
     let ids = forgotten_in(home)?
@@ -120,12 +128,17 @@ pub fn finish_forgetting(mut c: Catalog, home: str) -> Remains needs { std.sys.F
     for e in std.sys.Fs.list(home)? {
         // A run that was killed can leave a file half written.
         if is_unfinished(e.name) && !remove_ours("$home/${e.name}")? { r.stuck = true }
-        if !e.name.starts_with("old-") && !e.name.starts_with("upgrading-") { continue }
+        if !backup_name(e.name) { continue }
         let dir = "$home/${e.name}"
         if e.kind is .Symlink { r.folders.push(dir); continue }
         if !(e.kind is .Dir) { continue }
         if !std.sys.Fs.exists("$dir/catalog")? {
             if std.sys.Fs.exists("$dir/$SEGMENTS")? { r.folders.push(dir) }
+            continue
+        }
+        if std.sys.Fs.lstat("$dir/catalog")?.kind is .Symlink ||
+            (std.sys.Fs.exists("$dir/$SEGMENTS")? && std.sys.Fs.lstat("$dir/$SEGMENTS")?.kind is .Symlink) {
+            r.folders.push(dir)
             continue
         }
         if kind_at(dir)? is .Foreign {
