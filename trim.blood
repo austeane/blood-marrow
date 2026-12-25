@@ -45,8 +45,33 @@ pub fn is_injected(d: [u8]) -> bool { opens_with(d, INJECTED) }
 
 pub fn is_handed(d: [u8]) -> bool { opens_with(d, HANDED) }
 
+const SYS_OPEN: str = "<system_instruction>"
+const SYS_CLOSE: str = "</system_instruction>"
+
+/// Offset after leading block-form `<system_instruction>\n...\n</system_instruction>` harness wrappers
+/// when non-whitespace request text follows; 0 otherwise so typed text is never lost.
+pub fn system_instruction_end(d: [u8]) -> u64 {
+    let i: u64 = 0
+    while i < d.len() && (d[i] == ' ' || d[i] == '\n' || d[i] == '\t' || d[i] == '\r') { i += 1 }
+    let pos = i
+    loop {
+        while pos < d.len() && (d[pos] == ' ' || d[pos] == '\n' || d[pos] == '\t' || d[pos] == '\r') { pos += 1 }
+        if !starts_at(d, pos, SYS_OPEN) { break }
+        let after_open = pos + SYS_OPEN.len()
+        if after_open >= d.len() || (d[after_open] != '\n' && d[after_open] != '\r') { break }
+        let end = find_fold(d[after_open..d.len()], std.bytes.of_str(SYS_CLOSE))
+        if end == d.len() - after_open { break }
+        pos = after_open + end + SYS_CLOSE.len()
+    }
+    if pos == i { return 0 }
+    while pos < d.len() && (d[pos] == ' ' || d[pos] == '\n' || d[pos] == '\t' || d[pos] == '\r') { pos += 1 }
+    if pos < d.len() { pos } else { 0 }
+}
+
 /// Where the request itself begins in a message, after whatever an app put before it.
 pub fn request_at(d: [u8]) -> u64 {
+    let after_sys = system_instruction_end(d)
+    if after_sys > 0 { return after_sys }
     if !opens_with(d, WRAPPED) { return 0 }
     for mark in ["\n## my request for codex:", "\n## my request:"] {
         let at = find_fold(d, std.bytes.of_str(mark))

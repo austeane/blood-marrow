@@ -329,9 +329,13 @@ test "what an app puts before a request is left out" {
         add(h.file(), typed("# Context from my IDE setup:\n\n## Open tabs:\n- newt.ts\n\n## My request for Codex:\ncount the walrus\n"))?
         add(h.file(), typed("\n<in-app-browser-context source=\"x\">\nthe badger page\n</in-app-browser-context>\n\n## My request:\nnow the heron"))?
         add(h.file(), typed("# My plan\nask an otter\n## My request:\nis kept"))?
-        let out = h.run(["walrus", "heron", "otter", "--mine"])?
-        for mine in ["count the walrus", "now the heron", "ask an otter"] { assert out.contains(mine) }
-        assert !h.finds("newt")? && !h.finds("badger")?
+        add(h.file(), typed("<system_instruction>\nYou work in a workspace with a gecko.\n</system_instruction>\n\n<system_instruction>\nAttached plan.md\n</system_instruction>\n\nfix the marmot lock"))?
+        add(h.file(), typed("<system_instruction>inline iguanodon</system_instruction> why did that break"))?
+        add(h.file(), typed("<system_instruction>\nstandalone toucan note\n</system_instruction>"))?
+        let out = h.run(["walrus", "heron", "otter", "marmot", "--mine"])?
+        for mine in ["count the walrus", "now the heron", "ask an otter", "fix the marmot lock"] { assert out.contains(mine) }
+        assert !h.finds("newt")? && !h.finds("badger")? && !h.finds("gecko")?
+        assert h.finds("iguanodon")? && h.finds("toucan")?
     }? }
 }
 
