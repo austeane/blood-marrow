@@ -86,7 +86,12 @@ pub fn carry(mut c: Catalog, home: str, dir: str) -> Carried needs { std.sys.Fs,
         c.sources.push(kept)
         sum.sources += 1
     }
-    if sum.sources == 0 { return sum }
+    if sum.sources == 0 {
+        // An interrupted run can have recorded all the sources without copying
+        // a damaged segment. Check the old index before letting it go.
+        if drop_damaged(mut old, dir, true)? { sum.left = dir.clone() }
+        return sum
+    }
     let w = Writer.new()
     let tag = "${c.next}f"
     c.next += 1
