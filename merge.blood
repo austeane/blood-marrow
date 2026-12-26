@@ -161,6 +161,7 @@ pub fn merge_group(parts: Vec<Part>, dead: Vec<bool>, home: str, name: str, para
     let out_docs = std.bytes.Bytes.with_capacity(sum_docs)
     let out_runs = std.bytes.Bytes.new()
     let last_file: u64 = std.u64.MAX
+    let last_line: u64 = 0
     let out_count: u64 = 0
     let out_text: u64 = 0
     let base_doc: Vec<u64> = Vec.with_capacity<u64>(m_count)
@@ -188,13 +189,16 @@ pub fn merge_group(parts: Vec<Part>, dead: Vec<bool>, home: str, name: str, para
             let n_runs = (v.dict - v.runs) / 8
             for r in 0..n_runs {
                 let file = v.map.read_le(v.runs + r * 8, 4)
-                if file != last_file {
+                // A smaller segment can be folded after a larger, later append.
+                // Preserve earlier breaks and coalesce only in source order.
+                if r > 0 || file != last_file || v.doc(0).line < last_line {
                     let first = v.map.read_le(v.runs + r * 8 + 4, 4)
                     out_runs.push_u32_le(file.to_u32())
                     out_runs.push_u32_le((base + first).to_u32())
                     last_file = file
                 }
             }
+            if n_docs > 0 { last_line = v.doc(n_docs - 1).line }
             out_count += n_docs
         } else {
             rm = Vec.filled(n_docs, std.u32.MAX)
@@ -206,11 +210,12 @@ pub fn merge_group(parts: Vec<Part>, dead: Vec<bool>, home: str, name: str, para
                 rm[i] = nid.to_u32()
                 let row = v.docs + i * DOC_ROW
                 out_docs.push_bytes(dview[row..row + DOC_ROW])
-                if d.file != last_file {
+                if d.file != last_file || d.line < last_line {
                     out_runs.push_u32_le(d.file.to_u32())
                     out_runs.push_u32_le(nid.to_u32())
                     last_file = d.file
                 }
+                last_line = d.line
                 out_count += 1
             }
         }

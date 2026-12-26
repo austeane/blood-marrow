@@ -1304,6 +1304,19 @@ priv fn reorder(c: Catalog, segs: Vec<Segment>, all: Tally, q: Query, terms: Ter
         let .Some(rows) = done[k].clone() else { fail Damaged {} }
         for (idx, t) in rows { telling[idx] = t }
     }
+    // Local neighbors suffice when one run holds every message from this file.
+    let parts: Map<u64, Vec<RunSpan>> = Map.new()
+    for k in 0..best.len() {
+        let (r, pick) = best[k]
+        let file = all.keys[ranked[r].1] >> 32
+        if telling[k].run == c.sources[file].said { continue }
+        let runs = run_spans(segs, mut cache, terms.segment_files, file, mut parts)?
+        let possible = for r in runs {
+            if r.seg == pick.seg.to_u64() && r.from <= pick.doc.to_u64() && pick.doc.to_u64() < r.end { continue }
+            if r.first <= telling[k].hi && r.last >= telling[k].lo { break true }
+        } else { false }
+        if possible { telling[k].before = split_context(segs, mut cache, runs, pick, which, mut u)? }
+    }
     let share: Vec<f64> = Vec.filled(look, 0.0)
     let best_near: Vec<u64> = Vec.filled(look, 0u64)
     let best_before: Vec<u64> = Vec.filled(look, 0u64)
@@ -1352,7 +1365,7 @@ priv fn share_of_every(own: u64, head: u64, before: u64, rare: Vec<f64>, every: 
 /// What one text shows: the words of the query that stand closest together, how many names it holds
 /// whole, and the words the agent used just before the stretch began.
 @derive(Copy)
-struct Telling { near: u64, names: u64, before: u64 }
+struct Telling { near: u64, names: u64, before: u64, run: u64 = 0, lo: u64 = 0, hi: u64 = 0 }
 
 /// Several matches in a turn can use the same earlier reply in this segment.
 @derive(Copy)
@@ -1375,12 +1388,16 @@ priv fn told(s: Segment, v: View, p: Pick, q: Query, which: Map<u64, u64>, mut p
         }
     }
     let d = v.doc(doc)
+    let (from, end) = run_at(v, doc)
+    y.run = end - from
+    y.hi = d.line
     let i = doc
-    while i > 0 {
+    while i > from {
         i -= 1
         let e = v.doc(i)
         if e.file != d.file { break }
         if e.began == d.began || e.role != 'a' { continue }
+        y.lo = e.line
         if prior.doc == i { y.before = prior.words }
         else if text_at(s, v, seg, i, mut u) {
             y.before = held_in(u.text(i), which)
@@ -1389,10 +1406,13 @@ priv fn told(s: Segment, v: View, p: Pick, q: Query, which: Map<u64, u64>, mut p
         break
     }
     if d.role == 'm' {
-        let stop = std.num.min(v.count(), doc + 16)
+        y.hi = u64.MAX
+        let stop = std.num.min(end, doc + 16)
         for j in (doc + 1)..stop {
             let e = v.doc(j)
-            if e.file != d.file || e.began != d.began { break }
+            if e.file != d.file { break }
+            if e.began != d.began || e.role == 'a' || j == doc + 15 { y.hi = e.line }
+            if e.began != d.began { break }
             if e.role == 'a' {
                 if text_at(s, v, seg, j, mut u) { y.before |= held_in(u.text(j), which) }
                 break
@@ -1400,6 +1420,88 @@ priv fn told(s: Segment, v: View, p: Pick, q: Query, which: Map<u64, u64>, mut p
         }
     }
     y
+}
+
+/// Two runs of the same file can meet in reverse order after merging.
+priv fn run_at(v: View, i: u64) -> (u64, u64) {
+    let count = (v.dict - v.runs) / 8
+    let lo: u64 = 0
+    let hi = count
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if v.map.read_le(v.runs + mid * 8 + 4, 4) <= i { lo = mid + 1 } else { hi = mid }
+    }
+    if lo == 0 { return (i, i) }
+    let end = if lo == count { v.count() } else { v.map.read_le(v.runs + lo * 8 + 4, 4) }
+    (v.map.read_le(v.runs + lo * 8 - 4, 4), end)
+}
+
+@derive(Copy)
+struct RunSpan { seg: u64, from: u64, end: u64, first: u64, last: u64 }
+
+/// The part of the source occupied by each run, including gaps between appends.
+priv fn run_spans(segs: Vec<Segment>, mut cache: ViewCache, files: Vec<Vec<u32>>, file: u64, mut parts: Map<u64, Vec<RunSpan>>) -> Vec<RunSpan> needs { std.sys.Fs } fails { Damaged } {
+    if parts.lookup(file) is .Some(runs) { return runs }
+    let runs: Vec<RunSpan> = []
+    for s in 0..files.len() {
+        if (try files[s].binary_search(file.to_u32())) is .Ok(_) {
+            for (from, end) in cache.runs_of(segs, s, file)? {
+                runs.push(RunSpan { seg: s, from, end, first: cache.doc(segs, s, from)?.line, last: cache.doc(segs, s, end - 1)?.line })
+            }
+        }
+    }
+    parts.insert(file, runs.clone())
+    runs
+}
+
+@derive(Copy)
+struct Neighbor { seg: u64, doc: u64, line: u64 }
+
+/// An index update can separate a request and reply. Even after a merge, two
+/// adjacent records can have an intervening reply in another segment. Check
+/// the last earlier reply and the first fifteen following texts in line order.
+priv fn split_context(segs: Vec<Segment>, mut cache: ViewCache, runs: Vec<RunSpan>, p: Pick, which: Map<u64, u64>, mut u: Unpacked) -> u64 needs { std.sys.Fs } fails { Damaged } {
+    let (n, i) = (p.seg.to_u64(), p.doc.to_u64())
+    let d = cache.doc(segs, n, i)?
+    let prev: Option<Neighbor> = .None
+    let next: Vec<Neighbor> = []
+    for r in runs {
+        let (s, from, end) = (r.seg, r.from, r.end)
+        let here = s == n && from <= i && i < end
+        let at = if here { i } else { from }
+        let hi = if here { i } else { end }
+        while at < hi {
+            let mid = (at + hi) / 2
+            if cache.doc(segs, s, mid)?.line < d.line { at = mid + 1 } else { hi = mid }
+        }
+        let j = at
+        while j > from {
+            j -= 1
+            let a = cache.doc(segs, s, j)?
+            if prev is .Some(old) && old.line >= a.line { break }
+            if a.began == d.began || a.role != 'a' { continue }
+            prev = .Some(Neighbor { seg: s, doc: j, line: a.line })
+            break
+        }
+        if d.role != 'm' { continue }
+        let start = if here { i + 1 } else { at }
+        for k in start..std.num.min(start + 15, end) {
+            let a = cache.doc(segs, s, k)?
+            if a.began != d.began { break }
+            next.push(Neighbor { seg: s, doc: k, line: a.line })
+            if a.role == 'a' { break }
+        }
+    }
+    let bits: u64 = 0
+    if prev is .Some(a) && cached_text(segs, mut cache, a.seg, a.doc, mut u) { bits = held_in(u.text(a.doc), which) }
+    next.sort_by { a, b => if a.line < b.line { .Less } else if a.line > b.line { .Greater } else { .Equal } }
+    for k in 0..std.num.min(15u64, next.len()) {
+        let a = next[k]
+        if cache.doc(segs, a.seg, a.doc)?.role != 'a' { continue }
+        if cached_text(segs, mut cache, a.seg, a.doc, mut u) { bits |= held_in(u.text(a.doc), which) }
+        break
+    }
+    bits
 }
 
 priv fn text_at(s: Segment, v: View, n: u64, i: u64, mut u: Unpacked) -> bool needs { std.sys.Fs } {

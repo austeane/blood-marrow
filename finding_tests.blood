@@ -800,3 +800,141 @@ test "a current whole word in a different conversation still counts" {
         assert h.hits(["\"castle\"", "--session", "origin"])?.len() == 0
     }? }
 }
+
+test "the previous reply still supports the next request after indexing between turns" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), "${said("inspect the fixture")}${said("Use enamel", role: "assistant")}")?
+        let _ = h.run(["index"])?
+        put(h.file("other"), "${said("check the corner", session: "other")}${said("bronze rail", session: "other")}")?
+        let _ = h.run(["index"])?
+        add(h.file(), said("bronze rail today"))?
+        let words: Vec<str> = ["bronze rail", "enamel", "--mine"]
+        let split = h.hits(words)?
+        assert Catalog.load(h.path)?.parts.len() > 1
+        let _ = h.run(["index", "--fresh"])?
+        let whole = h.hits(words)?
+        assert whole.len() == 2 && whole[0].session == "a"
+        assert split[0].session == whole[0].session
+    }? }
+}
+
+test "a reply still supports its request after indexing between the messages" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), "${said("inspect the fixture")}${said("bronze rail today")}")?
+        let _ = h.run(["index"])?
+        put(h.file("other"), "${said("check the corner", session: "other")}${said("bronze rail", session: "other")}")?
+        let _ = h.run(["index"])?
+        add(h.file(), said("Use enamel", role: "assistant"))?
+        let words: Vec<str> = ["bronze rail", "enamel", "--mine"]
+        let split = h.hits(words)?
+        assert Catalog.load(h.path)?.parts.len() > 1
+        let _ = h.run(["index", "--fresh"])?
+        let whole = h.hits(words)?
+        assert whole.len() == 2 && whole[0].session == "a"
+        assert split[0].session == whole[0].session
+    }? }
+}
+
+test "combining segments keeps the reply even with another file between the runs" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), "${said("inspect the fixture")}${said("bronze rail today")}")?
+        let _ = h.run(["index"])?
+        put(h.file("other"), "${said("check the corner", session: "other")}${said("bronze rail", session: "other")}")?
+        let _ = h.run(["index"])?
+        add(h.file(), said("Use enamel", role: "assistant"))?
+        let _ = h.run(["index"])?
+        for n in 0..5 {
+            put(h.file("box$n"), said("spare parts $n", session: "box$n"))?
+            let _ = h.run(["index"])?
+        }
+        let _ = h.run(["index"])?
+        let words: Vec<str> = ["bronze rail", "enamel", "--mine"]
+        let combined = h.hits(words)?
+        assert Catalog.load(h.path)?.parts.len() == 1
+        let _ = h.run(["index", "--fresh"])?
+        let whole = h.hits(words)?
+        assert whole[0].session == "a" && combined[0].session == whole[0].session
+    }? }
+}
+
+test "a run break does not restart the fifteen-message lookahead or cross another turn" {
+    provide { Real } {
+        for steps in [14u64, 15u64, 16u64] { at_home { mut h =>
+            put(h.file(), "${said("inspect the fixture")}${said("bronze rail today")}")?
+            put(h.file("other"), "${said("check the corner", session: "other")}${said("bronze rail", session: "other")}")?
+            for n in 0..steps {
+                if n == 4 || n == 10 { let _ = h.run(["index"])? }
+                add(h.file(), called("L$n", "polish surface $n"))?
+            }
+            let _ = h.run(["index"])?
+            add(h.file(), said("Use enamel", role: "assistant"))?
+            let words: Vec<str> = ["bronze rail", "enamel", "--mine"]
+            let split = h.hits(words)?
+            let _ = h.run(["index", "--fresh"])?
+            let whole = h.hits(words)?
+            let expected = if steps == 14 { "a" } else { "other" }
+            assert whole[0].session == expected
+            assert split[0].session == expected
+        }? }
+        at_home { mut h =>
+            put(h.file(), "${said("inspect the fixture")}${said("bronze rail today")}")?
+            put(h.file("other"), "${said("check the corner", session: "other")}${said("bronze rail", session: "other")}")?
+            let _ = h.run(["index"])?
+            add(h.file(), "${said("inspect the shelf")}${said("Use enamel", role: "assistant")}")?
+            let words: Vec<str> = ["bronze rail", "enamel", "--mine"]
+            assert h.hits(words)?[0].session == "other"
+            let _ = h.run(["index", "--fresh"])?
+            assert h.hits(words)?[0].session == "other"
+        }?
+    }
+}
+
+test "folding two small appends around a large reply keeps the closest answer" {
+    provide { Real } {
+        for (direction, stale) in [(0u64, false), (1u64, false), (2u64, false), (0u64, true), (1u64, true), (2u64, true)] { at_home { mut h =>
+            let prior = direction == 1
+            let later_turn = direction == 2
+            let left = if prior {
+                "${said("inspect the fixture")}${said("Keep it polished", role: "assistant")}"
+            } else if later_turn {
+                "${said("bronze rail today")}${said("Keep it polished", role: "assistant")}"
+            } else { said("bronze rail today") }
+            let right = if prior { said("bronze rail today") } else if later_turn { said("order more bolts") }
+                else { said("Keep it polished", role: "assistant") }
+            put(h.file(), left)?
+            let _ = h.run(["index"])?
+            let middle = said("Use enamel ${repeat_str("long fixture notes ", 5000)}", role: "assistant")
+            add(h.file(), if later_turn { "${said("inspect a fixture")}$middle" } else { middle })?
+            let _ = h.run(["index"])?
+            add(h.file(), right)?
+            let _ = h.run(["index"])?
+            put(h.file("other"), "${said("check the corner", session: "other")}${said("bronze rail", session: "other")}")?
+            let _ = h.run(["index"])?
+            let words: Vec<str> = ["bronze rail", "enamel", "--mine"]
+            let separate = h.hits(words)?
+            for n in 0..5 {
+                put(h.file("box$n"), said(repeat_str("bolts and washers ", 1200), session: "box$n"))?
+                let _ = h.run(["index"])?
+            }
+            let joined = h.hits(words)?
+            assert Catalog.load(h.path)?.parts.len() == 2
+            if stale {
+                put(h.file("box0"), said("screws", session: "box0"))?
+                let _ = h.run(["index"])?
+                assert Catalog.load(h.path)?.parts.len() == 3
+            }
+            for n in 0..6 {
+                put(h.file("wide$n"), said(repeat_str("rollers and belts ", 5200), session: "wide$n"))?
+                let _ = h.run(["index"])?
+            }
+            let together = h.hits(words)?
+            assert Catalog.load(h.path)?.parts.len() == (if stale { 2 } else { 1 })
+            let _ = h.run(["index", "--fresh"])?
+            let whole = h.hits(words)?
+            assert whole[0].session == (if later_turn { "other" } else { "a" })
+            assert separate[0].session == whole[0].session
+            assert joined[0].session == whole[0].session
+            assert together[0].session == whole[0].session
+        }? }
+    }
+}
