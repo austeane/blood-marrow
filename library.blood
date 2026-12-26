@@ -1332,10 +1332,13 @@ pub fn original_line(path: str, want: u64, mut out: std.bytes.Bytes) -> bool
     loop {
         chunk.clear()
         let n = std.sys.Fs.read_at(fd, at, 1_048_576, mut chunk)?
-        if n == 0 { return line == want && out.len() > 0 }
         at += n
         open.clear()
-        if packed { try { dec.push(chunk, mut open)? } catch { _ => fail Damaged {} } } else { for b in chunk.view_of() { open.push(b) } }
+        if packed {
+            try { if n > 0 { dec.push(chunk, mut open)? } else if at > 0 { let _ = dec.finish_reuse(mut open)? } } catch { _ => fail Damaged {} }
+        } else {
+            for b in chunk.view_of() { open.push(b) }
+        }
         let from: u64 = 0
         while from < open.len() {
             let nl = std.bytes.find_byte(open, from, open.len(), '\n')
@@ -1345,5 +1348,6 @@ pub fn original_line(path: str, want: u64, mut out: std.bytes.Bytes) -> bool
             line += 1
             from = nl + 1
         }
+        if n == 0 { return line == want && out.len() > 0 }
     }
 }

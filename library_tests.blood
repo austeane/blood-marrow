@@ -36,3 +36,21 @@ test "each file of the index is known when a killed run left it unfinished" {
         }
     }? }
 }
+
+test "original_line rejects a truncated compressed transcript instead of returning half a line" {
+    provide { Real } { at_home { mut h =>
+        let z = std.bytes.Bytes.new()
+        z.push_u32_le(0xFD2F_B528)
+        z.push_byte(0x00)
+        z.push_byte(0x40)
+        let first = "first line\nsecond half "
+        // Non-last raw block: starts line 2 without a newline, then the file ends before the final block.
+        z.push_u24_le((first.len() << 3).to_u32())
+        z.push_str(first)
+        let path = "${h.file("cut")}.zst"
+        std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move z))?
+        let out = std.bytes.Bytes.new()
+        let damaged = try { let _ = original_line(path, 2, mut out)?; false } catch { Damaged {} => true, _ => ? }
+        assert damaged
+    }? }
+}
