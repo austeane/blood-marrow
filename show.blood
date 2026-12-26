@@ -234,6 +234,7 @@ pub fn named(c: Catalog, what: str) -> Vec<Vec<u64>> {
     for g in sessions(c) {
         for i in g {
             let s = c.sources[i].clone()
+            if s.offset == 0 && s.session.len() == 0 { continue }
             let elsewhere = for k in 0..before.len() - 1 { if s.account != before[k] && !fits(s.session, before[k]) { break true } } else { false }
             if elsewhere { continue }
             if fits(s.session, id) || (s.sub.len() > 0 && fits(s.sub, id)) || is_file_id(s, id) {

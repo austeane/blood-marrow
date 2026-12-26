@@ -347,3 +347,13 @@ test "files that a killed run left are gone too, also when nothing else is to be
         std.sys.Fs.remove(kept)?
     }? }
 }
+
+test "forgetting refuses an unread partial file instead of claiming it is gone while keeping it in the catalog" {
+    provide { Real } { at_home { mut h =>
+        let partial = said("still being written", session: "zerofile1")
+        put(h.file("zerofile1"), partial[0..partial.len() - 1])?
+        h.run(["index"])?
+        assert h.refused(["forget", "zerofile1", "--yes"])?.contains("Nothing was forgotten")
+        assert !std.sys.Fs.exists("${h.path}/forgotten")?
+    }? }
+}
