@@ -932,25 +932,51 @@ priv fn open_parts(c: Catalog, home: str, large: Option<Set<u64>>, mut segs: Vec
     true
 }
 
+/// What `check_part` found for one segment, or what went wrong.
+priv struct CheckRes { keep: bool = false, fault: bool = false, kind: std.sys.IoKind = .Invalid, path: str = "" }
+
+priv fn check_part(path: str, size: u64, closely: bool) -> CheckRes needs { std.sys.Fs } {
+    match try std.sys.Fs.stat(path) {
+        .Err(std.sys.IoError { kind, path: at }) => {
+            if kind is .NotFound { return CheckRes { keep: false } }
+            return CheckRes { fault: true, kind, path: at }
+        },
+        .Ok(s) => { if s.len != size { return CheckRes { keep: false } } },
+    }
+    if closely {
+        let keep = try {
+            let s = Segment.open(path)?
+            defer Segment.close(move s)
+            s.checked()?
+        } catch {
+            std.Malformed { .. } => false,
+            std.sys.IoError { kind, path: at } => return CheckRes { fault: true, kind, path: at },
+        }
+        return CheckRes { keep }
+    }
+    CheckRes { keep: true }
+}
+
 /// Takes out segments that are missing or not as long as they were written, and with `closely` also
 /// those with any other change. Says whether any was. A segment that cannot be looked at right now is
 /// not lost, so that fails instead.
-priv fn drop_damaged(mut c: Catalog, home: str, closely: bool) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn drop_damaged(mut c: Catalog, home: str, closely: bool) -> bool needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    let n = c.parts.len()
     let kept: Vec<Part> = []
-    for p in c.parts {
-        let path = "$home/$SEGMENTS/${p.name}"
-        if !std.sys.Fs.exists(path)? || std.sys.Fs.stat(path)?.len != p.size { continue }
-        if closely {
-            let s = try { Segment.open(path)? } catch {
-                std.Malformed { .. } => continue,
-                std.sys.IoError { kind, path: at } => fail std.sys.IoError { kind, path: at },
-            }
-            defer Segment.close(move s)
-            if !s.checked()? { continue }
+    if closely && n > 1 {
+        let res = std.tasks.for_n_bounded(n, WORKERS) { i => check_part("$home/$SEGMENTS/${c.parts[i].name}", c.parts[i].size, true) }
+        for i in 0..n {
+            if res[i].fault { fail std.sys.io(res[i].kind, res[i].path) }
+            if res[i].keep { kept.push(c.parts[i].clone()) }
         }
-        kept.push(p.clone())
+    } else {
+        for p in c.parts {
+            let r = check_part("$home/$SEGMENTS/${p.name}", p.size, closely)
+            if r.fault { fail std.sys.io(r.kind, r.path) }
+            if r.keep { kept.push(p.clone()) }
+        }
     }
-    let any = kept.len() < c.parts.len()
+    let any = kept.len() < n
     c.parts = kept
     any
 }

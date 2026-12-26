@@ -895,3 +895,70 @@ fn Home.locked_out(h: Home, args: Vec<str>) -> Ran needs { Outside } fails { std
     std.sys.Fs.lock(lock, .Exclusive)?
     h.ran(args)?
 }
+
+/// Fails `open` on `open_at` and `stat` on `stat_at` with permission denied.
+layer Unreadable(open_at: str, stat_at: str): std.sys.Fs needs { std.sys.Fs } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        if path == open_at { fail std.sys.io_of(std.os.EACCES, path) }
+        std.sys.Fs.open(path, how)?
+    }
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        if path == stat_at { fail std.sys.io_of(std.os.EACCES, path) }
+        std.sys.Fs.stat(path)?
+    }
+    ..
+}
+
+test "parallel drop_damaged drops broken segments and keeps healthy ones in order" {
+    provide { Real } { at_home { mut h =>
+        for i in 0..6u64 {
+            put(h.file("s$i"), said("parallel seg tok$i", session: "s$i"))?
+            h.run(["index"])?
+        }
+        let c = Catalog.load(h.path)?
+        assert c.parts.len() == 6
+        let keep0 = c.parts[0].name.clone()
+        let keep5 = c.parts[5].name.clone()
+        let segs: Vec<str> = ["${h.path}/segments/${p.name}" for p in c.parts]
+        // 1: missing, 2: truncated, 3: malformed footer (same size), 4: bit-flipped body (same size).
+        std.sys.Fs.remove(segs[1])?
+        let b2 = std.sys.Fs.read(segs[2])?
+        std.sys.Fs.write(segs[2], b2.slice(0, 40))?
+        let b3 = std.sys.Fs.read(segs[3])?
+        b3[b3.len() - 1] = b3[b3.len() - 1] ^ 1
+        std.sys.Fs.write(segs[3], b3)?
+        let b4 = std.sys.Fs.read(segs[4])?
+        b4[3] = b4[3] ^ 1
+        std.sys.Fs.write(segs[4], b4)?
+
+        assert drop_damaged(mut c, h.path, true)?
+        assert c.parts.len() == 2 && c.parts[0].name == keep0 && c.parts[1].name == keep5
+
+        h.run(["index"])?
+        for i in 0..6u64 { assert h.finds("tok$i")? }
+    }? }
+}
+
+test "parallel drop_damaged keeps segments and reports the lowest-index unreadable error" {
+    provide { Real } { at_home { mut h =>
+        for i in 0..4u64 {
+            put(h.file("u$i"), said("unreadable seg item$i", session: "u$i"))?
+            h.run(["index"])?
+        }
+        let c = Catalog.load(h.path)?
+        assert c.parts.len() == 4
+        let before: Vec<str> = [p.name.clone() for p in c.parts]
+        let p1 = "${h.path}/segments/${c.parts[1].name}"
+        let p3 = "${h.path}/segments/${c.parts[3].name}"
+        for (open_at, stat_at) in [(p1.clone(), p3.clone()), (p3.clone(), p1.clone())] {
+            let err_path = provide { Unreadable(open_at, stat_at) } {
+                match try drop_damaged(mut c, h.path, true) {
+                    .Err(std.sys.IoError { kind, path }) => if kind is .Denied { path } else { "" },
+                    _ => "",
+                }
+            }
+            assert err_path == p1
+            assert [p.name.clone() for p in c.parts] == before
+        }
+    }? }
+}
