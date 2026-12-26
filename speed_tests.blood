@@ -10,8 +10,11 @@ priv fn fallen_rescore(item: (f64, u64)) -> f64 {
 }
 
 test "select_top_k preserves exact tie order across the 1200 boundary" {
+    let c = Catalog { parts: [], sources: [Source { path: "/tmp/dial.jsonl" }] }
+    let all = Tally.new()
     let scores: Vec<f64> = []
     for g in 0..2600u64 {
+        let _ = all.stretch(g)
         let score: f64 = if g % 17 == 0 { 0.0 }
             else if g < 20 { 100.0 }
             else if g >= 1150 && g < 1260 { 50.0 }
@@ -23,7 +26,7 @@ test "select_top_k preserves exact tie order across the 1200 boundary" {
     for g in 0..scores.len() { if scores[g] != 0.0 { full.push((scores[g], g)) } }
     full.sort_by { x, y => if x.0 > y.0 { .Less } else if x.0 < y.0 { .Greater } else { .Equal } }
     for limit in [1200u64, 1536, 2000, 3000] {
-        let got = select_top_k(scores, limit)
+        let got = select_top_k(c, all, scores, limit)
         let want = std.num.min(limit, full.len())
         assert got.len() == want
         for i in 0..want {
@@ -61,6 +64,8 @@ test "trim_after_last prevents fallen top-1200 stretches from stopping gather be
         for i in 0..7u64 {
             sources.push(Source { path: "/tmp/s$i.jsonl", session: "session-$i" })
         }
+        // Among the 40 tied turns, session 5 must come first to exercise the premature stop.
+        sources[5].session = "early-session-5"
         let catalog = Catalog { parts: [], sources }
         let all = Tally.new()
         let raw_scores: Vec<f64> = []
@@ -84,7 +89,8 @@ test "trim_after_last prevents fallen top-1200 stretches from stopping gather be
             raw_scores.push(initial)
         }
         let top_limit: u64 = 1536
-        let ranked = select_top_k(raw_scores, top_limit)
+        let ranked = select_top_k(catalog, all, raw_scores, top_limit)
+        assert ranked[10].1 == 10 && ranked[11].1 == 11
         let last = ranked[ranked.len() - 1].1
         assert last == 1535
         for k in 0..ranked.len() { ranked[k].0 = fallen_rescore(ranked[k]) }
@@ -109,7 +115,7 @@ test "trim_after_last prevents fallen top-1200 stretches from stopping gather be
         assert !trimmed_stopped
         assert trimmed_found.len() == 5
 
-        let full_ranked = select_top_k(raw_scores, raw_scores.len())
+        let full_ranked = select_top_k(catalog, all, raw_scores, raw_scores.len())
         for k in 0..full_ranked.len() { full_ranked[k].0 = fallen_rescore(full_ranked[k]) }
         full_ranked.sort_by { x, y => if x.0 > y.0 { .Less } else if x.0 < y.0 { .Greater } else { .Equal } }
         let (full_found, _) = gather(catalog, segments, [], all, full_ranked, query)
@@ -270,4 +276,54 @@ test "only the closest preceding reply is shared across matching lines" {
             assert hits.len() == 2 && hits[0].session == (if label == "enamel" { "a" } else { "other" })
         }
     }? }
+}
+
+test "equal matches in different sessions keep their order when discovered in reverse" {
+    provide { Real } {
+        for reverse in [false, true] { at_home { mut h =>
+            let a = said("align the amber joint", session: "a1111111")
+            let b = said("align the ivory joint", session: "b2222222")
+            put(h.file("one"), if reverse { b.clone() } else { a.clone() })?
+            let _ = h.run(["index"])?
+            put(h.file("two"), if reverse { a.clone() } else { b.clone() })?
+            let _ = h.run(["index"])?
+            for fresh in [false, true] {
+                if fresh { let _ = h.run(["index", "--fresh"])? }
+                assert h.hits(["joint", "--limit", "1"])?[0].session == "a1111111"
+                assert h.hits(["align joint", "--mine"])?[0].session == "a1111111"
+            }
+        }? }
+    }
+}
+
+test "ties spanning the ranking window include the earliest matching turns" {
+    let c = Catalog { parts: [], sources: [Source { path: "/tmp/knobs.jsonl" }] }
+    let all = Tally.new()
+    let scores: Vec<f64> = []
+    // The first turns arrive last. The highest score also arrives after the heap filled.
+    for i in 0..1800 {
+        let _ = all.stretch(1800 - i)
+        scores.push(if i == 1780 { 2.0 } else if i % 11 == 0 { 0.0 } else { 1.0 })
+    }
+    let want: Vec<u64> = [1780]
+    for n in 0..1800 {
+        let i = 1799 - n
+        if scores[i] == 1.0 { want.push(i) }
+    }
+    for count in [0u64, 1, 2, 1200, 1536, 1660, 1800] {
+        let best = select_top_k(c, all, scores, count)
+        assert best.len() == std.num.min(count, want.len())
+        for j in 0..best.len() { assert best[j].1 == want[j] }
+    }
+}
+
+test "tied commands in one turn follow the line and block in their transcript" {
+    let c = Catalog { parts: [], sources: [Source { path: "/tmp/knobs.jsonl" }] }
+    let all = Tally.new()
+    for (line, doc) in [(42u32, 0u32), (41u32, 9u32), (41u32, 8u32)] {
+        let g = all.stretch(40, true)
+        all.picks[g * PICKS] = Pick { score: 1.0, seg: if line == 42 { 0 } else { 1 }, doc, line }
+    }
+    let best = select_top_k(c, all, [1.0, 1.0, 1.0], 2)
+    assert best.len() == 2 && best[0].1 == 2 && best[1].1 == 1
 }

@@ -998,7 +998,7 @@ pub fn search(c: Catalog, segs: Vec<Segment>, mut q: Query) -> Vec<Found>
     // Rank the asking session separately. None of its matches can displace another session,
     // even from the shortlist where we check how close the words are.
     if omitted.len() > 0 {
-        omitted.sort_by { x, y => by_score(x, y) }
+        omitted.sort_by { x, y => raw_order(c, all, x, y) }
         if word_count > 1 { reorder(c, segs, all, q, terms, which, heads, every, workers, mut omitted)? }
         q.own_score = omitted[0].0
     }
@@ -1010,7 +1010,7 @@ pub fn search(c: Catalog, segs: Vec<Segment>, mut q: Query) -> Vec<Found>
     if truncated && q.limit > 0 && top_limit / q.limit < q.per_session() {
         return finish_full(c, segs, all, q, terms, which, heads, every, workers, raw_scores)?
     }
-    let ranked = select_top_k(raw_scores, top_limit)
+    let ranked = select_top_k(c, all, raw_scores, top_limit)
     let last = if truncated { ranked[ranked.len() - 1].1 } else { 0 }
     if word_count > 1 {
         reorder(c, segs, all, q, terms, which, heads, every, workers, mut ranked)?
@@ -1186,7 +1186,7 @@ priv fn told_seg(s: Segment, picks: Vec<(u64, Pick)>, q: Query, which: Map<u64, 
 @cold
 priv fn finish_full(c: Catalog, segs: Vec<Segment>, all: Tally, q: Query, terms: Terms, which: Map<u64, u64>, heads: Vec<u64>, every: f64, workers: u64, raw_scores: Vec<f64>) -> Vec<Found>
     needs { std.sys.Fs, std.tasks.Tasks } fails { Damaged } {
-    let full_ranked = select_top_k(raw_scores, raw_scores.len())
+    let full_ranked = select_top_k(c, all, raw_scores, raw_scores.len())
     if q.words.len() > 1 { reorder(c, segs, all, q, terms, which, heads, every, workers, mut full_ranked)? }
     gather(c, segs, terms.segment_files, all, full_ranked, q).0
 }
@@ -1204,47 +1204,59 @@ fn trim_after_last(mut ranked: Vec<(f64, u64)>, last: u64) {
     }
 }
 
-/// A stretch and its score, ordered worst-last so `std.BinaryHeap` keeps the worst at its top and
-/// `into_sorted_vec` yields stretches best-first (ties broken by smaller stretch number).
-@derive(Copy, Eq)
-struct RankedStretch { score: f64, stretch: u64 }
-
-impl Ord for RankedStretch {
-    fn cmp(a: RankedStretch, b: RankedStretch) -> Ordering {
-        if a.score > b.score { .Less }
-        else if a.score < b.score { .Greater }
-        else if a.stretch < b.stretch { .Less }
-        else if a.stretch > b.stretch { .Greater }
-        else { .Equal }
+/// Tied turns can be found in a different order after another indexing pass.
+/// Use the session and file, then the position in that file.
+priv fn raw_order(c: Catalog, all: Tally, left: (f64, u64), right: (f64, u64)) -> std.Ordering {
+    if left.0 != right.0 { return by_score(left, right) }
+    let a = left.1
+    let b = right.1
+    let x = all.keys[a]
+    let y = all.keys[b]
+    if x >> 32 != y >> 32 {
+        return source_order(c.sources[x >> 32], c.sources[y >> 32])
     }
-    fn unordered(v: RankedStretch) -> bool { v.score != v.score }
+    if x < y { return .Less }
+    if x > y { return .Greater }
+    // A search for commands within a session scores each call separately.
+    let p = all.picks[a * PICKS]
+    let q = all.picks[b * PICKS]
+    if p.line < q.line { .Less } else if p.line > q.line { .Greater }
+    else if p.doc < q.doc { .Less } else if p.doc > q.doc { .Greater } else { .Equal }
 }
 
-/// The `limit` highest-scoring non-zero stretches, best first, breaking ties by stretch number.
-fn select_top_k(scores: Vec<f64>, limit: u64) -> Vec<(f64, u64)> {
-    let stretch_count = scores.len()
-    if limit == 0 { return [] }
-    if stretch_count <= limit {
-        let out: Vec<(f64, u64)> = Vec.with_capacity<(f64, u64)>(stretch_count)
-        for g in 0..stretch_count { if scores[g] != 0.0 { out.push((scores[g], g)) } }
-        out.sort_by { x, y => by_score(x, y) }
-        return out
-    }
-    let heap = std.BinaryHeap.with_capacity<RankedStretch>(limit)
-    for stretch in 0..stretch_count {
-        let score = scores[stretch]
+priv fn source_order(a: Source, b: Source) -> std.Ordering {
+    if a.session != b.session { return std.text.cmp(a.session, b.session) }
+    if a.account != b.account { return std.text.cmp(a.account, b.account) }
+    if a.agent != b.agent { return std.text.cmp(a.agent.name(), b.agent.name()) }
+    std.text.cmp(a.path, b.path)
+}
+
+/// Only the score at the cutoff matters here. Which of the turns tied at
+/// that score to keep depends on their transcripts, not their arrival order.
+priv fn score_floor(scores: Vec<f64>, limit: u64) -> f64 {
+    if scores.len() <= limit { return 0.0 }
+    let best = std.BinaryHeap.with_capacity<std.Reverse<f64>>(limit)
+    for score in scores {
         if score == 0.0 { continue }
-        if heap.len() < limit {
-            heap.push(RankedStretch { score, stretch })
-        } else if heap.peek_view() is .Some(worst) {
-            if score > worst.score {
-                let _ = heap.replace_top(RankedStretch { score, stretch })
-            }
+        if best.len() < limit {
+            best.push(std.Reverse.new(score))
+        } else if best.peek_view() is .Some(low) {
+            if score > low.value { let _ = best.replace_top(std.Reverse.new(score)) }
         }
     }
-    let sorted = std.BinaryHeap.into_sorted_vec(move heap)
-    let out: Vec<(f64, u64)> = Vec.with_capacity<(f64, u64)>(sorted.len())
-    for item in sorted { out.push((item.score, item.stretch)) }
+    if best.peek_view() is .Some(low) { low.value } else { 0.0 }
+}
+
+/// The best nonzero stretches, including a stable choice among ties at the cutoff.
+fn select_top_k(c: Catalog, all: Tally, scores: Vec<f64>, limit: u64) -> Vec<(f64, u64)> {
+    if limit == 0 { return [] }
+    let floor = score_floor(scores, limit)
+    let out: Vec<(f64, u64)> = Vec.with_capacity<(f64, u64)>(std.num.min(limit, scores.len()))
+    for g in 0..scores.len() {
+        if scores[g] != 0.0 && scores[g] >= floor { out.push((scores[g], g)) }
+    }
+    out.sort_by { x, y => raw_order(c, all, x, y) }
+    if out.len() > limit { out.truncate(limit) }
     out
 }
 
