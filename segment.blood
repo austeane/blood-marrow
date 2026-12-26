@@ -259,6 +259,7 @@ pub fn View.like(v: View, piece: Piece) -> Vec<Place> {
     out
 }
 
+/// Where the documents that hold `term` are listed. `term` is already lowercased.
 pub fn View.find(v: View, term: [u8]) -> Option<Place> {
     let block_count = (v.blocks - v.sparse) / 8
     let d = v.map.view_of()[v.dict..v.sparse]
@@ -290,9 +291,6 @@ pub fn View.find(v: View, term: [u8]) -> Option<Place> {
     }
     .None
 }
-
-/// How many documents hold `term`, already lowercased.
-pub fn View.frequency(v: View, term: [u8]) -> u64 { match v.find(term) { .Some(p) => p.count, .None => 0 } }
 
 /// Cursor over a term's document numbers and counts in `post`.
 @derive(Copy)
