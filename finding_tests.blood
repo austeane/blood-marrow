@@ -108,6 +108,33 @@ test "a quoted word means that word" {
     }? }
 }
 
+test "a quote starting or ending inside a word earns the same credit on a later line" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), "${said("inspect both")}${said("track panel in storage", role: "assistant")}${said("track panel", role: "assistant")}")?
+        for phrase in ["\"rack panel\"", "\"track pane\""] {
+            let hits = h.hits([phrase.clone()])?
+            assert hits.len() == 1 && hits[0].passages.len() == 2
+            assert hits[0].passages[0].line == 3
+        }
+    }? }
+}
+
+test "indexing between request and reply does not raise the score for part of a quoted word" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("check the rack"))?
+        put(h.file("other"), "${said("check the rack", session: "other")}${said("track panel", Who { role: "assistant", session: "other" })}")?
+        let _ = h.run(["index"])?
+        add(h.file(), said("track panel in storage", role: "assistant"))?
+        let words: Vec<str> = ["\"rack panel\""]
+        let split = h.hits(words)?
+        assert Catalog.load(h.path)?.parts.len() > 1
+        let _ = h.run(["index", "--fresh"])?
+        let whole = h.hits(words)?
+        assert whole.len() == 2 && whole[0].session == "other"
+        assert split.len() == 2 && split[0].session == whole[0].session
+    }? }
+}
+
 test "long words are found" {
     provide { Real } { at_home { mut h =>
         let digest = "9c56cc51b374c3ba189210d5b6d4bf57790d351c96c47c02190ecf1e430635ab"

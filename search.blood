@@ -818,7 +818,6 @@ priv fn tally_seg(s: Segment, n: u64, q: Query, ok: Vec<bool>, terms: Terms, pla
                 let key = (docs.file(i) << 32) | docs.began(i)
                 if key != last_key { last_key = key; stretch = y.stretch(key) }
                 y.own[stretch] |= words
-                scratch.words[i] = 0
             }
         }
     }
@@ -828,21 +827,18 @@ priv fn tally_seg(s: Segment, n: u64, q: Query, ok: Vec<bool>, terms: Terms, pla
                 scratch.touched.push(i.to_u32())
             }
             scratch.marks[i] |= TOUCHED | QUOTED
-            // A quotation can begin or end inside a word, which then counts as well.
-            let at = if calls { i } else { y.stretch((docs.file(i) << 32) | docs.began(i)) }
-            let held = if calls { scratch.words[at] } else { y.own[at] }
+            // A quotation may begin or end inside a word. Give this text credit for
+            // that part unless it already matched here, even if another line has it too.
+            let held = scratch.words[i]
             let weight = role_weight_of(docs.role(i), docs.len(i))
-            // A text that has the quotation only inside words of its own would count for nothing where another
-            // text of the stretch has those words.
-            let bare = scratch.scores[i] <= 0.0
             for t in 0..word_count {
                 let bit: u64 = 1 << (t & 63)
-                if !terms.quoted[t] || (!bare && (held & bit) != 0) { continue }
+                if !terms.quoted[t] || (held & bit) != 0 { continue }
                 let bonus = terms.rare[t] * weight
                 if bonus > 0.0 { held |= bit }
                 scratch.scores[i] += bonus
             }
-            if calls { scratch.words[at] = held } else { y.own[at] = held }
+            scratch.words[i] = held
         }
         last_key = u64.MAX
     }
