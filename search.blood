@@ -19,6 +19,9 @@ pub struct Query {
     here: str = ""
     own_account: str = ""
     own_session: str = ""
+    /// For a text result, compare the omitted conversation without giving it a result slot.
+    check_own: bool = false
+    own_score: f64 = 0.0
     now: u32 = 0
     limit: u64 = 6
     /// Maximum worker tasks for this search (0 uses the default cap).
@@ -427,7 +430,10 @@ priv fn allowed(c: Catalog, q: Query) -> Vec<bool> {
         let ok = !s.dead && (s.to == 0 || s.to >= q.since) && s.from <= q.until
         if ok && q.project.len() > 0 { ok = in_project(s, q.project) }
         if ok && q.account.len() > 0 { ok = s.account == q.account }
-        if ok && q.own_session.len() > 0 { ok = s.session != q.own_session }
+        if ok && q.own_session.len() > 0 && s.session == q.own_session {
+            // A helper can inherit the session ID. Its own assignment is not a reason to go back.
+            ok = q.check_own && s.sub.len() == 0
+        }
         out.push(ok)
     }
     out
@@ -856,6 +862,7 @@ fn scaled_limit(limit: u64, factor: u64) -> u64 {
 /// each word it holds anywhere, and again for the one passage that holds most of them together.
 pub fn search(c: Catalog, segs: Vec<Segment>, mut q: Query) -> Vec<Found>
     needs { std.sys.Fs, std.tasks.Tasks } fails { Damaged } {
+    q.own_score = 0.0
     let ok = allowed(c, q)
     let good: Vec<Vec<u64>> = []
     if q.exact.len() > 0 {
@@ -936,6 +943,7 @@ pub fn search(c: Catalog, segs: Vec<Segment>, mut q: Query) -> Vec<Found>
     let score_parts = std.tasks.for_n_bounded(score_part_count, workers) { part =>
         let (from, end) = part_range(part, score_step, stretch_count)
         let out: Vec<f64> = Vec.filled(end - from, 0.0)
+        let here: Vec<(f64, u64)> = []
         for g in from..end {
             let first = all.picks[g * PICKS]
             if first.score == 0.0 { continue }
@@ -949,18 +957,26 @@ pub fn search(c: Catalog, segs: Vec<Segment>, mut q: Query) -> Vec<Found>
             if flags & SAME_PROJECT != 0 { score *= 1.25 }
             if flags & SUBAGENT != 0 { score *= SUB_WEIGHT }
             if flags & SAME_ACCOUNT != 0 { score *= 1.1 }
-            if flags & OWN_SESSION != 0 { score *= 0.5 }
-            out[g - from] = score
+            if flags & OWN_SESSION != 0 { here.push((score, g)) } else { out[g - from] = score }
         }
-        out
+        (out, here)
     }
     let raw_scores: Vec<f64> = Vec.with_capacity<f64>(stretch_count)
+    let omitted: Vec<(f64, u64)> = []
     let nonzero: u64 = 0
-    for part in score_parts {
+    for (part, here) in score_parts {
+        for item in here { omitted.push(item) }
         for score in part {
             if score != 0.0 { nonzero += 1 }
             raw_scores.push(score)
         }
+    }
+    // Rank the asking session separately. None of its matches can displace another session,
+    // even from the shortlist where we check how close the words are.
+    if omitted.len() > 0 {
+        omitted.sort_by { x, y => by_score(x, y) }
+        if word_count > 1 { reorder(c, segs, all, q, terms, which, heads, every, workers, mut omitted)? }
+        q.own_score = omitted[0].0
     }
     // Sorting them all takes longer than the search needs. The best are enough unless copies use them up.
     let top_limit = std.num.max(LOOKED_AT + SPARE, scaled_limit(q.limit, 32))

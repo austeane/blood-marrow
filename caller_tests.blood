@@ -1,0 +1,112 @@
+/// What to do when a worker inherits the ID of a conversation it has not read.
+namespace marrow
+
+test "a stronger match in the asking session gets a hint, not a passage" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("polish the cobalt pulley with pumice"))?
+        put(h.file("b"), said("a cobalt cup", session: "b"))?
+        let task = said("a helper looks for a garnet")
+        put(h.file("agent-x"), "{\"agentId\":\"x\", ${task[1..]}")?
+        h.env = [("CLAUDE_CODE_SESSION_ID", "a")]
+        let queries: Vec<Vec<str>> = [["cobalt", "pulley", "--limit", "1"], ["cobalt", "pulley", "--mine"]]
+        for args in queries {
+            let out = h.run(args)?
+            assert out.contains("a cobalt cup") && !out.contains("pumice")
+            assert out.count("--session this") == 1
+            let hits = h.hits(args)?
+            assert hits.len() == 1 && hits[0].session == "b"
+        }
+        let current = h.run(["cobalt", "pulley", "--mine", "--session", "this"])?
+        assert current.contains("pumice") && !current.contains("--session this")
+        let all = h.run(["cobalt", "pulley", "--own"])?
+        assert all.contains("pumice") && !all.contains("--session this")
+        assert !h.run(["pulley", "--session", "b"])?.contains("--session this")
+        assert !h.run(["garnet"])?.contains("--session this")
+    }? }
+}
+
+test "the only match may be in the asking session" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), "${said("polish the cobalt pulley")}${called("one", "rinse sapphire")}")?
+        h.env = [("CLAUDE_CODE_SESSION_ID", "a")]
+        let positives: Vec<Vec<str>> = [["cobalt", "--mine"], ["rinse", "--commands"], ["polish", "cobalt pulley"]]
+        for args in positives {
+            let out = h.run(args)?
+            assert out.count("\n") == 1 && out.contains("--session this") && !out.contains("Nothing")
+            assert h.hits(args)?.len() == 0
+        }
+        let negatives: Vec<Vec<str>> = [["rinse", "--mine"], ["cobalt", "--commands"], ["polish", "pulley cobalt"], ["fog", "--mine"]]
+        for args in negatives {
+            let out = h.run(args)?
+            assert out.contains("Nothing") && !out.contains("--session this")
+        }
+    }? }
+}
+
+test "a weaker or tied match in the asking session is silent" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("linen berry"))?
+        put(h.file("b"), said("linen crate", session: "b"))?
+        h.env = [("CLAUDE_CODE_SESSION_ID", "a")]
+        let ties: Vec<Vec<str>> = [["linen"], ["linen", "crate"], ["linen", "--mine"], ["crate"]]
+        for args in ties {
+            let out = h.run(args)?
+            assert out.contains("linen crate") && !out.contains("--session this")
+        }
+    }? }
+}
+
+test "a hint honors the requested date, project and account even after widening" {
+    provide { Real } { at_home { mut h =>
+        let other = "${h.path}/other/-tmp-demo"
+        std.sys.Fs.make_dir_all(other)?
+        h.roots([("me", "claude", std.path.parent(h.src)?), ("work", "claude", std.path.parent(other)?)])?
+        put(h.file(), said("polish the cobalt pulley"))?
+        put("$other/b.jsonl", said("a cobalt cup", session: "b").replace("/tmp/demo", "/tmp/forge"))?
+        h.env = [("CLAUDE_CODE_SESSION_ID", "a")]
+        for (flag, value) in [("--project", "forge"), ("--account", "work"), ("--since", "2026-12-04"), ("--until", "2026-11-28")] {
+            let out = h.run(["cobalt", "pulley", flag.clone(), value.clone()])?
+            assert out.contains("a cobalt cup") && !out.contains("--session this")
+        }
+        assert h.run(["pulley", "--account", "me"])?.contains("--session this")
+    }? }
+}
+
+
+test "widening still reports a better match under the original project" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("the cobalt pulley"))?
+        put(h.file("b"), said("the cobalt cup", session: "b").replace("/tmp/demo", "/tmp/forge"))?
+        h.env = [("CLAUDE_CODE_SESSION_ID", "a")]
+        let out = h.run(["cobalt", "pulley", "--project", "demo"])?
+        assert out.contains("From all projects") && out.contains("the cobalt cup")
+        assert !out.contains("Nothing in folders") && out.count("--session this") == 1
+    }? }
+}
+
+test "a Codex worker with its own thread can already see the parent's requests" {
+    provide { Real } { at_home { mut h =>
+        h.roots([("me", "codex", h.src.clone())])?
+        put(h.file("one"), "${codex_start("\"id\": \"$FIRST\", \"session_id\": \"$FIRST\"")}${typed("count the bronze pulleys")}")?
+        let parent = "\"session_id\": \"$FIRST\", \"parent_thread_id\": \"$FIRST\", \"thread_source\": \"subagent\""
+        put(h.file("two"), "${codex_start("\"id\": \"$SECOND\", $parent")}${typed("check the scale")}")?
+        h.env = [("CODEX_THREAD_ID", SECOND.clone()), ("CODEX_SESSION_ID", FIRST.clone())]
+        let out = h.run(["bronze", "--mine"])?
+        assert out.contains("count the bronze pulleys") && !out.contains("--session this")
+    }? }
+}
+
+test "an agy worker can find its lead without a hint for its own assignment" {
+    provide { Real } { at_home { mut h =>
+        let brain = "${h.path}/agy/brain"
+        h.roots([("me", "agy", brain.clone())])?
+        for id in [FIRST.clone(), SECOND.clone()] { std.sys.Fs.make_dir_all("$brain/$id/.system_generated/logs")? }
+        put("$brain/$FIRST/.system_generated/logs/transcript_full.jsonl", step("USER_INPUT", "<USER_REQUEST>\ncount the bronze pulleys\n</USER_REQUEST>"))?
+        put("$brain/$SECOND/.system_generated/logs/transcript_full.jsonl", passed(FIRST, "check the scale"))?
+        put("${h.path}/agy/history.jsonl", "{\"display\": \"count the bronze pulleys\", \"workspace\": \"/tmp/dev/pond\"}\n")?
+        h.env = [("ANTIGRAVITY_CONVERSATION_ID", SECOND.clone()), ("ANTIGRAVITY_ROOT_CONVERSATION_ID", FIRST.clone())]
+        assert h.run(["bronze", "--mine"])?.contains("--session this")
+        assert h.run(["bronze", "--mine", "--session", "this"])?.contains("count the bronze pulleys")
+        assert !h.run(["scale"])?.contains("--session this")
+    }? }
+}

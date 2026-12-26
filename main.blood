@@ -644,17 +644,22 @@ priv fn find(home: str, move have: Option<Catalog>, f: Find)
     let most = q.limit
     // Quotes that turn out to be repeats leave room for others.
     if q.only != 0 && !f.json { q.limit = scaled_limit(most, 4) }
+    q.check_own = !f.json && q.own_session.len() > 0
     let found = search(c, segs, mut q)?
+    // The suggested command keeps the original filters, even if we widen the other results.
+    let own_score = q.own_score
+    q.check_own = false
     let out = std.bytes.Bytes.new()
-    // Not one of the words is there: a filter was wrong, and searching without it saves the next try.
+    // No other session matched. Widening the search can save the next try.
     if found.len() == 0 && !f.json && q.within.len() == 0 {
+        let none = if own_score > 0.0 { "No other matches" } else { "Nothing" }
         if q.project.len() > 0 {
-            out.push_str("Nothing in folders named ${q.project}. From all projects:\n")
+            out.push_str("$none in folders named ${q.project}. From all projects:\n")
             q.project = ""
             found = search(c, segs, mut q)?
         }
         if found.len() == 0 && (q.since > 0 || q.until < u32.MAX) {
-            out.push_str("Nothing in those days. From all time:\n")
+            out.push_str("$none in those days. From all time:\n")
             q.since = 0
             q.until = u32.MAX
             found = search(c, segs, mut q)?
@@ -683,22 +688,20 @@ priv fn find(home: str, move have: Option<Catalog>, f: Find)
         say(out.to_str() ?? "")?
         return
     }
-    if q.only != 0 {
-        quotes(c, segs, mut cache, found, q, most, mut u, mut out)?
-        if out.len() == 0 { out.push_str(nothing(q, f.words)) }
-        say(out.to_str() ?? "")?
-        return
+    if found.len() > 0 {
+        if q.only != 0 {
+            quotes(c, segs, mut cache, found, q, most, mut u, mut out)?
+        } else if q.within.len() > 0 {
+            show_within(c, segs, mut cache, found, q, mut u, mut out)?
+        } else {
+            show_budgeted(c, segs, mut cache, found, q, mut u, mut out)?
+        }
     }
-    if found.len() == 0 {
-        say(nothing(q, f.words))?
-        return
+    if own_score > 0.0 && (found.len() == 0 || own_score > found[0].score) {
+        let what = if found.len() == 0 { "a match" } else { "a closer match" }
+        out.push_str("This session has $what. Search it with --session this or include it with --own.\n")
     }
-    if q.within.len() > 0 {
-        show_within(c, segs, mut cache, found, q, mut u, mut out)?
-        say(out.to_str() ?? "")?
-        return
-    }
-    show_budgeted(c, segs, mut cache, found, q, mut u, mut out)?
+    if out.len() == 0 { out.push_str(nothing(q, f.words)) }
     say(out.to_str() ?? "")?
 }
 
