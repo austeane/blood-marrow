@@ -67,3 +67,15 @@ test "a full address resolving a short-name collision can be copied from the hea
         assert h.refused(["show", "abcd1234", "1"])?.contains(first)
     }? }
 }
+
+test "a continuation transcript is not counted as a subagent in search headings" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("cont0002"), said("first request in part one", session: "cont0002"))?
+        put(h.file("zzz-part2"), said("second request plover in part two", session: "cont0002"))?
+        let out = h.run(["plover"])?
+        assert out.contains("cont0002") && !out.contains(" sub)")
+        put(h.file("agent-sub1"), from_sub("helper note", "cont0002", "sub1"))?
+        let with_sub = h.run(["plover"])?
+        assert with_sub.contains(", 1 sub)") && !with_sub.contains(", 2 sub)")
+    }? }
+}
