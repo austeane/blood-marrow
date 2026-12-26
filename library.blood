@@ -564,7 +564,7 @@ priv fn read_source(mut src: Source, i: u64, mut w: Writer, mut parts: Vec<Part>
             if nl == plain.len() { break }
             src.lines += 1
             sum.lines += 1
-            let ok = !dropping && (try { read_line(plain.view_range(from, nl), how.typed, mut src, mut said)?; true } catch { std.json.Bad { .. } => false })
+            let ok = !dropping && nl - from <= MAX_LINE && (try { read_line(plain.view_range(from, nl), how.typed, mut src, mut said)?; true } catch { std.json.Bad { .. } => false })
             dropping = false
             if !ok { sum.bad += 1 }
             // Whoever it belongs to is known before its first text, as a rule. If not, `publish` takes the texts out.

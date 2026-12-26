@@ -441,3 +441,27 @@ test "commands the person ran are commands" {
         assert h.run(["walrus", "--commands"])?.contains("walrus --count 3") && h.hits(["walrus", "--mine"])?.len() == 0
     }? }
 }
+
+test "a compressed line longer than MAX_LINE is skipped instead of indexed" {
+    provide { Real } { at_home { mut h =>
+        let z = std.bytes.Bytes.new()
+        // Valid Zstandard frame: raw block (before + line opening) + 2056 RLE blocks (257 MB of 'a') + raw block (closing + after).
+        z.push_u32_le(0xFD2F_B528)
+        z.push_byte(0x00)
+        z.push_byte(0x40)
+        let head = "${said("before the giant marmot", session: "giant001")}{\"type\":\"user\",\"sessionId\":\"giant001\",\"cwd\":\"/tmp/dev/demo\",\"timestamp\":\"$STAMP\",\"message\":{\"role\":\"user\",\"content\":\"hugeword "
+        z.push_u24_le((head.len() << 3).to_u32())
+        z.push_str(head)
+        for _ in 0..2056 {
+            z.push_u24_le(((131_072u64 << 3) | 2).to_u32())
+            z.push_byte('a')
+        }
+        let tail = "\"}}\n${said("after the giant osprey", session: "giant001")}"
+        z.push_u24_le(((tail.len() << 3) | 1).to_u32())
+        z.push_str(tail)
+        std.sys.Fs.write("${h.file("giant001")}.zst", std.bytes.Bytes.into_vec(move z))?
+        let out = h.run(["index"])?
+        assert out.contains("2 texts, 1 lines made no sense")
+        assert h.finds("marmot")? && h.finds("osprey")? && !h.finds("hugeword")?
+    }? }
+}
