@@ -229,10 +229,29 @@ priv fn examples(all: Vec<Asked>, x: Lexicon, g: Group, most: u64) -> Vec<u64> {
     out
 }
 
+/// The projects whose sessions made the searches of `g`, those with most sessions first: `, in shop, pond and 2 more`.
+priv fn projects_in(c: Catalog, all: Vec<Asked>, g: Group) -> str {
+    let names: Vec<(str, u64)> = []
+    let seen: Set<u64> = Set.new()
+    for i in g.asked {
+        if !seen.insert(all[i].session) { continue }
+        let name = project_of(c.sources[all[i].file].cwd)
+        if name.len() == 0 { continue }
+        let at = for k in 0..names.len() { if names[k].0 == name { break k } } else { names.len() }
+        if at == names.len() { names.push((name, 1)) } else { names[at].1 += 1 }
+    }
+    if names.len() == 0 { return "" }
+    names.sort_by { a, b => if a.1 > b.1 { .Less } else if a.1 < b.1 { .Greater } else { a.0.cmp(b.0) } }
+    let most = if names.len() <= 4 { names.len() } else { 3 }
+    let shown: Vec<str> = [names[k].0.clone() for k in 0..most]
+    let rest = if names.len() > most { "${names.len() - most} more" } else if most > 1 { shown.pop() ?? "" } else { "" }
+    ", in ${std.text.join(shown, ", ")}${if rest.len() > 0 { " and $rest" } else { "" }}"
+}
+
 priv fn put_topic(c: Catalog, shared: Set<str>, all: Vec<Asked>, x: Lexicon, g: Group, most: u64, mut out: std.bytes.Bytes) needs { std.sys.Clock } {
     let names: Vec<str> = [x.names[g.words[k]].clone() for k in 0..std.num.min(g.words.len(), 8u64)]
     let (first, last) = (when_day(all[g.asked[0]].at), when_day(all[g.asked[g.asked.len() - 1]].at))
-    out.push_str("${std.text.join(names, ", ")}: ${g.sessions} ${if g.sessions == 1 { "session" } else { "sessions" }} on ${g.days} ${if g.days == 1 { "day" } else { "days" }}, ${if first == last { first.clone() } else { "$first to $last" }}\n")
+    out.push_str("${std.text.join(names, ", ")}: ${g.sessions} ${if g.sessions == 1 { "session" } else { "sessions" }} on ${g.days} ${if g.days == 1 { "day" } else { "days" }}, ${if first == last { first.clone() } else { "$first to $last" }}${projects_in(c, all, g)}\n")
     for i in examples(all, x, g, most) {
         let a = all[i].clone()
         out.push_str("  ${id_of(c.sources[a.file], shared.contains(c.sources[a.file].session))} ${a.line} (${when_day(a.at)}) ")
