@@ -1,6 +1,11 @@
 /// Finds the sessions that answer a question, and the passages that show it.
 namespace marrow
 
+/// Shared with `quotes()` in `main.blood` to keep the display thresholds in sync.
+const QUOTE_OPENING: u64 = 60
+const QUOTE_MIN_SHOWN: u64 = 3
+const QUOTE_FLOOR: f64 = 0.35
+
 pub struct Query {
     words: Vec<str>
     /// Exact text a passage must contain, lowercased.
@@ -24,6 +29,8 @@ pub struct Query {
     own_score: f64 = 0.0
     now: u32 = 0
     limit: u64 = 6
+    /// Only text quotes may stop before filling whole sessions.
+    quote_limit: u64 = 0
     /// Maximum worker tasks for this search (0 uses the default cap).
     workers: u64 = 0
     /// How telling each word is, by how few texts hold it. A search fills it in.
@@ -67,6 +74,7 @@ pub fn session_key(s: Source) -> str {
 
 const PICKS: u64 = 3
 const STRETCHES: u64 = 2
+const TAIL_FACTOR: f64 = 0.02
 /// How many of the best stretches tell what else their session holds, and how many of those have their
 /// texts read to see whether the words stand together, within how many bytes.
 const LOOKED_AT: u64 = 1200
@@ -1000,23 +1008,31 @@ pub fn search(c: Catalog, segs: Vec<Segment>, mut q: Query) -> Vec<Found>
     }
     // Sorting them all takes longer than the search needs. The best are enough unless copies use them up.
     let top_limit = std.num.max(LOOKED_AT + SPARE, scaled_limit(q.limit, 32))
-    let truncated = nonzero > top_limit
-    // To stop early, gather must fill q.limit sessions. If even a list with no copies
-    // cannot hold that many matches, we would only read and rank the leaders twice.
-    if truncated && q.limit > 0 && top_limit / q.limit < q.per_session() {
+    let over_limit = nonzero > top_limit
+    // If even a list with no copies cannot hold enough matches to stop early, rank all stretches once.
+    if over_limit && q.limit > 0 && q.quote_limit == 0 && top_limit / q.limit < q.per_session() {
         return finish_full(c, segs, all, q, terms, which, heads, every, workers, raw_scores)?
     }
-    let ranked = select_top_k(c, all, raw_scores, top_limit)
+    // Selection already sorts cutoff ties. Keep them so the continuation
+    // only has to sort lower scores, even for thousands of identical calls.
+    let ranked = select_top_k(c, all, raw_scores, top_limit, true)
+    let truncated = ranked.len() < nonzero
     let last = if truncated { ranked[ranked.len() - 1].1 } else { 0 }
     if word_count > 1 {
         reorder(c, segs, all, q, terms, which, heads, every, workers, mut ranked)?
-        if truncated { trim_after_last(mut ranked, last) }
     }
-    let (found, stopped) = gather(c, segs, terms.segment_files, all, ranked, q)
+    let fallen: Vec<(f64, u64)> = if truncated && word_count > 1 {
+        trim_after_last(mut ranked, last)
+    } else { [] }
+    let g = Gatherer.new(c.sources.len(), q)
+    let cache = ViewCache.new()
+    defer ViewCache.close(move cache)
+    let stopped = g.feed(c, segs, terms.segment_files, all, ranked, q, mut cache)
     if truncated && !stopped {
-        return finish_full(c, segs, all, q, terms, which, heads, every, workers, raw_scores)?
+        let rest = remaining_ranked(c, all, raw_scores, raw_scores[last], fallen, word_count > 1)
+        let _ = g.feed(c, segs, terms.segment_files, all, rest, q, mut cache)
     }
-    found
+    g.finish(c, terms.segment_files)
 }
 
 /// Minimum bytes for two identical texts in different sessions to count as a copied stretch.
@@ -1178,6 +1194,35 @@ priv fn told_seg(s: Segment, picks: Vec<(u64, Pick)>, q: Query, which: Map<u64, 
     .Some(out)
 }
 
+/// The first pass included every tie at the raw cutoff. The remaining
+/// stretches are below it and all receive the same tail factor in reorder.
+/// Merge them after equally scored stretches that fell out of the first pass.
+@cold
+fn remaining_ranked(c: Catalog, all: Tally, raw_scores: Vec<f64>, cutoff: f64, fallen: Vec<(f64, u64)>, reordered: bool) -> Vec<(f64, u64)> {
+    let tail: Vec<(f64, u64)> = []
+    for g in 0..raw_scores.len() {
+        if raw_scores[g] != 0.0 && raw_scores[g] < cutoff { tail.push((raw_scores[g], g)) }
+    }
+    tail.sort_by { x, y => raw_order(c, all, x, y) }
+    if !reordered { return tail }
+    for elem in mut tail { elem.0 *= TAIL_FACTOR }
+    if fallen.len() == 0 { return tail }
+    let merged: Vec<(f64, u64)> = Vec.with_capacity<(f64, u64)>(fallen.len() + tail.len())
+    let (i, j): (u64, u64) = (0, 0)
+    while i < fallen.len() && j < tail.len() {
+        if fallen[i].0 >= tail[j].0 {
+            merged.push(fallen[i])
+            i += 1
+        } else {
+            merged.push(tail[j])
+            j += 1
+        }
+    }
+    while i < fallen.len() { merged.push(fallen[i]); i += 1 }
+    while j < tail.len() { merged.push(tail[j]); j += 1 }
+    merged
+}
+
 /// Ranks every matching stretch when the initial top window ended before filling all results.
 @cold
 priv fn finish_full(c: Catalog, segs: Vec<Segment>, all: Tally, q: Query, terms: Terms, which: Map<u64, u64>, heads: Vec<u64>, every: f64, workers: u64, raw_scores: Vec<f64>) -> Vec<Found>
@@ -1187,17 +1232,15 @@ priv fn finish_full(c: Catalog, segs: Vec<Segment>, all: Tally, q: Query, terms:
     gather(c, segs, terms.segment_files, all, full_ranked, q).0
 }
 
-/// Cuts `ranked` right after `last` so stretches that fell behind the pre-reorder cutoff cannot
-/// stop `gather` ahead of stretches that were not in the top window.
-fn trim_after_last(mut ranked: Vec<(f64, u64)>, last: u64) {
-    let pos = ranked.len()
-    while pos > 0 {
-        pos -= 1
-        if ranked[pos].1 == last {
-            ranked.truncate(pos + 1)
-            return
-        }
-    }
+/// Save stretches that fell behind the raw cutoff for the continuation.
+/// They cannot stop gather ahead of a better match outside the window.
+fn trim_after_last(mut ranked: Vec<(f64, u64)>, last: u64) -> Vec<(f64, u64)> {
+    let cut = ranked.len()
+    while cut > 0 && ranked[cut - 1].1 != last { cut -= 1 }
+    if cut == 0 || cut == ranked.len() { return [] }
+    let fallen = [ranked[i] for i in cut..ranked.len()]
+    ranked.truncate(cut)
+    fallen
 }
 
 /// Tied turns can be found in a different order after another indexing pass.
@@ -1244,7 +1287,7 @@ priv fn score_floor(scores: Vec<f64>, limit: u64) -> f64 {
 }
 
 /// The best nonzero stretches, including a stable choice among ties at the cutoff.
-fn select_top_k(c: Catalog, all: Tally, scores: Vec<f64>, limit: u64) -> Vec<(f64, u64)> {
+fn select_top_k(c: Catalog, all: Tally, scores: Vec<f64>, limit: u64, keep_ties: bool = false) -> Vec<(f64, u64)> {
     if limit == 0 { return [] }
     let floor = score_floor(scores, limit)
     let out: Vec<(f64, u64)> = Vec.with_capacity<(f64, u64)>(std.num.min(limit, scores.len()))
@@ -1252,7 +1295,7 @@ fn select_top_k(c: Catalog, all: Tally, scores: Vec<f64>, limit: u64) -> Vec<(f6
         if scores[g] != 0.0 && scores[g] >= floor { out.push((scores[g], g)) }
     }
     out.sort_by { x, y => raw_order(c, all, x, y) }
-    if out.len() > limit { out.truncate(limit) }
+    if !keep_ties && out.len() > limit { out.truncate(limit) }
     out
 }
 
@@ -1354,7 +1397,7 @@ priv fn reorder(c: Catalog, segs: Vec<Segment>, all: Tally, q: Query, terms: Ter
     }
     for k in 0..ranked.len() {
         let sh = if k < look { share[k] } else { 0.0 }
-        ranked[k].0 *= 0.02 + sh
+        ranked[k].0 *= TAIL_FACTOR + sh
         if sh == 0.0 { continue }
         let g = ranked[k].1
         let file = all.keys[g] >> 32
@@ -1528,99 +1571,181 @@ priv fn cached_text(segs: Vec<Segment>, mut cache: ViewCache, n: u64, i: u64, mu
     try { cache.unpack(segs, n, i, mut u)?; true } catch { Damaged {} => false }
 }
 
-/// Groups the stretches by session, best first, as many as were asked for. Copies of an already
-/// admitted stretch collapse into `also` on the first result, while a forked session with its own
-/// unique matching stretch further down still earns a slot of its own.
-fn gather(c: Catalog, segs: Vec<Segment>, segment_files: Vec<Vec<u32>>, all: Tally, ranked: Vec<(f64, u64)>, q: Query) -> (Vec<Found>, bool) needs { std.sys.Fs } {
-    // Every message typed is an answer of its own, however many are from one session.
+/// Tracks distinct `QUOTE_OPENING`-byte openings for text quotes, stopping once `quotes()`'s
+/// prefix (past exact score ties and `is_fuller`'s 0.99 window) is complete.
+/// Never count more openings than quotes() can display before its budget check.
+/// Only the first pick is counted. Extra picks and exhausted checks can delay
+/// stopping. Keep the 1% promotion window open for fuller copies.
+priv struct QuoteTracker {
+    want: u64,
+    seen_any: bool = false,
+    top_score: f64 = 0.0,
+    cutoff_min: f64 = 0.0,
+    cutoff_want: f64 = 0.0,
+    distinct: u64 = 0,
+    checks: u64 = 0,
+    max_checks: u64,
+    hashes: Set<u64>,
+    openings: Set<str>,
+    buf: std.bytes.Bytes,
+}
+
+priv fn QuoteTracker.new(want: u64) -> QuoteTracker {
+    let max_checks = std.num.max(64u64, scaled_limit(want, 6))
+    QuoteTracker { want, max_checks, hashes: Set.new(), openings: Set.new(), buf: std.bytes.Bytes.new() }
+}
+
+priv fn QuoteTracker.done(qt: QuoteTracker, score: f64) -> bool {
+    if qt.distinct >= qt.want && score < qt.cutoff_want * 0.99 { return true }
+    qt.distinct >= QUOTE_MIN_SHOWN && qt.top_score > 0.0 && score < std.num.min(qt.cutoff_min * 0.99, qt.top_score * QUOTE_FLOOR * 0.99)
+}
+
+priv fn QuoteTracker.record(mut qt: QuoteTracker, score: f64, segs: Vec<Segment>, p0: Pick, allow_read: bool, mut cache: ViewCache, mut u: Unpacked) needs { std.sys.Fs } {
+    if !qt.seen_any { qt.seen_any = true; qt.top_score = score }
+    if qt.distinct >= qt.want || qt.checks >= qt.max_checks { return }
+    let (pseg, pdoc) = (p0.seg.to_u64(), p0.doc.to_u64())
+    // A cold read can evict a block needed for copy checks. Only probe
+    // long, multi-word prompt matches until the score floor can stop us.
+    // Skipping an opening can delay stopping but never removes a match.
+    let cold = u.seg != pseg || pdoc < u.first || pdoc >= u.end
+    if cold && (!allow_read || p0.len.to_u64() < COPY_MIN || qt.distinct >= QUOTE_MIN_SHOWN) { return }
+    qt.checks += 1
+    if cold && !cached_text(segs, mut cache, pseg, pdoc, mut u) {
+        qt.want = 0
+        return
+    }
+    let raw = u.text(pdoc)
+    if !qt.hashes.insert(std.hash.wyhash(raw, 0)) { return }
+    qt.buf.clear()
+    put_flat(raw, QUOTE_OPENING, mut qt.buf)
+    if qt.openings.insert(qt.buf.to_str() ?? "") {
+        qt.distinct += 1
+        if qt.distinct == QUOTE_MIN_SHOWN { qt.cutoff_min = score }
+        if qt.distinct == qt.want { qt.cutoff_want = score }
+    }
+}
+
+/// Incremental state for `gather`, so a truncated search that needs the tail can continue
+/// directly from `remaining_ranked` without redoing copy checks or unpacking the prefix twice.
+struct Gatherer {
+    found: Vec<Found>,
+    full: u64,
+    qt: QuoteTracker,
+    of: Vec<u64>,
+    copy_of: Vec<u64>,
+    seen: CopyMap,
+    segs_of: Map<u64, Vec<u64>>,
+    u: Unpacked,
+    tail_left: u64,
+}
+
+fn Gatherer.new(sources_len: u64, q: Query) -> Gatherer {
+    let dedup = q.within.len() == 0
+    Gatherer {
+        found: [],
+        full: 0,
+        qt: QuoteTracker.new(q.quote_limit),
+        // The result each source belongs to, once known; one past the last for none.
+        of: Vec.filled(sources_len, u64.MAX),
+        // First result a source copied, so later copied stretches from that fork do not sneak in.
+        copy_of: if dedup { Vec.filled(sources_len, u64.MAX) } else { [] },
+        seen: CopyMap.new(),
+        segs_of: Map.new(),
+        u: Unpacked.new(),
+        tail_left: 32,
+    }
+}
+
+fn Gatherer.feed(mut s: Gatherer, c: Catalog, segs: Vec<Segment>, segment_files: Vec<Vec<u32>>, all: Tally, ranked: Vec<(f64, u64)>, q: Query, mut cache: ViewCache) -> bool needs { std.sys.Fs } {
     let most = q.per_session()
     let dedup = q.within.len() == 0
     let only_first = q.only != 0
-    let found: Vec<Found> = []
-    let full: u64 = 0
-    // The result each source belongs to, once known; one past the last for none.
-    let of: Vec<u64> = Vec.filled(c.sources.len(), u64.MAX)
-    // First result a source copied, so later copied stretches from that fork do not sneak in.
-    let copy_of: Vec<u64> = if dedup { Vec.filled(c.sources.len(), u64.MAX) } else { [] }
-    let seen = CopyMap.new()
-    let segs_of: Map<u64, Vec<u64>> = Map.new()
-    let cache = ViewCache.new()
-    defer ViewCache.close(move cache)
-    let u = Unpacked.new()
-    let tail_left: u64 = 32
-    let stopped = for (score, g) in ranked {
-        if full == q.limit {
-            if !dedup || found.len() == 0 || score < found[found.len() - 1].score * 0.95 || tail_left == 0 {
-                break true
+    // Commands often repeat across many blocks. Sample them only when
+    // already unpacked, and keep the single-word fast path free of probes.
+    let probe_prompts = q.only == 'm' && q.words.len() > 1
+    for (score, g) in ranked {
+        if s.qt.want > 0 && s.qt.done(score) { return true }
+        if s.full == q.limit {
+            if !dedup || s.found.len() == 0 || score < s.found[s.found.len() - 1].score * 0.95 || s.tail_left == 0 {
+                return true
             }
-            tail_left -= 1
+            s.tail_left -= 1
         }
         let file = all.keys[g] >> 32
-        let at = of[file]
+        let at = s.of[file]
         if at == u64.MAX {
-            for k in 0..found.len() {
-                if same_session(c.sources[found[k].file], c.sources[file]) { at = k; break }
+            for k in 0..s.found.len() {
+                if same_session(c.sources[s.found[k].file], c.sources[file]) { at = k; break }
             }
         }
-        if at >= found.len() && at != u64.MAX { continue }
+        if at >= s.found.len() && at != u64.MAX { continue }
         if at == u64.MAX {
-            if found.len() == q.limit {
-                if !dedup || score < found[found.len() - 1].score * 0.95 {
-                    of[file] = q.limit
+            if s.found.len() == q.limit {
+                let floor_score = s.found[s.found.len() - 1].score
+                if !dedup || score < floor_score * 0.95 {
+                    s.of[file] = q.limit
                     continue
                 }
                 let lr = stretch_lr(all, g, only_first)
-                if seen.check(segs, mut cache, all, g, lr, only_first, 0, false, mut u).0 is .Some(owner) {
-                    add_also(c, mut found[owner].also, found[owner].file, file)
+                if s.seen.check(segs, mut cache, all, g, lr, only_first, 0, false, mut s.u).0 is .Some(owner) {
+                    add_also(c, mut s.found[owner].also, s.found[owner].file, file)
                 }
                 continue
             }
             let lr = if dedup { stretch_lr(all, g, only_first) } else { 0 }
-            let known_copy = dedup && copy_of[file] != u64.MAX
-            let (dup, h) = seen.check(segs, mut cache, all, g, lr, only_first, found.len(), !known_copy, mut u)
+            let known_copy = dedup && s.copy_of[file] != u64.MAX
+            let (dup, h) = s.seen.check(segs, mut cache, all, g, lr, only_first, s.found.len(), !known_copy, mut s.u)
             let dup_owner: Option<u64> = match dup {
                 .Some(owner) => .Some(owner),
-                .None => if known_copy && lr != 0 && stretch_in_session(segs, segment_files, mut cache, all, g, found[copy_of[file]].file, found[copy_of[file]].matches[0].picks[0].seg.to_u64(), mut segs_of, only_first, mut u) {
-                    seen.put(lr, h, copy_of[file], g)
-                    .Some(copy_of[file])
+                .None => if known_copy && lr != 0 && stretch_in_session(segs, segment_files, mut cache, all, g, s.found[s.copy_of[file]].file, s.found[s.copy_of[file]].matches[0].picks[0].seg.to_u64(), mut s.segs_of, only_first, mut s.u) {
+                    s.seen.put(lr, h, s.copy_of[file], g)
+                    .Some(s.copy_of[file])
                 } else { .None },
             }
             if dup_owner is .Some(owner) {
-                let old = found[owner].file
-                if found[owner].matches.len() == 1 && score >= found[owner].score * 0.99 && !same_session(c.sources[old], c.sources[file]) && is_fuller(c.sources[file], c.sources[old]) {
-                    found[owner].file = file
-                    found[owner].matches[0] = Match { file, began: all.keys[g] & 4_294_967_295, score, picks: picks_of(all, g) }
-                    of[old] = u64.MAX
-                    of[file] = owner
-                    copy_of[old] = owner
-                    add_also(c, mut found[owner].also, file, old)
+                let old = s.found[owner].file
+                if s.found[owner].matches.len() == 1 && score >= s.found[owner].score * 0.99 && !same_session(c.sources[old], c.sources[file]) && is_fuller(c.sources[file], c.sources[old]) {
+                    s.found[owner].file = file
+                    s.found[owner].matches[0] = Match { file, began: all.keys[g] & 4_294_967_295, score, picks: picks_of(all, g) }
+                    s.of[old] = u64.MAX
+                    s.of[file] = owner
+                    s.copy_of[old] = owner
+                    add_also(c, mut s.found[owner].also, file, old)
+                    // A known copy can promote a different stretch of the owner.
+                    // Its old opening may no longer be present, so finish the scan.
+                    s.qt.want = 0
                 } else {
-                    if copy_of[file] == u64.MAX { copy_of[file] = owner }
-                    add_also(c, mut found[owner].also, old, file)
+                    if s.copy_of[file] == u64.MAX { s.copy_of[file] = owner }
+                    add_also(c, mut s.found[owner].also, old, file)
                 }
                 continue
             }
-            at = found.len()
-            found.push(Found { file, score, matches: [], sources: [], also: [] })
-            if known_copy && lr != 0 { seen.put(lr, h, at, g) }
+            at = s.found.len()
+            s.found.push(Found { file, score, matches: [], sources: [], also: [] })
+            if known_copy && lr != 0 { s.seen.put(lr, h, at, g) }
         } else {
-            if dedup && (found.len() < q.limit || found[at].matches.len() < most) {
+            if dedup && (s.found.len() < q.limit || s.found[at].matches.len() < most) {
                 let lr = stretch_lr(all, g, only_first)
-                if seen.check(segs, mut cache, all, g, lr, only_first, at, found.len() < q.limit, mut u).0 is .Some(owner) {
+                if s.seen.check(segs, mut cache, all, g, lr, only_first, at, s.found.len() < q.limit, mut s.u).0 is .Some(owner) {
                     if owner != at { continue }
                 }
             }
-            if found[at].matches.len() == most { continue }
+            if s.found[at].matches.len() == most { continue }
         }
         // Only remember a file once it contributes a match. A skipped
         // copy may belong to a session that later gives way to a fuller one.
-        of[file] = at
-        found[at].matches.push(Match { file, began: all.keys[g] & 4_294_967_295, score, picks: picks_of(all, g) })
-        if found[at].matches.len() == most { full += 1 }
-    } else { false }
+        s.of[file] = at
+        s.found[at].matches.push(Match { file, began: all.keys[g] & 4_294_967_295, score, picks: picks_of(all, g) })
+        if s.qt.want > 0 { s.qt.record(score, segs, all.picks[g * PICKS], probe_prompts, mut cache, mut s.u) }
+        if s.found[at].matches.len() == most { s.full += 1 }
+    }
+    false
+}
+
+fn Gatherer.finish(mut s: Gatherer, c: Catalog, segment_files: Vec<Vec<u32>>) -> Vec<Found> {
     // A forked copy that later earned its own slot on a unique stretch no longer belongs in `also`.
-    let lead_files: Vec<u64> = [f.file for f in found]
-    for f in mut found {
+    let lead_files: Vec<u64> = [f.file for f in s.found]
+    for f in mut s.found {
         if f.also.len() == 0 { continue }
         let kept: Vec<(u64, bool)> = []
         for (a, tw) in f.also {
@@ -1630,9 +1755,9 @@ fn gather(c: Catalog, segs: Vec<Segment>, segment_files: Vec<Vec<u32>>, all: Tal
         f.also = kept
     }
     let wanted: Set<str> = Set.new()
-    for f in mut found {
+    for f in mut s.found {
         if f.matches.len() > 0 {
-            f.lead_segments = file_segs(segment_files, f.matches[0].file, mut segs_of)
+            f.lead_segments = file_segs(segment_files, f.matches[0].file, mut s.segs_of)
         }
         // The main transcript takes precedence. Without one, the heading
         // comes from the first source, so put the best matching helper there.
@@ -1644,7 +1769,7 @@ fn gather(c: Catalog, segs: Vec<Segment>, segment_files: Vec<Vec<u32>>, all: Tal
     }
     for i in 0..c.sources.len() {
         if c.sources[i].dead || !wanted.contains(c.sources[i].session) { continue }
-        for f in mut found {
+        for f in mut s.found {
             if c.sources[i].session == c.sources[f.file].session {
                 if same_session(c.sources[i], c.sources[f.file]) {
                     if i != f.file || c.sources[i].sub.len() == 0 { f.sources.push(i) }
@@ -1658,7 +1783,18 @@ fn gather(c: Catalog, segs: Vec<Segment>, segment_files: Vec<Vec<u32>>, all: Tal
             }
         }
     }
-    (found, stopped)
+    std.mem.take(mut s.found)
+}
+
+/// Groups the stretches by session, best first, as many as were asked for. Copies of an already
+/// admitted stretch collapse into `also` on the first result, while a forked session with its own
+/// unique matching stretch further down still earns a slot of its own.
+fn gather(c: Catalog, segs: Vec<Segment>, segment_files: Vec<Vec<u32>>, all: Tally, ranked: Vec<(f64, u64)>, q: Query) -> (Vec<Found>, bool) needs { std.sys.Fs } {
+    let g = Gatherer.new(c.sources.len(), q)
+    let cache = ViewCache.new()
+    defer ViewCache.close(move cache)
+    let stopped = g.feed(c, segs, segment_files, all, ranked, q, mut cache)
+    (g.finish(c, segment_files), stopped)
 }
 
 /// Hash of each query word and its other forms to its index in `q.words`.

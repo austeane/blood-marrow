@@ -298,3 +298,29 @@ test "200 segments open, search, show and close cleanly without leaking descript
         provide { FewFiles(free + 2) } { assert read_200(h.path)? == 200 }
     }? }
 }
+
+test "a damaged block cannot masquerade as the last successful unpack" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), "${said("first line")}${said("second line")}")?
+        let _ = h.run(["index"])?
+        let path = h.segments()?[0].clone()
+        let good = Segment.open(path)?
+        defer Segment.close(move good)
+
+        // Keep the compressed frame valid, but claim a longer first document.
+        let bytes = std.sys.Fs.read(path)?
+        bytes[good.docs + 15] = 1
+        let broken = "${h.path}/broken"
+        std.sys.Fs.write(broken, bytes)?
+        let bad = Segment.open(broken)?
+        defer Segment.close(move bad)
+
+        let u = Unpacked.new()
+        good.unpack(0, 0, mut u)?
+        assert u.end >= 2 && std.bytes.to_str(u.text(0))? == "first line"
+        let damaged = try { bad.unpack(1, 0, mut u)?; false } catch { Damaged {} => true }
+        assert damaged && u.seg != 0
+        good.unpack(0, 1, mut u)?
+        assert std.bytes.to_str(u.text(1))? == "second line"
+    }? }
+}

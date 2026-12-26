@@ -27,7 +27,12 @@ test "select_top_k preserves exact tie order across the 1200 boundary" {
     full.sort_by { x, y => if x.0 > y.0 { .Less } else if x.0 < y.0 { .Greater } else { .Equal } }
     for limit in [1200u64, 1536, 2000, 3000] {
         let got = select_top_k(c, all, scores, limit)
+        let tied = select_top_k(c, all, scores, limit, true)
         let want = std.num.min(limit, full.len())
+        let end = want
+        while end < full.len() && full[end].0 == full[want - 1].0 { end += 1 }
+        assert tied.len() == end
+        for i in 0..end { assert tied[i] == full[i] }
         assert got.len() == want
         for i in 0..want {
             assert got[i].0 == full[i].0 && got[i].1 == full[i].1
@@ -109,7 +114,7 @@ test "trim_after_last prevents fallen top-1200 stretches from stopping gather be
 
         // With `trim_after_last`, `ranked` ends right at `last` (1,535), `gather` sees only 5 sessions and
         // returns `stopped = false`, so `!stopped` triggers the full pass and finds session 6 (score 1.50).
-        trim_after_last(mut ranked, last)
+        let _ = trim_after_last(mut ranked, last)
         assert ranked[ranked.len() - 1].1 == last
         let (trimmed_found, trimmed_stopped) = gather(catalog, segments, [], all, ranked, query)
         assert !trimmed_stopped
@@ -326,4 +331,261 @@ test "tied commands in one turn follow the line and block in their transcript" {
     }
     let best = select_top_k(c, all, [1.0, 1.0, 1.0], 2)
     assert best.len() == 2 && best[0].1 == 2 && best[1].1 == 1
+}
+
+test "quotes mode stops on openings and floor but scans through promotions" {
+    provide { Real } { at_home { mut h =>
+        let repeated = std.bytes.Bytes.new()
+        for k in 0..50u64 {
+            repeated.push_str(said("walrus status"))
+            repeated.push_str(called("r$k", "walrus check"))
+            repeated.push_str(gave("r$k", "ok"))
+        }
+        put(h.file("rep"), repeated.to_str()?)?
+        let prefix = "walrus walrus shared opening phrase that spans more than sixty chars"
+        for k in 0..4u64 {
+            put(h.file("sh$k"), said("$prefix ending$k", session: "sh$k"))?
+        }
+        for k in 0..10u64 {
+            let tag = four_digits(k)
+            let cmd = called("c$tag", "walrus distinct cmd $tag --long-option-to-exercise-copy-checking").replace("\"sessionId\": \"a\"", "\"sessionId\": \"s$tag\"")
+            let body = "${said("walrus distinct prompt $tag padded to require cross-session copy checking", session: "s$tag")}$cmd${gave("c$tag", "done", "s$tag")}"
+            put(h.file("s$tag"), body)?
+        }
+        let promo_text = "walrus promoted copy exceeding sixty bytes so exact copy dedup triggers cleanly"
+        put(h.file("pshort"), said(promo_text, session: "pshort"))?
+        let pfull = "${said(promo_text, session: "pfull")}${said("later reply", Who { session: "pfull", role: "assistant" }).replace("2026-12-01", "2026-12-02")}"
+        put(h.file("pfull"), pfull)?
+
+        let mine = h.run(["walrus", "--mine", "--limit", "12"])?
+        assert mine.lines().len() == 12
+        assert mine.contains("walrus status") && mine.contains("(also ") && mine.contains("+1 more")
+        let cmds = h.run(["walrus", "--commands", "--limit", "11"])?
+        assert cmds.lines().len() == 11 && cmds.contains("walrus check") && cmds.contains("walrus distinct cmd 0000")
+
+        // Compare early stopping with a full gather on the same indexed picks.
+        let segs: Vec<Segment> = []
+        defer close_all(move segs)
+        let cat = open_index(h.path, .None, mut segs)?
+        let v = segs[0].view()?
+        defer View.close(move v)
+        let rep_picks: Vec<(u64, Pick)> = []
+        let distinct_picks: Vec<(u64, Pick)> = []
+        let command_picks: Vec<(u64, Pick)> = []
+        let short_pick: Option<(u64, Pick)> = .None
+        let full_pick: Option<(u64, Pick)> = .None
+        for i in 0..segs[0].count() {
+            let d = v.doc(i)
+            let sess = cat.sources[d.file].session
+            let p = Pick { score: 1.0, seg: 0, doc: i.to_u32(), len: d.len.to_u32(), line: d.line.to_u32(), role: d.role }
+            if d.role == 'c' && d.len >= COPY_MIN { command_picks.push((d.file, p)) }
+            if d.role != 'm' { continue }
+            if sess == "a" { rep_picks.push((d.file, p)) }
+            else if sess.starts_with("s0") { distinct_picks.push((d.file, p)) }
+            else if sess == "pshort" { short_pick = .Some((d.file, p)) }
+            else if sess == "pfull" { full_pick = .Some((d.file, p)) }
+        }
+        assert rep_picks.len() == 50 && distinct_picks.len() >= 6
+
+        // 1. Skip 50 cold short repeats while tracking, then stop after four long openings.
+        // The short text must still appear in the rendered result.
+        let a_all = Tally.new()
+        let a_ranked: Vec<(f64, u64)> = []
+        for k in 0..rep_picks.len() {
+            let (f, p) = rep_picks[k]
+            let g = a_all.stretch((f << 32) | k)
+            a_all.picks[g * PICKS] = Pick { score: 2.0, ..p }
+            a_ranked.push((2.0, g))
+        }
+        for k in 0..5u64 {
+            let (f, p) = distinct_picks[k]
+            let sc = if k < 4 { 1.0 } else { 0.90 }
+            let g = a_all.stretch((f << 32) | k)
+            a_all.picks[g * PICKS] = Pick { score: sc, ..p }
+            a_ranked.push((sc, g))
+        }
+        let qa = Query.new()
+        qa.words = ["walrus", "distinct"]
+        qa.only = 'm'
+        qa.limit = 60
+        qa.quote_limit = 4
+        let (fa, stop_a) = gather(cat, segs, [], a_all, a_ranked, qa)
+        assert stop_a && fa.len() == 5 && fa[0].matches.len() == 50
+
+        qa.quote_limit = 0
+        let (full, _) = gather(cat, segs, [], a_all, a_ranked, qa)
+        assert full.len() > fa.len()
+        let cache = ViewCache.new()
+        defer ViewCache.close(move cache)
+        let u = Unpacked.new()
+        let early = std.bytes.Bytes.new()
+        let complete = std.bytes.Bytes.new()
+        quotes(cat, segs, mut cache, fa, qa, 4, mut u, mut early)?
+        quotes(cat, segs, mut cache, full, qa, 4, mut u, mut complete)?
+        assert early.to_str()?.contains("walrus status") && early.to_str()? == complete.to_str()?
+
+        // A short text on a cold block cannot trigger a speculative unpack.
+        // Its opening can count once another reader has fetched the block.
+        qa.quote_limit = 1
+        let probe = Gatherer.new(cat.sources.len(), qa)
+        let _ = probe.feed(cat, segs, [], a_all, [a_ranked[0]], qa, mut cache)
+        assert probe.u.seg == u64.MAX && probe.qt.checks == 0
+        let short = rep_picks[1].1
+        cache.unpack(segs, short.seg.to_u64(), short.doc.to_u64(), mut probe.u)?
+        let _ = probe.feed(cat, segs, [], a_all, [a_ranked[1]], qa, mut cache)
+        assert probe.qt.distinct == 1 && probe.found[0].matches.len() == 2
+
+        // 2. QUOTE_FLOOR stops after QUOTE_MIN_SHOWN (3) distinct openings once score drops below top * QUOTE_FLOOR * 0.99.
+        let b_all = Tally.new()
+        let b_ranked: Vec<(f64, u64)> = []
+        for k in 0..4u64 {
+            let (f, p) = distinct_picks[k]
+            let sc = if k < 3 { 1.0 } else { 0.30 }
+            let g = b_all.stretch((f << 32) | k)
+            b_all.picks[g * PICKS] = Pick { score: sc, ..p }
+            b_ranked.push((sc, g))
+        }
+        let qb = Query.new()
+        qb.only = 'm'
+        qb.limit = 48
+        qb.quote_limit = 12
+        qb.words = ["walrus"]
+        let single = Gatherer.new(cat.sources.len(), qb)
+        let _ = single.feed(cat, segs, [], b_all, [b_ranked[0]], qb, mut cache)
+        assert single.u.seg == u64.MAX && single.qt.checks == 0
+        qb.words = ["walrus", "distinct"]
+        qb.only = 'c'
+        let command = Gatherer.new(cat.sources.len(), qb)
+        let cmd_all = Tally.new()
+        assert command_picks.len() > 0
+        let (file, call) = command_picks[0]
+        let slot = cmd_all.stretch(file << 32)
+        cmd_all.picks[slot * PICKS] = call
+        let _ = command.feed(cat, segs, [], cmd_all, [(1.0, slot)], qb, mut cache)
+        assert command.u.seg == u64.MAX && command.qt.checks == 0
+        qb.only = 'm'
+        let (fb, stop_b) = gather(cat, segs, [], b_all, b_ranked, qb)
+        assert stop_b && fb.len() == 3
+
+        // 3. A promotion invalidates the opening tracker, even with a lower-scoring tail.
+        let .Some((sf, sp)) = short_pick else { assert false; return }
+        let .Some((ff, fp)) = full_pick else { assert false; return }
+        let c_all = Tally.new()
+        let c_ranked: Vec<(f64, u64)> = []
+        let promo_rows: Vec<(u64, Pick, f64)> = [
+            (sf, sp, 1.0),
+            (ff, fp, 0.995),
+            (distinct_picks[0].0, distinct_picks[0].1, 0.986),
+            (distinct_picks[1].0, distinct_picks[1].1, 0.90),
+        ]
+        for k in 0..promo_rows.len() {
+            let (f, p, sc) = promo_rows[k]
+            let g = c_all.stretch((f << 32) | k)
+            c_all.picks[g * PICKS] = Pick { score: sc, ..p }
+            c_ranked.push((sc, g))
+        }
+        let qc = Query.new()
+        qc.words = ["walrus", "promoted"]
+        qc.only = 'm'
+        qc.limit = 4
+        qc.quote_limit = 1
+        let (fc, stop_c) = gather(cat, segs, [], c_all, c_ranked, qc)
+        assert !stop_c && fc.len() == 3 && fc[0].file == ff
+        qc.quote_limit = 0
+        let (reference, _) = gather(cat, segs, [], c_all, c_ranked, qc)
+        early.clear()
+        complete.clear()
+        quotes(cat, segs, mut cache, fc, qc, 1, mut u, mut early)?
+        quotes(cat, segs, mut cache, reference, qc, 1, mut u, mut complete)?
+        assert early.len() > 0 && early.to_str()? == complete.to_str()?
+    }? }
+}
+
+test "incremental gather continuation matches full ranking across truncated boundary" {
+    provide { Real } {
+        let sources: Vec<Source> = [Source { path: "/tmp/k$i.jsonl", session: "k-$i" } for i in 0..7u64]
+        sources[5].session = "early-k-5"
+        let catalog = Catalog { parts: [], sources }
+        let all = Tally.new()
+        let raw_scores: Vec<f64> = []
+        for g in 0..1620u64 {
+            let file: u64 = if g < 10 { g / 2 }
+                else if g < 12 { 5 }
+                else if g >= 1536 && g < 1538 { 6 }
+                else { 0 }
+            let slot = all.stretch((file << 32) | g)
+            let initial: f64 = if g < 10 { 100.0 }
+                else if g < 50 { 95.0 }
+                else if g < 1536 { 80.0 - g.to_f64() * 0.001 }
+                else { 20.0 - (g - 1536).to_f64() * 0.001 }
+            all.picks[slot * PICKS] = Pick { score: initial, seg: 0, doc: g.to_u32(), len: 20, role: 'm' }
+            raw_scores.push(initial)
+        }
+        let ranked = select_top_k(catalog, all, raw_scores, 1536)
+        let last = ranked[ranked.len() - 1].1
+        for elem in mut ranked { elem.0 = fallen_rescore(elem) }
+        ranked.sort_by { x, y => if x.0 > y.0 { .Less } else if x.0 < y.0 { .Greater } else { .Equal } }
+        let fallen = trim_after_last(mut ranked, last)
+
+        let q = Query.new()
+        // File 5 falls below the cutoff and ties the first omitted row
+        // (file 6) at 0.40. The continuation must retain both in that order.
+        q.limit = 7
+        let segments: Vec<Segment> = []
+        defer close_all(move segments)
+        let g = Gatherer.new(catalog.sources.len(), q)
+        let cache = ViewCache.new()
+        defer ViewCache.close(move cache)
+        let stopped = g.feed(catalog, segments, [], all, ranked, q, mut cache)
+        assert !stopped
+        let rest = remaining_ranked(catalog, all, raw_scores, raw_scores[last], fallen, true)
+        let _ = g.feed(catalog, segments, [], all, rest, q, mut cache)
+        let inc_found = g.finish(catalog, [])
+
+        let full_ranked = select_top_k(catalog, all, raw_scores, raw_scores.len())
+        for elem in mut full_ranked { elem.0 = fallen_rescore(elem) }
+        full_ranked.sort_by { x, y => if x.0 > y.0 { .Less } else if x.0 < y.0 { .Greater } else { .Equal } }
+        let (full_found, _) = gather(catalog, segments, [], all, full_ranked, q)
+
+        assert inc_found.len() == 7 && inc_found.len() == full_found.len()
+        assert inc_found[5].file == 5 && inc_found[6].file == 6
+        assert inc_found[5].score == inc_found[6].score
+        for i in 0..inc_found.len() {
+            assert inc_found[i].file == full_found[i].file
+            assert inc_found[i].score == full_found[i].score
+            assert inc_found[i].also == full_found[i].also
+            assert inc_found[i].matches.len() == full_found[i].matches.len()
+            for j in 0..inc_found[i].matches.len() {
+                assert inc_found[i].matches[j].score == full_found[i].matches[j].score
+                assert inc_found[i].matches[j].began == full_found[i].matches[j].began
+            }
+        }
+    }
+}
+
+test "an older command copy beyond the cutoff survives real rescoring" {
+    provide { Real } { at_home { mut h =>
+        let cmd = "walrus beacon --check --all-features --target production --verbose"
+        let buf = std.bytes.Bytes.new()
+        for k in 0..1550u64 {
+            let tag = four_digits(k)
+            buf.push_str(said("run the check"))
+            buf.push_str(called("c$tag", cmd))
+            buf.push_str(gave("c$tag", "ok"))
+        }
+        put(h.file("a"), buf.to_str()?)?
+        let copy = "${said("run the check")}${called("copy", cmd)}${gave("copy", "ok")}"
+        put(h.file("b"), copy.replace("\"sessionId\": \"a\"", "\"sessionId\": \"older123\"").replace("2026-12-01", "2026-10-01"))?
+
+        // The default window ends before the older copy. A limit of 60
+        // fits all 1,551 stretches in the first window in both formats.
+        let text = h.run(["walrus", "beacon", "--commands"])?
+        assert text.contains("walrus beacon") && text == h.run(["walrus", "beacon", "--commands", "--limit", "60"])?
+        let hits = h.hits(["walrus", "beacon", "--commands"])?
+        let full = h.hits(["walrus", "beacon", "--commands", "--limit", "60"])?
+        assert hits.len() == 1 && full.len() == 1 && hits[0].also.len() == 1
+        assert hits[0].also == full[0].also && hits[0].session == full[0].session
+        assert hits[0].passages.len() == 12 && full[0].passages.len() == 60
+        for i in 0..12u64 { assert hits[0].passages[i].line == full[0].passages[i].line }
+    }? }
 }

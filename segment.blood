@@ -413,7 +413,12 @@ pub fn View.unpack(v: View, s: Segment, seg: u64, i: u64, mut u: Unpacked) needs
         at += docs.len(k)
     }
     u.starts.push(at)
-    if at > u.raw.len() { fail Damaged {} }
+    if at > u.raw.len() {
+        // The old block no longer owns raw or starts. A caller that
+        // recovers from Damaged must unpack it again.
+        u.seg = u64.MAX
+        fail Damaged {}
+    }
     u.seg = seg
     u.first = first
     u.end = end

@@ -661,7 +661,11 @@ priv fn find(home: str, move have: Option<Catalog>, f: Find)
     }
     let most = q.limit
     // Quotes that turn out to be repeats leave room for others.
-    if q.only != 0 && !f.json { q.limit = scaled_limit(most, 4) }
+    if q.only != 0 && !f.json {
+        q.limit = scaled_limit(most, 4)
+        // JSON needs the full scan for lower-scoring copies in `also`.
+        q.quote_limit = most
+    }
     let found = search(c, segs, mut q)?
     // The suggested command keeps the original filters, even if we widen the other results.
     let own_score = q.own_score
@@ -887,14 +891,14 @@ priv fn quotes(c: Catalog, segs: Vec<Segment>, mut cache: ViewCache, found: Vec<
     let used: u64 = 0
     for (p, k) in picks {
         let twin = found[k].twin
-        if shown.len() >= 3 && (used >= budget || (top > 0.0 && p.score < top * 0.35)) { break }
+        if shown.len() >= QUOTE_MIN_SHOWN && (used >= budget || (top > 0.0 && p.score < top * QUOTE_FLOOR)) { break }
         let (seg, doc) = (p.seg.to_u64(), p.doc.to_u64())
         cache.unpack(segs, seg, doc, mut u)?
         let hash = std.hash.wyhash(u.text(doc), 0)
         if seen.lookup(hash) is .Some(_) { continue }
         seen.insert(hash, true)
         let start = std.bytes.Bytes.new()
-        put_flat(u.text(doc), 60, mut start)
+        put_flat(u.text(doc), QUOTE_OPENING, mut start)
         let opening = start.to_str() ?? ""
         let at = for i in 0..shown.len() { if shown[i].opening == opening { break i } } else { shown.len() }
         let d = cache.doc(segs, seg, doc)?
