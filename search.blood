@@ -1299,7 +1299,8 @@ priv fn reorder(c: Catalog, segs: Vec<Segment>, all: Tally, q: Query, terms: Ter
         unique += 1
         for x in 0..PICKS { if all.picks[g * PICKS + x].score > 0.0 { best.push((k, all.picks[g * PICKS + x])) } }
     }
-    // Group `best` by segment so each worker maps a segment once, reuses one `Unpacked`, and unmaps it.
+    // Group `best` by segment, sort each group by `doc` for sequential block unpacking, and split
+    // large segment groups into contiguous doc-ordered chunks so skewed indexes still fan out across workers.
     let seg_slot: Map<u64, u64> = Map.new()
     let seg_ids: Vec<u64> = []
     let groups: Vec<Vec<(u64, Pick)>> = []
@@ -1314,16 +1315,34 @@ priv fn reorder(c: Catalog, segs: Vec<Segment>, all: Tally, q: Query, terms: Ter
             },
         }
     }
-    let done = std.tasks.for_n_bounded(groups.len(), workers) { group => told_seg(segs[seg_ids[group]], groups[group].clone(), q, which) }
+    let chunk_max = std.num.max(16u64, (best.len() + workers - 1) / workers)
+    let tasks: Vec<(u64, u64, u64)> = []
+    for gi in 0..groups.len() {
+        groups[gi].sort_by { a, b =>
+            if a.1.doc < b.1.doc { .Less } else if a.1.doc > b.1.doc { .Greater }
+            else if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal }
+        }
+        let (parts, step) = work_parts(groups[gi].len(), chunk_max, workers)
+        for part in 0..parts {
+            let (from, end) = part_range(part, step, groups[gi].len())
+            if from < end { tasks.push((gi, from, end)) }
+        }
+    }
+    let done = std.tasks.for_n_bounded(tasks.len(), workers) { t =>
+        let (gi, from, end) = tasks[t]
+        told_seg(segs[seg_ids[gi]], [groups[gi][i] for i in from..end], q, which)
+    }
     let telling: Vec<Telling> = Vec.filled(best.len(), Telling { near: 0, names: 0, before: 0 })
     for k in 0..done.len() {
         let .Some(rows) = done[k].clone() else { fail Damaged {} }
         for (idx, t) in rows { telling[idx] = t }
     }
+    let all_words = all_words_mask(q.words.len())
     // Local neighbors suffice when one run holds every message from this file.
     let parts: Map<u64, Vec<RunSpan>> = Map.new()
     for k in 0..best.len() {
         let (r, pick) = best[k]
+        if all_words != 0 && telling[k].near == all_words { continue }
         let file = all.keys[ranked[r].1] >> 32
         if telling[k].run == c.sources[file].said { continue }
         let runs = run_spans(segs, mut cache, terms.segment_files, file, mut parts)?
@@ -1387,6 +1406,11 @@ struct Telling { near: u64, names: u64, before: u64, run: u64 = 0, lo: u64 = 0, 
 @derive(Copy)
 struct EarlierReply { doc: u64, words: u64 }
 
+/// Bitmask with one bit per query word when all words fit cleanly in a u64, or 0 otherwise.
+priv fn all_words_mask(count: u64) -> u64 {
+    if count == 0 || count > 64 { 0 } else if count == 64 { u64.MAX } else { (1u64 << count) - 1 }
+}
+
 /// A damaged text holds nothing here; showing it will say so.
 priv fn told(s: Segment, v: View, p: Pick, q: Query, which: Map<u64, u64>, mut prior: EarlierReply, mut u: Unpacked) -> Telling needs { std.sys.Fs } {
     let y = Telling { near: 0, names: 0, before: 0 }
@@ -1403,6 +1427,9 @@ priv fn told(s: Segment, v: View, p: Pick, q: Query, which: Map<u64, u64>, mut p
             if hit { y.names += 1 }
         }
     }
+    // When every query word already stands together here, `share_of_every` is 1.0 regardless of context.
+    let all_words = all_words_mask(q.words.len())
+    if all_words != 0 && y.near == all_words { return y }
     let d = v.doc(doc)
     let (from, end) = run_at(v, doc)
     y.run = end - from

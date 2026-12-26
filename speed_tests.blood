@@ -327,3 +327,53 @@ test "tied commands in one turn follow the line and block in their transcript" {
     let best = select_top_k(c, all, [1.0, 1.0, 1.0], 2)
     assert best.len() == 2 && best[0].1 == 2 && best[1].1 == 1
 }
+
+test "single-segment reorder chunking keeps earlier-reply ranking across worker counts" {
+    provide { Real } { at_home { mut h =>
+        // 24 sessions in one segment (> 16 picks) where "amber" only lives in the preceding assistant reply
+        // for odd sessions (`y.near != all_words`), so chunk boundaries must preserve `EarlierReply` ranking.
+        for i in 0..24u64 {
+            let sid = "ch${100 + i}"
+            let a = Who { session: sid.clone(), role: "assistant" }
+            let reply = if i % 2 == 1 { "amber glaze" } else { "plain glaze" }
+            let body = "${said("open fixture", session: sid.clone())}${said(reply, a)}${said("cobalt rail item$i", session: sid.clone())}${said("cobalt note item$i", a)}"
+            put(h.file(sid), body)?
+        }
+        let _ = h.run(["index"])?
+        let segs: Vec<Segment> = []
+        defer close_all(move segs)
+        let cat = open_index(h.path, .None, mut segs)?
+        assert segs.len() == 1
+        let expected: Vec<str> = []
+        for workers in [1u64, 4, 8] {
+            let q = Query.new()
+            q.ask("cobalt amber")
+            q.limit = 24
+            q.workers = workers
+            let found = search(cat, segs, mut q)?
+            let got: Vec<str> = [cat.sources[s.file].session.clone() for s in found]
+            assert got.len() == 24
+            if workers == 1 {
+                for j in 0..12 { assert (got[j][2..].parse_u64() ?? 0) % 2 == 1 }
+                expected = got
+            } else {
+                assert got == expected
+            }
+        }
+    }? }
+}
+
+test "all-words shortcut preserves compound names and handles 64+ word boundaries" {
+    assert all_words_mask(0) == 0 && all_words_mask(1) == 1
+    assert all_words_mask(63) == (1u64 << 63) - 1 && all_words_mask(64) == u64.MAX && all_words_mask(65) == 0
+    provide { Real } { at_home { mut h =>
+        put(h.file("plain"), said("cobalt then amber fixture", session: "plain"))?
+        put(h.file("joined"), said("cobalt-amber fixture", session: "joined"))?
+        let many = std.bytes.Bytes.new()
+        for i in 0..65u64 { many.push_str("w$i ") }
+        let long_q = many.to_str()?
+        put(h.file("long"), said(long_q, session: "long"))?
+        assert h.hits(["cobalt-amber"])?[0].session == "joined"
+        assert h.hits([long_q])?[0].session == "long"
+    }? }
+}
