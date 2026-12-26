@@ -79,3 +79,49 @@ test "a continuation transcript is not counted as a subagent in search headings"
         assert with_sub.contains(", 1 sub)") && !with_sub.contains(", 2 sub)")
     }? }
 }
+
+test "two helpers without their parent still print an address for the first matching line" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("agent-walnut"), from_sub("inspect the amber pulley", "yard0012", "walnut"))?
+        put(h.file("agent-willow"), from_sub("adjust the silver bracket", "yard0012", "willow"))?
+        let page = h.run(["bracket"])?
+        assert page.contains("yard0012 ")
+        assert page.contains("willow 1 brief: adjust the silver bracket")
+        assert h.run(["show", "willow", "1"])?.contains("1 brief: adjust the silver bracket")
+        let both = h.run(["pulley bracket"])?
+        assert both.contains("walnut 1 brief: inspect the amber pulley")
+        assert both.contains("willow 1 brief: adjust the silver bracket")
+        put(h.file("yard0012"), said("visit the shed", session: "yard0012"))?
+        assert h.run(["bracket"])?.contains("willow 1 brief: adjust the silver bracket")
+    }? }
+}
+
+test "a helper's line can be opened when its parent is missing and another helper has the same ending" {
+    provide { Real } { at_home { mut h =>
+        let first = "11111111c0030303"
+        let second = "22222222c0030303"
+        put(h.file("agent-$first"), from_sub("store the brass clamp", "notebook", first))?
+        put(h.file("agent-$second"), from_sub("move the iron hook", "notebook", second))?
+        let page = h.run(["clamp"])?
+        assert page.contains("notebook/$first 1 brief: store the brass clamp")
+        assert h.run(["show", "notebook/$first", "1"])?.contains("1 brief: store the brass clamp")
+        let why = h.refused(["show", "c0030303", "1"])?
+        assert why.contains(first) && why.contains(second)
+    }? }
+}
+
+test "a lone helper does not lose its working address to a helper with the same ending" {
+    provide { Real } { at_home { mut h =>
+        let first = "11111111c0030303"
+        put(h.file("agent-$first"), from_sub("store the amber handle", "notebook", first))?
+        let simple = h.run(["handle"])?
+        assert simple.contains("c0030303 1 brief: store the amber handle")
+        assert !simple.contains("notebook/$first")
+        let second = "22222222c0030303"
+        put(h.file("agent-$second"), from_sub("move the glass pane", "workbook", second))?
+        let page = h.run(["handle"])?
+        assert page.contains("notebook/$first 1 brief: store the amber handle")
+        assert h.run(["show", "notebook/$first", "1"])?.contains("1 brief: store the amber handle")
+        assert h.run(["show", "notebook", "1"])?.contains("1 brief: store the amber handle")
+    }? }
+}

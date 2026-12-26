@@ -989,7 +989,14 @@ priv fn line_of(c: Catalog, segs: Vec<Segment>, mut cache: ViewCache, seg: u64, 
     let id = id_of(c.sources[d.file], twin)
     out.push_str("  ")
     if multi { out.push_str("${when_day(d.at)} ") }
-    if id != lead_id { out.push_str("$id ") }
+    if id != lead_id { out.push_str("$id ") } else if c.sources[d.file].sub.len() > 0 {
+        // A heading without a main file still names the parent, not its leading helper.
+        let s = c.sources[d.file].clone()
+        if names_another(c, d.file, short(s.sub, true)) {
+            if twin { out.push_str("${s.account}/") }
+            out.push_str("${short(whole_id(s), s.agent is .Codex)}/${s.sub} ")
+        } else { out.push_str("$id ") }
+    }
     out.push_str("${d.line} ${role_name(d.role)}: ")
 }
 
