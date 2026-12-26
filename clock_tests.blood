@@ -37,3 +37,16 @@ test "the seconds in a local clock must be valid" {
         }
     }
 }
+
+test "a session spanning the same calendar day across two years is multi-day" {
+    provide { Real } { at_home { mut h =>
+        let this = std.num.parse_u64(local(std.sys.Clock.wall().ns)[0..4]) ?? 2026
+        let start = "${this}-12-01T15:00:00Z"
+        let end = "${this + 1}-12-01T19:00:00Z"
+        let l1 = said("the osprey yearstart", session: "span0001").replace(STAMP, start)
+        let l2 = said("the osprey yearend", session: "span0001").replace(STAMP, end)
+        put(h.file("span0001"), "$l1$l2")?
+        let out = h.run(["osprey"])?
+        assert out.contains("1 Dec-1 Dec ${this + 1} ")
+    }? }
+}

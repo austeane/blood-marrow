@@ -50,7 +50,7 @@ pub fn compact_heading(c: Catalog, sources: Vec<u64>, twin: bool, also: Vec<(u64
     let last = if to > 0 { to } else { from }
     let from_d = when_day(from)
     let last_w = when(last)
-    let multi = from > 0 && to > from && !last_w.starts_with(from_d)
+    let multi = from > 0 && to > from && when_day(last) != from_d
     out.push_str("${if twin { "${s.account}/" } else { "" }}${short(s.session, s.agent is .Codex)} ")
     let title = title_of(c, sources)
     if title.len() > 0 { out.push_str(title) } else { put_flat(std.bytes.of_str(asked_first(s)), 80, mut out) }
