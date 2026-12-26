@@ -1,0 +1,87 @@
+namespace marrow
+
+test "a search keeps a waiting catalog whose format it cannot read" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("f0ca0012"), said("the chestnut pony", session: "f0ca0012"))?
+        h.run(["index"])?
+        let dir = "${h.path}/upgrading-1"
+        std.sys.Fs.make_dir_all("$dir/segments")?
+        put("$dir/catalog", "marrow 90\nnew layout\n")?
+        put("$dir/segments/0w0-0", "the only copy")?
+        let r = h.ran(["chestnut"])?
+        assert (std.sys.Fs.read_text("$dir/catalog") ?? "") == "marrow 90\nnew layout\n"
+        assert std.sys.Fs.read_text("$dir/segments/0w0-0")? == "the only copy"
+        std.test.assert_msg(r.err.contains(dir), "no warning about the unknown index: ${r.err}")
+        std.sys.Fs.rename(dir, "${h.path}/saved")?
+        assert h.finds("chestnut")?
+    }? }
+}
+
+test "an upgrade checks the waiting folders before moving an older index" {
+    provide { Real } { at_home { mut h =>
+        put_format(6, h.path)?
+        let dir = "${h.path}/upgrading-1"
+        std.sys.Fs.make_dir_all(dir)?
+        put("$dir/catalog", "inventory 6\nwest shelf\n")?
+        put("$dir/count", "three jars")?
+        let r = h.ran(["index"])?
+        assert (std.sys.Fs.read_text("$dir/catalog") ?? "") == "inventory 6\nwest shelf\n" && std.sys.Fs.read_text("$dir/count")? == "three jars"
+        assert r.err.contains(dir)
+        assert std.sys.Fs.read("${h.path}/catalog")? == std.sys.Fs.read("tests/format-6/catalog")?
+        assert std.sys.Fs.read("${h.path}/segments/0w0-0")? == std.sys.Fs.read("tests/format-6/segments/0w0-0")?
+        assert !std.sys.Fs.exists("${h.path}/upgrading-2")?
+        std.sys.Fs.rename(dir, "${h.path}/saved")?
+        assert h.finds("marmot")?
+    }? }
+}
+
+test "a link to another index is not an upgrade in this home" {
+    if std.os.windows() { return }
+    provide { Real } { at_home { mut h =>
+        let dir = "${h.path}/upgrading-1"
+        let other = "${h.path}/other"
+        put_format(6, other)?
+        link(other, dir)?
+        let r = h.ran(["index"])?
+        assert r.code != 0 && r.err.contains(dir)
+        assert std.sys.Fs.lstat(dir)?.kind is .Symlink && std.sys.Fs.exists("$other/catalog")?
+        assert !std.sys.Fs.exists("${h.path}/catalog")?
+        std.sys.Fs.rename(dir, "${h.path}/saved")?
+        put(h.file(), said("the heron came"))?
+        assert !h.finds("marmot")?
+    }? }
+}
+
+test "a catalog linked into a waiting folder stays separate" {
+    if std.os.windows() { return }
+    provide { Real } { at_home { mut h =>
+        let dir = "${h.path}/upgrading-1"
+        let other = "${h.path}/other"
+        put_format(6, dir)?
+        put_format(6, other)?
+        std.sys.Fs.remove("$dir/catalog")?
+        link("$other/catalog", "$dir/catalog")?
+        let r = h.ran(["index"])?
+        assert r.code != 0 && r.err.contains(dir)
+        assert std.sys.Fs.lstat("$dir/catalog")?.kind is .Symlink
+        assert std.sys.Fs.read("$other/catalog")? == std.sys.Fs.read("tests/format-6/catalog")?
+        assert !std.sys.Fs.exists("${h.path}/catalog")?
+    }? }
+}
+
+test "a waiting index cannot take the segments of a different folder" {
+    if std.os.windows() { return }
+    provide { Real } { at_home { mut h =>
+        let dir = "${h.path}/upgrading-1"
+        let other = "${h.path}/other"
+        std.sys.Fs.make_dir_all(dir)?
+        put_format(6, other)?
+        put("$dir/catalog", std.sys.Fs.read_text("$other/catalog")?)?
+        link("$other/segments", "$dir/segments")?
+        let r = h.ran(["index"])?
+        assert r.code != 0 && r.err.contains(dir)
+        assert std.sys.Fs.lstat("$dir/segments")?.kind is .Symlink
+        assert std.sys.Fs.read("$other/segments/0w0-0")? == std.sys.Fs.read("tests/format-6/segments/0w0-0")?
+        assert !std.sys.Fs.exists("${h.path}/catalog")?
+    }? }
+}

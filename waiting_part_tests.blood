@@ -1,0 +1,27 @@
+namespace marrow
+
+test "a catalog that lost its last lines cannot cost the owner the only remaining segment" {
+    provide { Real } { at_home { mut h =>
+        let dir = "${h.path}/upgrading-1"
+        put_format(6, dir)?
+        let part = std.sys.Fs.read("$dir/segments/0w0-0")?
+        put("$dir/catalog", "marrow 6\nnext\t1\t0\n")?
+        let old = "${h.path}/old-6"
+        let r = h.ran(["index"])?
+        assert (std.sys.Fs.read("$old/segments/0w0-0") ?? []) == part
+        assert std.sys.Fs.read_text("$old/catalog")? == "marrow 6\nnext\t1\t0\n"
+        assert r.err.contains(old) && !std.sys.Fs.exists(dir)?
+        put(h.file(), said("the heron came"))?
+        assert !h.finds("marmot")? && std.sys.Fs.read("$old/segments/0w0-0")? == part
+    }? }
+}
+
+test "a waiting empty index needs no backup" {
+    provide { Real } { at_home { mut h =>
+        let dir = "${h.path}/upgrading-1"
+        std.sys.Fs.make_dir_all("$dir/segments")?
+        put("$dir/catalog", "marrow 6\nnext\t1\t0\n")?
+        assert h.ran(["index"])?.code == 0
+        assert !std.sys.Fs.exists(dir)? && !std.sys.Fs.exists("${h.path}/old-6")?
+    }? }
+}

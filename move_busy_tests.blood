@@ -1,0 +1,82 @@
+namespace marrow
+
+test "an upgrade cannot take an occupied folder just because it lacks a catalog" {
+    provide { Real } { at_home { mut h =>
+        put_format(6, h.path)?
+        let dir = "${h.path}/upgrading-1"
+        std.sys.Fs.make_dir_all(dir)?
+        put("$dir/list", "two chairs")?
+        let r = h.ran(["index"])?
+        assert (std.sys.Fs.read_text("$dir/list") ?? "") == "two chairs"
+        assert r.code != 0 && r.err.contains(dir)
+        assert std.sys.Fs.read("${h.path}/catalog")? == std.sys.Fs.read("tests/format-6/catalog")?
+        assert std.sys.Fs.read("${h.path}/segments/0w0-0")? == std.sys.Fs.read("tests/format-6/segments/0w0-0")?
+        std.sys.Fs.rename(dir, "${h.path}/saved")?
+        assert h.finds("marmot")?
+    }? }
+}
+
+test "setting an index aside never replaces another file of the same name" {
+    provide { Real } { at_home { mut h =>
+        put_format(6, h.path)?
+        let catalog = "marrow 3\nearly layout\n"
+        put("${h.path}/catalog", catalog)?
+        let dir = "${h.path}/old-3"
+        std.sys.Fs.make_dir_all("$dir/segments")?
+        put("$dir/segments/0w0-0", "the earlier list")?
+        let r = h.ran(["index", "--fresh"])?
+        assert (std.sys.Fs.read("$dir/segments/0w0-0") ?? []) == std.bytes.of_str("the earlier list")
+        assert r.code != 0 && r.err.contains(dir)
+        assert std.sys.Fs.read_text("${h.path}/catalog")? == catalog && !std.sys.Fs.exists("$dir/catalog")?
+        assert std.sys.Fs.read("${h.path}/segments/0w0-0")? == std.sys.Fs.read("tests/format-6/segments/0w0-0")?
+        std.sys.Fs.rename(dir, "${h.path}/saved")?
+        assert h.ran(["index", "--fresh"])?.code == 0
+        assert std.sys.Fs.read_text("$dir/catalog")? == catalog
+        assert std.sys.Fs.read("$dir/segments/0w0-0")? == std.sys.Fs.read("tests/format-6/segments/0w0-0")?
+    }? }
+}
+
+test "an interrupted move of a known older index can finish" {
+    provide { Real } { at_home { mut h =>
+        put_format(6, h.path)?
+        let dir = "${h.path}/upgrading-1"
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.rename("${h.path}/segments", "$dir/segments")?
+        assert h.finds("marmot")? && !std.sys.Fs.exists(dir)?
+    }? }
+}
+
+test "different settings in the destination survive a fresh command" {
+    provide { Real } { at_home { mut h =>
+        put_format(6, h.path)?
+        put("${h.path}/catalog", "marrow 3\n")?
+        let dir = "${h.path}/old-3"
+        std.sys.Fs.make_dir_all(dir)?
+        put("$dir/ignore", "leave these out\n")?
+        let r = h.ran(["index", "--fresh"])?
+        assert std.sys.Fs.read_text("$dir/ignore")? == "leave these out\n"
+        assert r.code != 0 && r.err.contains(dir)
+        assert !std.sys.Fs.exists("$dir/roots")? && std.sys.Fs.exists("${h.path}/catalog")?
+        put("$dir/ignore", std.sys.Fs.read_text("${h.path}/ignore")?)?
+        assert h.ran(["index", "--fresh"])?.code == 0
+        assert std.sys.Fs.read_text("$dir/catalog")? == "marrow 3\n"
+    }? }
+}
+
+test "a link is not a partly moved folder of segments" {
+    if std.os.windows() { return }
+    provide { Real } { at_home { mut h =>
+        put_format(6, h.path)?
+        let dir = "${h.path}/upgrading-1"
+        let other = "${h.path}/other"
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.make_dir_all(other)?
+        link(other, "$dir/segments")?
+        let r = h.ran(["index"])?
+        assert std.sys.Fs.list(other)?.len() == 0
+        assert r.code != 0 && r.err.contains(dir)
+        assert std.sys.Fs.lstat("$dir/segments")?.kind is .Symlink && std.sys.Fs.exists("${h.path}/catalog")?
+        std.sys.Fs.rename(dir, "${h.path}/saved")?
+        assert h.finds("marmot")?
+    }? }
+}

@@ -1,0 +1,42 @@
+namespace marrow
+
+test "the notes beside a waiting index stay available after its texts have been copied" {
+    provide { Real } { at_home { mut h =>
+        let dir = "${h.path}/upgrading-1"
+        put_format(6, dir)?
+        put("$dir/notes", "four green leaves")?
+        let r = h.ran(["marmot"])?
+        let old = "${h.path}/old-6"
+        assert (std.sys.Fs.read_text("$old/notes") ?? "") == "four green leaves"
+        assert r.code == 0 && r.out.contains("marmot") && r.err.contains(old)
+        assert h.finds("marmot")? && !std.sys.Fs.exists(dir)? && !std.sys.Fs.exists("${old}-2")?
+    }? }
+}
+
+test "an upgrade keeps another program's files among the old segments" {
+    provide { Real } { at_home { mut h =>
+        put_format(6, h.path)?
+        put("${h.path}/segments/inventory", "yellow paper")?
+        let r = h.ran(["index"])?
+        let old = "${h.path}/old-6"
+        assert (std.sys.Fs.read_text("$old/segments/inventory") ?? "") == "yellow paper"
+        assert r.code == 0 && r.err.contains(old)
+        assert h.finds("marmot")? && !std.sys.Fs.exists("${h.path}/upgrading-1")?
+        assert std.sys.Fs.read_text("$old/segments/inventory")? == "yellow paper"
+    }? }
+}
+
+test "system files in the destination or old segments do not block or keep an upgrade" {
+    provide { Real } { at_home { mut h =>
+        put_format(6, h.path)?
+        for name in ["segments/.DS_Store", "segments/._0w0-0"] { put("${h.path}/$name", "system metadata")? }
+        let dir = "${h.path}/upgrading-1"
+        std.sys.Fs.make_dir_all("$dir/segments")?
+        for name in [".DS_Store", "Thumbs.db", "desktop.ini", "._catalog", "segments/.DS_Store"] {
+            put("$dir/$name", "system metadata")?
+        }
+        let r = h.ran(["index"])?
+        assert r.code == 0 && !r.err.contains("old-6")
+        assert h.finds("marmot")? && !std.sys.Fs.exists(dir)? && !std.sys.Fs.exists("${h.path}/old-6")?
+    }? }
+}

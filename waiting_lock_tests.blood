@@ -1,0 +1,21 @@
+namespace marrow
+
+test "a waiting index in use stays where the writer has it" {
+    provide { Real } { at_home { mut h =>
+        let dir = "${h.path}/upgrading-1"
+        put_format(6, dir)?
+        let original = std.sys.Fs.read("$dir/catalog")?
+        let part = std.sys.Fs.read("$dir/segments/0w0-0")?
+        {
+            let lock = std.sys.Fs.open("$dir/lock", .ReadWriteCreate)?
+            defer std.sys.close_quiet(move lock)
+            std.sys.Fs.lock(lock, .Exclusive)?
+            let r = h.ran(["index"])?
+            assert (std.sys.Fs.read("$dir/catalog") ?? []) == original
+            assert std.sys.Fs.read("$dir/segments/0w0-0")? == part
+            std.test.assert_msg(r.code != 0 && r.err.contains(dir), "should warn about the writer: ${r.err}")
+            assert !std.sys.Fs.exists("${h.path}/catalog")?
+        }
+        assert h.finds("marmot")? && !std.sys.Fs.exists(dir)?
+    }? }
+}

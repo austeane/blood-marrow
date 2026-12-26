@@ -1,0 +1,19 @@
+namespace marrow
+
+test "when only its last source is missing the old texts stay recoverable" {
+    provide { Real } { at_home { mut h =>
+        let dir = "${h.path}/upgrading-1"
+        put_format(6, dir)?
+        let lines = std.sys.Fs.read_text("$dir/catalog")?.lines()
+        let short = "${lines[0]}\n${lines[1]}\n${lines[2]}\n${lines[3]}\n"
+        put("$dir/catalog", short)?
+        let part = std.sys.Fs.read("$dir/segments/0w0-0")?
+        let r = h.ran(["index"])?
+        let saved = if std.sys.Fs.exists(dir)? { dir.clone() } else { "${h.path}/old-6" }
+        assert (std.sys.Fs.read("$saved/segments/0w0-0") ?? []) == part
+        assert std.sys.Fs.read_text("$saved/catalog")? == short
+        std.test.assert_msg(r.err.contains(saved), "indicate where the original is: ${r.err}")
+        let _ = h.ran(["index"])?
+        assert std.sys.Fs.read("$saved/segments/0w0-0")? == part
+    }? }
+}

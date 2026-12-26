@@ -306,7 +306,13 @@ priv fn upgrade(home: str)
     // A mistake in the settings comes up before anything is moved.
     let roots = load_roots(home)?
     let named = names_given(home)?
-    let from = waiting_indexes(home)?
+    let from = try { waiting_indexes(home)? } catch {
+        marrow.Refused { why } => {
+            if entry_kind("$home/catalog")? is .Some(.File) && kind_at(home)? is .Own { warn(why); return }
+            fail Refused { why }
+        }
+        std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
+    }
     if kind_at(home)? is .Older {
         from.push("$home/upgrading-${from.len() + 1}")
         set_aside(home, from[from.len() - 1])?
@@ -337,7 +343,7 @@ priv fn upgrade(home: str)
             let to = foreign_index(home, dir)?.aside
             std.sys.Fs.rename(dir, to)?
             flush_names(home)?
-            warn("part of the old index is damaged, so it stays in $to")
+            warn("part of the old index is damaged or holds other files, so it stays in $to")
         } else { std.sys.Fs.remove_tree(dir)? }
     }
 }

@@ -4,7 +4,7 @@ namespace marrow
 
 /// A previous run has already set the old index aside. Six transcripts are now
 /// gone, so the upgrade has to keep their texts before it can remove that folder.
-fn Home.waiting_upgrade(h: Home) needs { Outside } fails { std.sys.IoError, std.Malformed } {
+fn Home.waiting_upgrade(h: Home) needs { Outside } fails { std.sys.IoError, std.Malformed, marrow.Refused } {
     h.mostly_gone()?
     set_aside(h.path, "${h.path}/upgrading-1")?
     settle("/m")?
