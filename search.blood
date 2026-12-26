@@ -1169,7 +1169,8 @@ priv fn told_seg(s: Segment, picks: Vec<(u64, Pick)>, q: Query, which: Map<u64, 
     defer View.close(move v)
     let u = Unpacked.new()
     let out: Vec<(u64, Telling)> = Vec.with_capacity<(u64, Telling)>(picks.len())
-    for (idx, p) in picks { out.push((idx, told(s, v, p, q, which, mut u))) }
+    let prior = EarlierReply { doc: u64.MAX, words: 0 }
+    for (idx, p) in picks { out.push((idx, told(s, v, p, q, which, mut prior, mut u))) }
     .Some(out)
 }
 
@@ -1353,8 +1354,12 @@ priv fn share_of_every(own: u64, head: u64, before: u64, rare: Vec<f64>, every: 
 @derive(Copy)
 struct Telling { near: u64, names: u64, before: u64 }
 
+/// Several matches in a turn can use the same earlier reply in this segment.
+@derive(Copy)
+struct EarlierReply { doc: u64, words: u64 }
+
 /// A damaged text holds nothing here; showing it will say so.
-priv fn told(s: Segment, v: View, p: Pick, q: Query, which: Map<u64, u64>, mut u: Unpacked) -> Telling needs { std.sys.Fs } {
+priv fn told(s: Segment, v: View, p: Pick, q: Query, which: Map<u64, u64>, mut prior: EarlierReply, mut u: Unpacked) -> Telling needs { std.sys.Fs } {
     let y = Telling { near: 0, names: 0, before: 0 }
     let (seg, doc) = (p.seg.to_u64(), p.doc.to_u64())
     if text_at(s, v, seg, doc, mut u) {
@@ -1376,7 +1381,11 @@ priv fn told(s: Segment, v: View, p: Pick, q: Query, which: Map<u64, u64>, mut u
         let e = v.doc(i)
         if e.file != d.file { break }
         if e.began == d.began || e.role != 'a' { continue }
-        if text_at(s, v, seg, i, mut u) { y.before = held_in(u.text(i), which) }
+        if prior.doc == i { y.before = prior.words }
+        else if text_at(s, v, seg, i, mut u) {
+            y.before = held_in(u.text(i), which)
+            prior = EarlierReply { doc: i, words: y.before }
+        }
         break
     }
     if d.role == 'm' {

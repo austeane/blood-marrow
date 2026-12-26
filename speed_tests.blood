@@ -249,3 +249,25 @@ test "the first list can fill 39 sessions of 39 matches but not 40 of 40" {
         }
     }
 }
+
+test "only the closest preceding reply is shared across matching lines" {
+    provide { Real } { at_home { mut h =>
+        let a = Who { role: "assistant" }
+        let b = Who { session: "other", role: "assistant" }
+        let one = "${said("inspect a fixture")}${said("enamel", a)}"
+        let two = "${said("inspect a fixture", session: "other")}${said("lacquer", b)}"
+        let here = "${said("bronze rail")}${said("bronze rail now", a)}${said("bronze rail assembled", a)}"
+        let there = "${said("bronze rail", session: "other")}${said("bronze rail now", b)}${said("bronze rail assembled", b)}"
+        put(h.file(), "$one$here")?
+        put(h.file("other"), "$two$there")?
+        for label in ["enamel", "lacquer", "enamel"] {
+            let hits = h.hits(["bronze rail", label.clone()])?
+            assert hits.len() == 2 && hits[0].session == (if label == "enamel" { "a" } else { "other" })
+        }
+        let _ = h.run(["index", "--fresh"])?
+        for label in ["lacquer", "enamel"] {
+            let hits = h.hits(["bronze rail", label.clone()])?
+            assert hits.len() == 2 && hits[0].session == (if label == "enamel" { "a" } else { "other" })
+        }
+    }? }
+}
