@@ -481,12 +481,21 @@ const NEXT: str = "next"
 
 /// A line of an agy transcript is one step: a request, what the agent said and called, or a result.
 priv fn agy_line(c: std.json.Cursor, kind: str, typed: Map<u64, str>, mut src: Source, mut s: Said) fails { std.json.Bad } {
-    if kind != "USER_INPUT" && kind != "PLANNER_RESPONSE" && kind != "GENERIC" { return }
+    if src.session.len() == 0 { src.session = conversation_of(src.path) }
+    if kind != "USER_INPUT" && kind != "PLANNER_RESPONSE" && kind != "GENERIC" && kind != "SYSTEM_MESSAGE" { return }
     s.at = seconds(c.str_or("created_at", "")?)
     let text = c.str_or("content", "")?
     let one = std.bytes.Bytes.new()
-    if kind == "USER_INPUT" {
-        if src.session.len() == 0 { src.session = conversation_of(src.path) }
+    if kind == "SYSTEM_MESSAGE" {
+        // The first step of a worker is its task, sent by the session that started it. Others are notices.
+        if src.asks > 0 || src.sub.len() > 0 { return }
+        let (sender, task) = task_in(text)
+        if sender.len() == 0 || sender == src.session { return }
+        src.sub = src.session.clone()
+        src.session = sender
+        one.push_str(task)
+        s.put_message(src, one)
+    } else if kind == "USER_INPUT" {
         let request = tagged(std.bytes.of_str(text), "user_request")
         one.push_str(if request.len() > 0 { request.trim() } else { text })
         let folder = typed.lookup(typed_key(one.to_str() ?? ""))
@@ -530,6 +539,17 @@ priv fn conversation_of(path: str) -> str {
     for i in 1..parts.len() { if parts[i] == ".system_generated" { return parts[i - 1].clone() } }
     for i in 1..parts.len() { if parts[i - 1] == "brain" { return parts[i].clone() } }
     ""
+}
+
+/// Who sent the message that agy wraps in `text`, and what it says: `[Message] ... sender=ID ... content=TASK`.
+priv fn task_in(text: str) -> (str, str) {
+    let from = text.find("\n[Message] ") ?? return ("", "")
+    let content = text.find_from(" content=", from) ?? return ("", "")
+    let at = (text.find_from(" sender=", from) ?? return ("", "")) + 8
+    if at > content { return ("", "") }
+    let sender = text[at..text.find_from(" ", at) ?? content].clone()
+    let end = text.rfind("\n</SYSTEM_MESSAGE>") ?? text.len()
+    (sender, text[content + 9..std.num.max(end, content + 9)].clone())
 }
 
 /// The folder of the first path among the arguments of a call.

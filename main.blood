@@ -575,8 +575,13 @@ fn close_all(move segs: Vec<Segment>) needs { std.sys.Fs } {
     for s in move segs { Segment.close(move s) }
 }
 
-/// The session that is asking, when its program says so.
-priv fn own_session() -> str needs { std.sys.Env } { std.sys.Env.var("CLAUDE_CODE_SESSION_ID") ?? (std.sys.Env.var("CODEX_THREAD_ID") ?? "") }
+/// The session that is asking, when its program says so. For a worker of agy that is the session that started it.
+priv fn own_session() -> str needs { std.sys.Env } {
+    for name in ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_ROOT_CONVERSATION_ID", "ANTIGRAVITY_CONVERSATION_ID"] {
+        if std.sys.Env.var(name) is .Some(id) && id.len() > 0 { return id }
+    }
+    ""
+}
 
 /// Keeps `q` to the days, the project and the account that were asked for.
 fn narrow(mut q: Query, days: Option<u64>, since: Option<str>, until: Option<str>, project: Option<str>, account: Option<str>)

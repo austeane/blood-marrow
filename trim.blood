@@ -20,7 +20,7 @@ const INJECTED: [str; 29] = [
 ]
 
 /// Openings of messages that another agent sent into a user turn.
-const HANDED: [str; 4] = ["<teammate-message", "[Cross-session", "Another Claude session sent", "<user_action"]
+const HANDED: [str; 5] = ["<teammate-message", "[Cross-session", "Another Claude session sent", "<user_action", "[rex-msg]"]
 
 /// Openings of what an app puts before a request: the open file, the page in view, the findings chosen.
 const WRAPPED: [str; 4] = ["# Context from my IDE setup:", "# In app browser:", "<in-app-browser-context", "# Review findings:"]

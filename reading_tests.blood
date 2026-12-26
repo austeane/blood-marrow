@@ -270,6 +270,54 @@ test "agy conversations are read" {
     }? }
 }
 
+/// A message as agy passes it on from the session `sender`.
+fn passed(sender: str, text: str) -> str {
+    step("SYSTEM_MESSAGE", "The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-01T10:00:00Z sender=$sender priority=MESSAGE_PRIORITY_HIGH content=$text\n</SYSTEM_MESSAGE>")
+}
+
+test "a worker of agy is a subagent of the session that started it" {
+    provide { Real } { at_home { mut h =>
+        let brain = "${h.path}/agy/brain"
+        h.roots([("me", "agy", brain.clone())])?
+        let lead = "aaaa1111-0000-4000-8000-000000000001"
+        let worker = "bbbb2222-0000-4000-8000-000000000002"
+        for id in [lead.clone(), worker.clone()] { std.sys.Fs.make_dir_all("$brain/$id/.system_generated/logs")? }
+        put("$brain/$lead/.system_generated/logs/transcript_full.jsonl", "${step("USER_INPUT", "<USER_REQUEST>\ncount all birds\n</USER_REQUEST>")}${step("PLANNER_RESPONSE", "I start a worker")}${passed(worker, "newt")}")?
+        put("$brain/$worker/.system_generated/logs/transcript_full.jsonl", "${passed(lead, "You own the herons.\nCount them, content=all of them")}${step("PLANNER_RESPONSE", "There are nine herons")}${passed(lead, "newt")}")?
+        put("${h.path}/agy/history.jsonl", "{\"display\": \"count all birds\", \"workspace\": \"/tmp/dev/pond\"}\n")?
+        let found = h.hits(["nine", "herons"])?
+        assert found.len() == 1 && found[0].session == lead
+        let out = h.run(["show", "bbbb2222"])?
+        assert out.contains("You own the herons.") && out.contains("content=all of them") && out.contains("There are nine herons")
+        assert !out.contains("SYSTEM_MESSAGE") && !out.contains("priority=")
+        assert h.run(["herons", "--mine"])?.contains("Nothing") && h.run(["birds", "--mine"])?.contains("count all birds")
+        assert !h.finds("newt")?
+        // The worker and its lead don't find their own work, and `this` is the lead.
+        h.env = [("ANTIGRAVITY_CONVERSATION_ID", worker.clone()), ("ANTIGRAVITY_ROOT_CONVERSATION_ID", lead.clone())]
+        assert h.hits(["nine", "herons"])?.len() == 0
+        assert h.run(["birds", "--session", "this"])?.contains("count all birds")
+    }? }
+}
+
+test "a worker of agy without a sender keeps its own id" {
+    provide { Real } { at_home { mut h =>
+        h.roots([("me", "agy", "${h.path}/kept")])?
+        let logs = "${h.path}/kept/dddd4444/.system_generated/logs"
+        std.sys.Fs.make_dir_all(logs)?
+        put("$logs/transcript_full.jsonl", "${step("SYSTEM_MESSAGE", "\n[Message] sender= content=")}${step("SYSTEM_MESSAGE", "[Message]")}${step("PLANNER_RESPONSE", "nine herons")}")?
+        assert h.hits(["herons"])?[0].session == "dddd4444"
+        assert h.run(["show", "dddd4444"])?.contains("nine herons")
+    }? }
+}
+
+test "a notice of rex-msg isn't what the person typed" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), "${said("[rex-msg] New message from the walrus pane")}${said("count the walrus")}")?
+        let out = h.run(["walrus", "--mine"])?
+        assert out.contains("count the walrus") && !out.contains("New message")
+    }? }
+}
+
 test "agy conversations have their id wherever the folder is" {
     provide { Real } { at_home { mut h =>
         h.roots([("me", "agy", "${h.path}/kept")])?
