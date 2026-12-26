@@ -56,7 +56,7 @@ python3 budget.py data-re tools data-re/questions.jsonl budget.json marrow
 python3 behaviour.py tools work
 ```
 
-With all tools, each set takes about 3 hours on an M4 Max. Most of that is funes, memex and claude-history making or using embeddings. cass with embeddings (`cass-hybrid`) comes on top: its index took 48 minutes on the first set, and on the second it did not finish. The agents take 1 to 2 hours for all tools and cost about 34 dollars at list prices, and the grading comes on top. The [harder questions](#the-harder-questions) with Opus cost about 226 dollars for all seven tools.
+With all tools, each set takes about 3 hours on an M4 Max. Most of that is funes, memex and claude-history making or using embeddings. cass with embeddings (`cass-hybrid`) comes on top: its index took 48 minutes on the first set, and on the second it did not finish. The agents take 1 to 2 hours for all tools and cost about 34 dollars at list prices, and the grading comes on top. The [harder questions](#the-harder-questions) with Opus cost about 226 dollars for the first seven tools. ctx and deja-vu came later.
 
 `run.py` leaves out a tool that is not in `tools/`. Add `--tools marrow,memex` to run only some. On a Mac, every run is cut off from the network. On Linux it is not, so there a tool may go online.
 

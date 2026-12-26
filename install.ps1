@@ -1,6 +1,6 @@
 # Installs Marrow on Windows: marrow.exe into %USERPROFILE%\.local\bin, and, with `marrow setup`, the skill
 # for each agent it finds. For Windows PowerShell 5.1 and PowerShell 7:
-#   powershell -ExecutionPolicy Bypass -File install.ps1 [-Version 0.1.0] [-Bin DIR] [-NoSkill]
+#   powershell -ExecutionPolicy Bypass -File install.ps1 [-Version X.Y.Z] [-Bin DIR] [-NoSkill]
 # It needs no administrator, and changes no settings.
 param([string]$Version = '', [string]$Bin = "$env:USERPROFILE\.local\bin", [switch]$NoSkill)
 $ErrorActionPreference = 'Stop'

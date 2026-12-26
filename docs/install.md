@@ -9,16 +9,16 @@ The commands are in the [README](../README.md#install). This page says what they
 | | Where it goes |
 |---|---|
 | The program | Homebrew's folder, or `~/.local/bin` with the script |
-| The skill | `~/.claude/skills/marrow` for Claude Code, `~/.agents/skills/marrow` for Codex, `~/.gemini/config/skills/marrow` for agy |
+| The skill | `~/.claude/skills/marrow` for Claude Code, and `skills/marrow` in `$CLAUDE_CONFIG_DIR` if you set that; `~/.agents/skills/marrow` for Codex, `~/.gemini/config/skills/marrow` for agy |
 | The index | `~/.marrow` |
 
 On Windows, `~` stands for your user folder, such as `C:\Users\sam`. The program is not signed yet, so Windows may warn about it.
 
-The scripts download the program from this repository's releases and check it against the SHA-256 checksum there, which finds a damaged download. GitHub builds the releases from the source in this repository. To check that a file you downloaded was built that way, run `gh attestation verify FILE -R austeane/blood-marrow`.
-
-To check that it works, run `marrow list`. It shows your sessions of the last seven days. The first run reads all your transcripts. That took up to about a minute for 10 GB on an M4 Max, and can take several on a slower computer. If you or your agent stop it, the next command goes on from there. After that, each command reads only what is new.
+The scripts download the program from this repository's releases and check it against the SHA-256 checksum there, which finds a damaged download. GitHub builds the releases from the source in this repository. To check that this is true of a `.tar.gz` or `.zip` that you downloaded from there, run `gh attestation verify FILE -R austeane/blood-marrow`.
 
 If `~/.local/bin` is not on your `PATH`, the script says how to add it. Your agents can't run `marrow` before that is done.
+
+To check that it works, run `marrow list`. It shows your sessions of the last seven days. The first run reads all your transcripts. That took up to about a minute for 10 GB on an M4 Max, and can take several on a slower computer. If you or your agent stop it, the next command goes on from there. After that, each command reads only what is new.
 
 The package is called `blood-marrow` because other tools are called Marrow too; the command is `marrow`. If you already have a different `marrow`, the script stops and changes nothing, and `sh install-marrow.sh --bin DIR` (`install-marrow.ps1 -Bin DIR` on Windows) puts this one somewhere else. `marrow setup` leaves another tool's skill alone.
 

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs Marrow: the program into ~/.local/bin, and, with `marrow setup`, the skill for each agent it finds.
-#   sh install.sh [--version 0.1.0] [--bin DIR] [--no-skill]
+#   sh install.sh [--version X.Y.Z] [--bin DIR] [--no-skill]
 # Nothing needs root, and no shell settings are changed.
 set -eu
 repo=${MARROW_REPO:-austeane/blood-marrow}
@@ -15,7 +15,7 @@ while [ $# -gt 0 ]; do
     --version) version=${2:?}; shift 2 ;;
     --bin) bin=${2:?}; shift 2 ;;
     --no-skill) skill=no; shift ;;
-    -h|--help) say 'usage: sh install.sh [--version 0.1.0] [--bin DIR] [--no-skill]'; exit 0 ;;
+    -h|--help) say 'usage: sh install.sh [--version X.Y.Z] [--bin DIR] [--no-skill]'; exit 0 ;;
     *) die "unknown option $1" ;;
   esac
 done

@@ -156,7 +156,7 @@ pub struct Raw {
 @derive(cli.Command)
 @cli.Command(name: "marrow list")
 pub struct Listing {
-    @cli.Command(last_wins: true, value_name: "N", help: "Only the last N days (7 unless a date is given)") days: Option<u64>,
+    @cli.Command(last_wins: true, value_name: "N", help: "Only the last N days (7 unless a date or --project is given)") days: Option<u64>,
     @cli.Command(last_wins: true, value_name: "DATE", help: "Only sessions active on or after this day: 2026-12-01, \"1 Dec\", or 10d, 3w, 2m, 1y ago") since: Option<str>,
     @cli.Command(last_wins: true, value_name: "DATE", help: "Only sessions active on or before this day") until: Option<str>,
     @cli.Command(last_wins: true, value_name: "NAME", help: "Only this account, as named in ~/.marrow/roots") account: Option<str>,

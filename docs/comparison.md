@@ -167,7 +167,7 @@ Here no agent is involved: each tool gets one search per question, and a script 
 
 | | Marrow | [memex](https://github.com/nicosuave/memex) | [funes](https://github.com/huggingface/funes) | [cass](https://github.com/Dicklesworthstone/coding_agent_session_search) | [fast-resume](https://github.com/angristan/fast-resume) | [ccrider](https://github.com/neilberkman/ccrider) | [claude-history](https://github.com/raine/claude-history) | [episodic-memory](https://github.com/obra/episodic-memory) | [Gnosis Marrow](https://github.com/gnosislabstech/marrow) | [deja-vu](https://github.com/vshulcz/deja-vu) | [ctx](https://github.com/ctxrs/ctx) |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| **Version** | 0.1.0 | 0.41.1, 21 Dec 2026 | 1.15.0, 9 Dec 2026 | 0.12.0, 7 Dec 2026 | 2.17.0, 3 Dec 2026 | 1.23.1, 19 Dec 2026 | 0.1.83, 4 Nov 2026 | 1.6.0, 8 Sep 2026 | no releases; 30 Jul 2026 | 0.26.3, 24 Dec 2026 | 2.7.1, 13 Dec 2026 |
+| **Version** | 0.1.0, 24 Dec 2026 | 0.41.1, 21 Dec 2026 | 1.15.0, 9 Dec 2026 | 0.12.0, 7 Dec 2026 | 2.17.0, 3 Dec 2026 | 1.23.1, 19 Dec 2026 | 0.1.83, 4 Nov 2026 | 1.6.0, 8 Sep 2026 | no releases; 30 Jul 2026 | 0.26.3, 24 Dec 2026 | 2.7.1, 13 Dec 2026 |
 | **Answer on screen, 240 questions** | 48% | 40%; 34% | **75%** | 24%; 38% ⁵ | lists sessions only | 36% | 14%; 29% | 15% | not measured | 21% | 29% |
 | **Answer on screen, our 72** | 33% | 31%; 32% | **74%** | 14% | lists sessions only | 8% | 0%; 7% | 14% | not measured | 8% | 12% |
 | **Right session first, 240** | 72% | 63%; 65% | **74%** | 61%; 54% ⁵ | 60% | 45% | 28%; 45% | 56% | not measured | 50% | 55% |

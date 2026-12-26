@@ -16,14 +16,17 @@ If your transcripts are somewhere else, or you want to tell accounts apart, list
 home	claude	~/.claude/projects
 work	claude	~/.claude-work/projects
 home	codex	~/.codex/sessions
+home	codex	~/.codex/archived_sessions
 ```
 
 On Windows you can write folders as `C:\Users\sam\...` too; results show them with `/`. Only the folders in that file are read then. The names are yours to choose; results show them, and `--account work` searches one account. Without the file, accounts have no names.
 
+agy keeps a list of what you typed in `history.jsonl`, next to `brain`. If you copy `brain` somewhere else, copy that file too. Without it, Marrow takes everything in there for the work of scripts, and `marrow list` and `--mine` leave it out.
+
 Two more files are optional, with one name on each line:
 
-- `~/.marrow/ignore`: other commands whose calls and results should stay out, such as another history search. Only the words they searched for are kept, for `marrow again`.
-- `~/.marrow/programs`: your own programs that start Codex sessions, so that what they send isn't taken for something you typed.
+- `~/.marrow/ignore`: other commands whose calls and results should stay out, such as another history search. For `marrow again`, Marrow keeps what they searched for if it is in quotes or comes after `search`, `find` or `query`, as in `oldsearch "disk full"` or `oldsearch search disk full`.
+- `~/.marrow/programs`: your own programs that start Codex sessions, so that what they send isn't taken for something you typed. Write each name as it stands after `originator` in the first line of such a transcript.
 
 ### Leave a project out
 
@@ -54,7 +57,7 @@ The text stays in the index when the transcript is deleted later. Claude Code de
 ## Privacy
 
 - Marrow makes no network connections, and its index stays on your computer. What a search prints goes to the agent that ran it, and so to the company whose model that agent uses, like everything else your agent reads.
-- The index is in `~/.marrow`. Only your user account can read it (on Windows, administrators can too), and it is not encrypted. It takes up about 2 GB for one person's 50,000 transcripts. To keep it in another folder, set `MARROW_HOME` to that folder, for yourself and for your agents, and check that nobody else can read that folder.
+- The index is in `~/.marrow`. Only your user account can read it (on Windows, administrators can too), and it is not encrypted. It takes up about 2 GB for one person's 50,000 transcripts. To keep it in another folder, set `MARROW_HOME` to that folder, for yourself and for your agents, and check that nobody else can read that folder. `roots`, `ignore` and `programs` belong in that folder then, too.
 - What looks like a key or a password is replaced by `[secret]` before it is stored. That can't find every one, so treat the index as you treat the transcripts. `marrow raw` prints the original line of a transcript with nothing masked. [SECURITY.md](../SECURITY.md) says more.
 - To remove everything it stored, delete `~/.marrow`. The list of sessions you had it forget goes too, so if Marrow runs again, it reads those again.
 
@@ -66,7 +69,7 @@ The text stays in the index when the transcript is deleted later. Claude Code de
 
 **It drops most tool output.** Most of a transcript is tool output, repeated context and wrapping. Marrow drops nearly all of that while reading, masks what looks like a password or key, and packs the rest. The table under [What it keeps](#what-it-keeps) says exactly what stays.
 
-**It reads what is new before each search.** There is no server and no schedule. Before a search or a list, Marrow looks for transcripts that are new or have grown, and reads only the new part. It also compares a few kilobytes of the part it had read, to notice when a transcript was rewritten. If it can't write to its folder, or another Marrow is already reading, it searches what it has. `marrow stats` only shows what is stored and reads nothing new. New text goes into a new file, and a small catalog says which files count, so a run that is cut off keeps what it had finished, and the next one goes on from there.
+**It reads what is new before each search.** There is no server and no schedule. Before a search or a list, Marrow looks for transcripts that are new or have grown, and reads only the new part. It also compares a few kilobytes of the part it had read, to notice when a transcript was rewritten. If it can't write to its folder, or another Marrow is already reading, it searches what it has. `marrow stats` shows what is stored, without looking for anything new. New text goes into a new file, and a small catalog says which files count, so a run that is cut off keeps what it had finished, and the next one goes on from there.
 
 **It searches by word.** There is no model to download, and a search takes a fraction of a second. If you call a thing by a name that nobody used at the time, Marrow won't guess it. Agents get round that by trying other names.
 
@@ -91,6 +94,6 @@ writable_roots = ["/Users/sam/.marrow"]
 
 **Letters such as é come out wrong in PowerShell.** That happens when its output goes to another command or into a variable, since PowerShell then expects an older encoding. Run `[Console]::OutputEncoding = [Text.Encoding]::UTF8` first.
 
-**Can I search copies of old transcripts?** Yes. `marrow import DIR` reads a folder that is laid out like your home folder, such as an unpacked backup.
+**Can I search copies of old transcripts?** Yes. `marrow import DIR` reads a folder that is laid out like your home folder, such as an unpacked backup. In there it looks for the same folders as in your home folder: the usual ones, or those in `~/.marrow/roots` if you have that file.
 
 **How do I remove it?** Run `marrow setup --remove`. If a plugin or skills.sh added the skill, remove it there. Then remove the program with `brew uninstall blood-marrow`, or delete `~/.local/bin/marrow` (`marrow.exe` on Windows) if you used the script. Then delete `~/.marrow`. Your transcripts stay as they are, but the text of those that are already gone is only in that folder.
