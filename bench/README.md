@@ -69,7 +69,7 @@ With all tools, each set takes about 3 hours on an M4 Max. Most of that is funes
 | [funes](https://github.com/huggingface/funes/releases) | 1.15.0 | `tools/funes/funes` | `jq`, and [funes-integrations](https://github.com/huggingface/funes-integrations) (we used commit `30837b3`) in `tools/funes/integrations` |
 | [cass](https://github.com/Dicklesworthstone/coding_agent_session_search/releases) | 0.12.0 | `tools/cass/cass` | |
 | [fast-resume](https://github.com/angristan/fast-resume/releases) | 2.17.0 | `tools/fr/fr/fr` | |
-| [ccrider](https://github.com/neilberkman/ccrider/releases) | 1.23.1 | `tools/ccrider/ccrider` | |
+| [ccrider](https://github.com/neilberkman/ccrider/releases) | 1.31.0 | `tools/ccrider/ccrider` | |
 | [claude-history](https://github.com/raine/claude-history/releases) | 0.1.83 | `tools/chist/claude-history` | its `lib` folder beside it |
 | [episodic-memory](https://github.com/obra/episodic-memory) | 1.6.0 | `tools/episodic` | Node.js; run `npm install github:obra/episodic-memory#v1.6.0` in that folder |
 | [deja-vu](https://github.com/vshulcz/deja-vu/releases) | 0.26.3 | `tools/deja/deja` | |
