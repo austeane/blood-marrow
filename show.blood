@@ -164,15 +164,12 @@ pub fn is_file_id(s: Source, id: str) -> bool {
     (s.session.len() == 0 && own == id) || (id.len() >= 4 && (own.starts_with(id) || own.ends_with(id)))
 }
 
-/// Could the reader match this abbreviation to another live source? When supplied,
-/// the session before the slash restricts the search as it does in named.
-fn names_another(c: Catalog, file: u64, id: str, parent: str = "") -> bool {
+/// Whether `id` in a command could also mean another transcript than `file`.
+fn names_another(c: Catalog, file: u64, id: str) -> bool {
     for j in 0..c.sources.len() {
-        if file == j || c.sources[j].dead { continue }
         let s = c.sources[j]
-        if parent.len() > 0 && s.account != parent && !fits(s.session, parent) { continue }
-        if fits(s.sub, id) || fits(s.session, id)
-            || s.path.contains(id) && is_file_id(s, id) { return true }
+        if j == file || s.dead { continue }
+        if fits(s.sub, id) || fits(s.session, id) || s.path.contains(id) && is_file_id(s, id) { return true }
     }
     false
 }
