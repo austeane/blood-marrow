@@ -13,11 +13,33 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # GitHub often has no Mac free. A commit that passed on one in its pull request doesn't need one again on main.
+  systems:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      checks: read
+    outputs:
+      os: ${{ steps.pick.outputs.os }}
+    steps:
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=0
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            passed=$(gh api -X GET "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" -f check_name='test (macos-15)' -f filter=all \
+              --jq '[.check_runs[] | select(.conclusion == "success" and .app.slug == "github-actions")] | length')
+          fi
+          if [ "$passed" -gt 0 ]; then mac=; else mac='"macos-15", '; fi
+          echo "os=[$mac\"ubuntu-24.04\", \"ubuntu-24.04-arm\"]" | tee -a "$GITHUB_OUTPUT"
+
   test:
+    needs: systems
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-24.04, ubuntu-24.04-arm]
+        os: ${{ fromJSON(needs.systems.outputs.os) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
