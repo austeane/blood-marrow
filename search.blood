@@ -532,9 +532,20 @@ priv fn quoted_seg(s: Segment, n: u64, closed: Vec<Piece>, open: Vec<Piece>, sur
     .Some(out)
 }
 
+/// A segment can still hold the superseded version of a transcript.
+priv fn used_word(c: Catalog, v: View, word: [u8]) -> bool {
+    let .Some(place) = v.find(word) else { return false }
+    let docs = v.docs_table()
+    let postings = v.postings_of(place)
+    while v.next_posting(mut postings) is .Some((i, _)) {
+        if !c.sources[docs.file(i)].dead { return true }
+    }
+    false
+}
+
 /// For each segment, the texts that hold all quoted text. A quoted single word means that word, or
 /// when nobody ever wrote it, any word it is part of. Longer quotations are found wherever they stand.
-priv fn quoted(segs: Vec<Segment>, q: Query, ok: Vec<bool>) -> Vec<Vec<u64>>
+priv fn quoted(c: Catalog, segs: Vec<Segment>, q: Query, ok: Vec<bool>) -> Vec<Vec<u64>>
     needs { std.sys.Fs, std.tasks.Tasks } fails { Damaged } {
     let closed: Vec<Piece> = []
     let open: Vec<Piece> = []
@@ -546,7 +557,7 @@ priv fn quoted(segs: Vec<Segment>, q: Query, ok: Vec<bool>) -> Vec<Vec<u64>>
             let word = std.bytes.of_str(ps[0].word)
             let known = for s in segs {
                 let v = s.view()?
-                let hit = v.frequency(word) > 0
+                let hit = used_word(c, v, word)
                 View.close(move v)
                 if hit { break true }
             } else { false }
@@ -871,7 +882,7 @@ pub fn search(c: Catalog, segs: Vec<Segment>, mut q: Query) -> Vec<Found>
     let ok = allowed(c, q)
     let good: Vec<Vec<u64>> = []
     if q.exact.len() > 0 {
-        good = quoted(segs, q, ok)?
+        good = quoted(c, segs, q, ok)?
         let any = for g in good { if g.len() > 0 { break true } } else { false }
         if !any { return [] }
     }

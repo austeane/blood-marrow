@@ -771,3 +771,32 @@ test "a known word stays a whole word on either side of a long list" {
         }
     }? }
 }
+
+test "a replaced source cannot prevent a quoted word from matching inside another word" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), "${said("sandcastle")}${said("on the beach")}${said("at low tide")}${said("until dusk")}")?
+        put(h.file("older"), said("castle", session: "older"))?
+        let whole = h.hits(["\"castle\""])?
+        assert whole.len() == 1 && whole[0].session == "older"
+        put(h.file("older"), said("tent", session: "older"))?
+        let changed = h.hits(["\"castle\""])?
+        assert Catalog.load(h.path)?.parts.len() == 2
+        let _ = h.run(["index", "--fresh"])?
+        let fresh = h.hits(["\"castle\""])?
+        assert fresh.len() == 1 && fresh[0].session == "a"
+        assert changed.len() == fresh.len() && changed[0].session == fresh[0].session
+    }? }
+}
+
+test "a current whole word in a different conversation still counts" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("origin"), "${said("sandcastle", session: "origin")}${said("on the beach", session: "origin")}${said("at low tide", session: "origin")}")?
+        put(h.file("older"), said("castle", session: "older"))?
+        put(h.file("kept"), said("castle", session: "kept"))?
+        assert h.finds("\"castle\"")?
+        put(h.file("older"), said("tent", session: "older"))?
+        let hits = h.hits(["\"castle\""])?
+        assert hits.len() == 1 && hits[0].session == "kept"
+        assert h.hits(["\"castle\"", "--session", "origin"])?.len() == 0
+    }? }
+}
