@@ -34,7 +34,7 @@ pub fn Query.new() -> Query { Query { words: [], exact: [], names: [] } }
 
 /// One text that matched, with cached metadata so later stages do not re-map segments for len/time/role.
 @derive(Copy)
-pub struct Pick { score: f64, seg: u32, doc: u32, at: u32 = 0, len: u32 = 0, role: u8 = 0 }
+pub struct Pick { score: f64, seg: u32, doc: u32, at: u32 = 0, len: u32 = 0, line: u32 = 0, role: u8 = 0 }
 
 /// From one request to the next, or one tool call when looking for commands inside a session.
 pub struct Match { file: u64, began: u64, score: f64, picks: Vec<Pick> }
@@ -580,10 +580,18 @@ priv fn quoted(c: Catalog, segs: Vec<Segment>, q: Query, ok: Vec<bool>) -> Vec<V
     good
 }
 
+/// A turn can span several segments. On a tie keep the earlier text,
+/// including the earlier block on a line with more than one.
+priv fn better_pick(a: Pick, b: Pick) -> bool {
+    if a.score != b.score { return a.score > b.score }
+    if a.line != b.line { return a.line < b.line }
+    a.doc < b.doc
+}
+
 priv fn put_pick(mut picks: Vec<Pick>, base: u64, p: Pick) {
     let k = base + PICKS - 1
-    if p.score <= picks[k].score { return }
-    while k > base && picks[k - 1].score < p.score {
+    if p.score == 0.0 || !better_pick(p, picks[k]) { return }
+    while k > base && better_pick(p, picks[k - 1]) {
         picks[k] = picks[k - 1]
         k -= 1
     }
@@ -853,8 +861,8 @@ priv fn tally_seg(s: Segment, n: u64, q: Query, ok: Vec<bool>, terms: Terms, pla
             stretch = y.stretch(key, calls)
         }
         if words != 0 { y.own[stretch] |= words }
-        if score > y.picks[stretch * PICKS + PICKS - 1].score {
-            let pick = Pick { score, seg: n.to_u32(), doc: doc_id, at: docs.at(i), len: docs.len(i).to_u32(), role: docs.role(i) }
+        if score > 0.0 && score >= y.picks[stretch * PICKS + PICKS - 1].score {
+            let pick = Pick { score, seg: n.to_u32(), doc: doc_id, line: docs.line(i).to_u32(), at: docs.at(i), len: docs.len(i).to_u32(), role: docs.role(i) }
             put_pick(mut y.picks, stretch * PICKS, pick)
         }
     }

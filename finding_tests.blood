@@ -938,3 +938,32 @@ test "folding two small appends around a large reply keeps the closest answer" {
         }? }
     }
 }
+
+test "equally strong replies stay in transcript order when an update splits the turn" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), "${said("choose the finish")}${said("use amber", role: "assistant")}${said("use ivory", role: "assistant")}")?
+        let _ = h.run(["index"])?
+        add(h.file(), "${said("try amber", role: "assistant")}${said("try ivory", role: "assistant")}")?
+        let _ = h.run(["index"])?
+        for rebuild in [false, true] {
+            if rebuild { let _ = h.run(["index", "--fresh"])? }
+            for words in ["ivory amber", "amber ivory"] {
+                let hits = h.hits([words.clone()])?
+                assert hits.len() == 1 && hits[0].passages.len() == 3
+                for i in 0..3 { assert hits[0].passages[i].line == i + 2 }
+            }
+        }
+    }? }
+}
+
+test "equal strength on the same line preserves the order within the reply" {
+    provide { Real } { at_home { mut h =>
+        let reply = said("use amber", role: "assistant").replace("use amber", "use amber\"}, {\"type\": \"text\", \"text\": \"use ivory")
+        put(h.file(), "${said("choose the finish")}$reply")?
+        let hits = h.hits(["ivory amber"])?
+        assert hits.len() == 1 && hits[0].passages.len() == 2
+        assert hits[0].passages[0].line == 2 && hits[0].passages[1].line == 2
+        assert hits[0].passages[0].text == "use amber"
+        assert hits[0].passages[1].text == "use ivory"
+    }? }
+}
