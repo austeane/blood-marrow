@@ -383,7 +383,9 @@ priv fn parse_catalog_line(line: str, mut c: Catalog) {
         c.sources.push(Source {
             path: if f[1].contains("\\") { path_in(f[1].to_owned()) } else { f[1].to_owned() }, agent: if f[2] == "x" { .Codex } else if f[2] == "g" { .Agy } else { .Claude }, account: f[3].to_owned(), offset: std.num.parse_u64(f[4]) ?? 0,
             size: std.num.parse_u64(f[5]) ?? 0, mtime: std.num.parse_i64(f[6]) ?? 0, lines: std.num.parse_u64(f[7]) ?? 0,
-            session: f[8].to_owned(), sub: f[9].to_owned(), cwd: f[10].to_owned(), branch: f[11].to_owned(), title: f[12].to_owned(),
+            // Older versions gave no id to the workers of agy, and the files of some are gone by now.
+            session: if f[8].len() == 0 && f[2] == "g" { conversation_of(f[1].to_owned()) } else { f[8].to_owned() },
+            sub: f[9].to_owned(), cwd: f[10].to_owned(), branch: f[11].to_owned(), title: f[12].to_owned(),
             first: f[13].to_owned(), from: (std.num.parse_u64(f[14]) ?? 0).to_u32(),
             to: (std.num.parse_u64(f[15]) ?? 0).to_u32(), asks: std.num.parse_u64(f[16]) ?? 0,
             said: std.num.parse_u64(f[17]) ?? 0, dead: f[18] == "1", auto: f[19] == "1",

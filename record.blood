@@ -534,7 +534,7 @@ priv fn agy_line(c: std.json.Cursor, kind: str, typed: Map<u64, str>, mut src: S
 
 /// The conversation an agy transcript belongs to: the folder that has `.system_generated/logs` in it, or else
 /// the one after `brain`.
-priv fn conversation_of(path: str) -> str {
+pub fn conversation_of(path: str) -> str {
     let parts = path.split("/")
     for i in 1..parts.len() { if parts[i] == ".system_generated" { return parts[i - 1].clone() } }
     for i in 1..parts.len() { if parts[i - 1] == "brain" { return parts[i].clone() } }

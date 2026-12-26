@@ -310,6 +310,24 @@ test "a worker of agy without a sender keeps its own id" {
     }? }
 }
 
+test "a worker of agy that an older version indexed without an id opens after its file is gone" {
+    provide { Real } { at_home { mut h =>
+        h.roots([("me", "agy", "${h.path}/agy/brain")])?
+        let id = "bbbb2222-0000-4000-8000-000000000002"
+        let logs = "${h.path}/agy/brain/$id/.system_generated/logs"
+        std.sys.Fs.make_dir_all(logs)?
+        put("$logs/transcript_full.jsonl", step("PLANNER_RESPONSE", "There are nine herons"))?
+        h.run(["index"])?
+        // The id is the seventh cell after the path.
+        let catalog = std.sys.Fs.read_text("${h.path}/catalog")?
+        assert catalog.contains("\t$id\t")
+        put("${h.path}/catalog", catalog.replace("\t$id\t", "\t\t"))?
+        std.sys.Fs.remove("$logs/transcript_full.jsonl")?
+        assert h.hits(["herons"])?[0].session == id
+        assert h.run(["show", "bbbb2222"])?.contains("There are nine herons")
+    }? }
+}
+
 test "a notice of rex-msg isn't what the person typed" {
     provide { Real } { at_home { mut h =>
         put(h.file(), "${said("[rex-msg] New message from the walrus pane")}${said("count the walrus")}")?
