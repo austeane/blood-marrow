@@ -100,3 +100,13 @@ test "a topic names the projects with most sessions and counts the others" {
         std.test.assert_msg(out.contains(": 9 sessions on 4 days, 1 Dec to 7 Dec, in demo, p4, p0 and 4 more\n"), out)
     }? }
 }
+
+test "again deduplicates query words that share a root" {
+    provide { Real } { at_home { mut h =>
+        h.fill()?
+        let out = h.run(["again", "webhook", "webhooks"])?
+        assert out.starts_with("webhook: ") && !out.starts_with("webhook, webhook")
+        let topics = std.json.decode<Vec<Topic>>(h.run(["again", "webhook", "webhooks", "--json"])?)?
+        assert topics.len() == 1 && topics[0].words == ["webhook"]
+    }? }
+}

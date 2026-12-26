@@ -292,7 +292,7 @@ fn again(home: str, move have: Option<Catalog>, a: Again)
     let found: Vec<Group> = []
     if a.words.len() > 0 {
         let words: Vec<u64> = []
-        for w in words_of(std.text.join(a.words, " ")) { if x.ids.lookup(root_of(w)) is .Some(id) { words.push(id) } }
+        for w in words_of(std.text.join(a.words, " ")) { if x.ids.lookup(root_of(w)) is .Some(id) && !words.contains(id) { words.push(id) } }
         if words.len() > 0 { found.push(Group.of(all, words, true)) }
     } else {
         for g in topics(all, x) { if found.len() < a.limit { found.push(g.clone()) } }
