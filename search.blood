@@ -1618,6 +1618,9 @@ fn gather(c: Catalog, segs: Vec<Segment>, segment_files: Vec<Vec<u32>>, all: Tal
         if f.matches.len() > 0 {
             f.lead_segments = file_segs(segment_files, f.matches[0].file, mut segs_of)
         }
+        // The main transcript takes precedence. Without one, the heading
+        // comes from the first source, so put the best matching helper there.
+        if c.sources[f.file].sub.len() > 0 { f.sources.push(f.file) }
         wanted.insert(c.sources[f.file].session.clone())
         for (a, _) in f.also {
             if c.sources[a].session.len() > 0 { wanted.insert(c.sources[a].session.clone()) }
@@ -1627,7 +1630,9 @@ fn gather(c: Catalog, segs: Vec<Segment>, segment_files: Vec<Vec<u32>>, all: Tal
         if c.sources[i].dead || !wanted.contains(c.sources[i].session) { continue }
         for f in mut found {
             if c.sources[i].session == c.sources[f.file].session {
-                if same_session(c.sources[i], c.sources[f.file]) { f.sources.push(i) } else if c.sources[i].session.len() > 0 { f.twin = true }
+                if same_session(c.sources[i], c.sources[f.file]) {
+                    if i != f.file || c.sources[i].sub.len() == 0 { f.sources.push(i) }
+                } else if c.sources[i].session.len() > 0 { f.twin = true }
             }
             for k in 0..f.also.len() {
                 let a = f.also[k].0

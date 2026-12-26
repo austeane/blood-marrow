@@ -63,3 +63,41 @@ test "a title in an excluded account cannot change which helper wins a search" {
         assert own.len() == 2 && own[0].session == "shared01"
     }? }
 }
+
+test "a result without a parent names its best matching helper" {
+    provide { Real } {
+        for earlier in [false, true] { at_home { mut h =>
+            let a = h.file("agent-walnut")
+            let b = h.file("agent-willow")
+            let left = from_sub("inspect the amber pulley", "yard0012", "walnut")
+            let right = from_sub("adjust the silver bracket", "yard0012", "willow")
+            if earlier { put(a, left)? } else { put(b, right)? }
+            let _ = h.run(["index"])?
+            if earlier { put(b, right)? } else { put(a, left)? }
+            for query in ["bracket", "pulley"] {
+                let got = h.hits([query.clone()])?
+                assert got.len() == 1 && got[0].session == "yard0012"
+                let hit = got[0]
+                assert hit.passages.len() == 1
+                if query == "bracket" { assert hit.passages[0].path == b }
+                else { assert hit.passages[0].path == a }
+                assert hit.path == hit.passages[0].path && hit.id == hit.passages[0].id
+            }
+        }? }
+    }
+}
+
+test "a later parent still names a session found through a helper" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("agent-walnut"), from_sub("inspect the amber pulley", "yard0012", "walnut"))?
+        put(h.file("agent-willow"), from_sub("adjust the silver bracket", "yard0012", "willow"))?
+        let _ = h.run(["index"])?
+        put(h.file("yard0012"), said("visit the shed", session: "yard0012"))?
+        for query in ["bracket", "pulley"] {
+            let got = h.hits([query.clone()])?
+            assert got.len() == 1 && got[0].id == "yard0012"
+            assert got[0].path == h.file("yard0012") && got[0].first == "visit the shed"
+            assert got[0].passages.len() == 1 && got[0].passages[0].path != got[0].path
+        }
+    }? }
+}
