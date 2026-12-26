@@ -33,3 +33,85 @@ test "a focused read counts every matching word once across three groups of 64" 
         assert focus_score(d, long, which) == focus_score(d, short, few)
     }
 }
+
+test "indexed focus scoring matches text scanning bit-for-bit across phrases, names, >64 words, --mine, and multiple segments" {
+    provide { Real } { at_home { mut h =>
+        let path = h.file("a")
+        let part1 = ""
+        for k in 0..30u64 {
+            part1.push(said("Step $k: no left space end in the common plan work"))
+            part1.push(said("Reply $k: left no space the in end common plans answer", role: "assistant"))
+        }
+        put(path, part1)?
+        let _ = h.run(["index"])?
+        // Append a second half so one session spans two segments.
+        let part2 = part1.clone()
+        for k in 30..60u64 {
+            if k == 45 {
+                part2.push(said("Check no space left ZEBRA and in the end fix foo-bar.ts"))
+                part2.push(said("Found myfoo barbaz and myfoo-bar.tsx plus foo\\new and a b and re-run tile64 tile128", role: "assistant"))
+            } else {
+                part2.push(said("Step $k: no left space end in the common priority"))
+                part2.push(said("Reply $k: left no space the in end common priorities", role: "assistant"))
+            }
+        }
+        put(path, part2)?
+        let _ = h.run(["index"])?
+
+        let segs: Vec<Segment> = []
+        defer close_all(move segs)
+        let _ = open_index(h.path, .None, mut segs)?
+        assert segs.len() >= 2
+        let all = texts_of(segs, 0)?
+        let cache = ViewCache.new()
+        defer ViewCache.close(move cache)
+        let u = Unpacked.new()
+
+        let long_terms = "tile0"
+        for k in 1..64u64 { long_terms.push(" pad$k") }
+        long_terms.push(" tile64")
+        for k in 65..128u64 { long_terms.push(" pad$k") }
+        long_terms.push(" tile128")
+
+        let indexed_queries: Vec<str> = [
+            "zebra",
+            "plan plans priority priorities",
+            "\"no space left\"",
+            "\"in the end\"",
+            "\"foo bar\"",
+            "foo-bar.ts",
+            "foo-bar.tsx",
+            "re-run",
+            long_terms,
+        ]
+        for raw in indexed_queries {
+            let q = Query.new()
+            q.ask(raw)
+            let .Some(phrases) = index_phrases(q) else {
+                std.test.assert_msg(false, "expected indexed path for: $raw")
+                continue
+            }
+            for only_mine in [false, true] {
+                let got = focus_scores_indexed(segs, mut cache, all, q, only_mine, 'm', phrases, mut u)?
+                let want = focus_scores_scan(segs, mut cache, all, q, only_mine, 'm', mut u)?
+                std.test.assert_msg(got.len() == want.len(), "len mismatch for $raw (mine=$only_mine): ${got.len()} vs ${want.len()}")
+                for j in 0..got.len() {
+                    std.test.assert_msg(got[j].0 == want[j].0 && got[j].1 == want[j].1, "score mismatch for $raw (mine=$only_mine) at $j")
+                }
+            }
+        }
+
+        // Cases that cannot be filtered identically via !left postings fall back to text scanning.
+        for fallback in ["\"new\"", "zebra \"a\\new\"", "zebra \"a b\""] {
+            let q = Query.new()
+            q.ask(fallback)
+            std.test.assert_msg(index_phrases(q) is .None, "expected scan fallback for: $fallback")
+        }
+        let esc = h.run(["show", "a", "\"new\""])?
+        std.test.assert_msg(esc.contains("foo\\new"), "fallback single-word quote missed escaped substring: $esc")
+        let deep = h.run(["show", "a", "\"no space left\""])?
+        std.test.assert_msg(deep.contains("ZEBRA"), "deep exact phrase missed: $deep")
+        let mine = h.run(["show", "a", "--mine", "\"no space left\""])?
+        std.test.assert_msg(mine.contains("ZEBRA") && !mine.contains("myfoo barbaz"), "--mine phrase mismatch: $mine")
+    }? }
+}

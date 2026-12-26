@@ -1300,6 +1300,78 @@ priv fn is_decision(d: [u8]) -> bool {
     false
 }
 
+priv fn in_focus_roles(role: u8, only_mine: bool, mine_role: u8) -> bool {
+    if only_mine { role == mine_role } else { role == 'a' || role == 'm' || role == 'b' }
+}
+
+priv fn add_index_phrases(list: Vec<str>, mut out: Vec<Vec<Piece>>) -> bool {
+    for s in list {
+        if s.contains("\\") { return false }
+        let ps: Vec<Piece> = [Piece { word: p.word.clone(), left: p.left, right: p.right } for p in pieces(s) if !p.left]
+        if ps.len() == 0 { return false }
+        out.push(ps)
+    }
+    true
+}
+
+/// `!left` pieces for every exact phrase and name in `q`, or `.None` when any word or phrase cannot
+/// be matched identically through segment postings (falling back to text scanning).
+priv fn index_phrases(q: Query) -> Option<Vec<Vec<Piece>>> {
+    for w in q.words { if w.len() < 2 { return .None } }
+    let phrases: Vec<Vec<Piece>> = []
+    if !add_index_phrases(q.exact, mut phrases) || !add_index_phrases(q.names, mut phrases) { return .None }
+    .Some(phrases)
+}
+
+/// Scores eligible turns of `all` by scanning their unpacked texts (exact fallback path).
+priv fn focus_scores_scan(segs: Vec<Segment>, mut cache: ViewCache, all: Vec<(u64, u64, Doc)>, q: Query, only_mine: bool, mine_role: u8, mut u: Unpacked) -> Vec<(f64, u64)> needs { std.sys.Fs } fails { Damaged } {
+    let which = query_words_map(q)
+    let scored: Vec<(f64, u64)> = []
+    for idx in 0..all.len() {
+        let (n, i, d) = all[idx]
+        if !in_focus_roles(d.role, only_mine, mine_role) { continue }
+        cache.unpack(segs, n, i, mut u)?
+        let sc = focus_score(u.text(i), q, which)
+        if sc > 0.0 { scored.push((sc, idx)) }
+    }
+    scored
+}
+
+/// Scores eligible turns of `all` from segment postings, unpacking only turns that can match an
+/// exact phrase or name. Matches `focus_scores_scan` bit-for-bit.
+priv fn focus_scores_indexed(
+    segs: Vec<Segment>, mut cache: ViewCache, all: Vec<(u64, u64, Doc)>, q: Query,
+    only_mine: bool, mine_role: u8, phrases: Vec<Vec<Piece>>, mut u: Unpacked
+) -> Vec<(f64, u64)> needs { std.sys.Fs } fails { Damaged } {
+    let seg_ids: Vec<u64> = []
+    let seg_docs: Vec<Vec<(u64, u64)>> = []
+    for idx in 0..all.len() {
+        let (n, i, d) = all[idx]
+        if !in_focus_roles(d.role, only_mine, mine_role) { continue }
+        let slot = for k in 0..seg_ids.len() { if seg_ids[k] == n { break k } } else { seg_ids.len() }
+        if slot == seg_ids.len() { seg_ids.push(n); seg_docs.push([]) }
+        seg_docs[slot].push((i, idx))
+    }
+    let groups = query_term_groups(q)
+    let weights: Vec<f64> = [0.5 + 0.15 * std.num.min(10u64, w.len()).to_f64() for w in q.words]
+    let scores: Vec<f64> = Vec.filled(all.len(), 0.0)
+    let check_bonus: Vec<bool> = Vec.filled(all.len(), false)
+    for s in 0..seg_ids.len() {
+        seg_docs[s].sort_by { x, y => if x.0 < y.0 { .Less } else if x.0 > y.0 { .Greater } else { .Equal } }
+        cache.score_focus_seg(segs, seg_ids[s], seg_docs[s], groups, weights, phrases, mut scores, mut check_bonus)?
+    }
+    let scored: Vec<(f64, u64)> = []
+    for idx in 0..all.len() {
+        if check_bonus[idx] {
+            let (n, i, _) = all[idx]
+            cache.unpack(segs, n, i, mut u)?
+            scores[idx] = add_focus_bonus(u.text(i), q, scores[idx])
+        }
+        if scores[idx] > 0.0 { scored.push((scores[idx], idx)) }
+    }
+    scored
+}
+
 /// Each request of a session, then the last thing the agent said before the next one. With `focus`
 /// words, leads with the turns that match them; on long sessions, also surfaces middle decision turns.
 /// With `only_mine`, keeps only what the person typed.
@@ -1330,16 +1402,10 @@ priv fn outline(id: str, segs: Vec<Segment>, mut cache: ViewCache, all: Vec<(u64
     let shown_docs: Vec<u64> = []
     let rem_budget = OUTLINE
     if focus is .Some(q) && q.words.len() > 0 {
-        let which = query_words_map(q)
-        let scored: Vec<(f64, u64)> = []
-        for idx in 0..all.len() {
-            let (n, i, d) = all[idx]
-            if only_mine {
-                if d.role != mine_role { continue }
-            } else if d.role != 'a' && d.role != 'm' && d.role != 'b' { continue }
-            cache.unpack(segs, n, i, mut u)?
-            let sc = focus_score(u.text(i), q, which)
-            if sc > 0.0 { scored.push((sc, idx)) }
+        let scored = if index_phrases(q) is .Some(phrases) {
+            focus_scores_indexed(segs, mut cache, all, q, only_mine, mine_role, phrases, mut u)?
+        } else {
+            focus_scores_scan(segs, mut cache, all, q, only_mine, mine_role, mut u)?
         }
         scored.sort_by { x, y => if x.0 > y.0 { .Less } else if x.0 < y.0 { .Greater } else if x.1 < y.1 { .Less } else if x.1 > y.1 { .Greater } else { .Equal } }
         let top_idx: Vec<u64> = [scored[k].1 for k in 0..std.num.min(4u64, scored.len())]

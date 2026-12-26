@@ -438,7 +438,7 @@ priv fn allowed(c: Catalog, q: Query) -> Vec<bool> {
 const FEW_SEG: u64 = 16
 
 /// The words of the quotation `e`, without single letters, which are not indexed.
-priv fn pieces(e: str) -> Vec<Piece> {
+pub fn pieces(e: str) -> Vec<Piece> {
     let d = std.bytes.of_str(e)
     let out: Vec<Piece> = []
     let i: u64 = 0
@@ -1779,6 +1779,28 @@ pub fn put_focused(d: [u8], q: Query, head: u64, mid_w: u64, tail: u64, mut out:
     }
 }
 
+/// Index terms for each query word in `q`, assigning every surface form to at most one term
+/// (matching `query_words_map` so query synonyms never double-count).
+pub fn query_term_groups(q: Query) -> Vec<Vec<str>> {
+    let owner: Map<str, u64> = Map.new()
+    let forms = forms_for(q)
+    for t in 0..q.words.len() {
+        for f in forms[t] { owner.insert(f.clone(), t) }
+    }
+    for t in 0..q.words.len() { owner.insert(q.words[t].clone(), t) }
+    let out: Vec<Vec<str>> = [[] for _ in q.words]
+    owner.for_each { term, t => out[t].push(term.clone()) }
+    out
+}
+
+/// Adds exact-phrase and filename/compound bonuses for `q` on text `d` in `focus_score` order.
+pub fn add_focus_bonus(d: [u8], q: Query, score: f64) -> f64 {
+    let s = score
+    for e in q.exact { if find_fold(d, std.bytes.of_str(e)) < d.len() { s += 3.0 } }
+    for n in q.names { if find_fold(d, std.bytes.of_str(n)) < d.len() { s += 1.5 } }
+    s
+}
+
 /// How strongly a single text matches `q` (for surfacing relevant turns inside `marrow show ID WORDS...`).
 pub fn focus_score(d: [u8], q: Query, which: Map<u64, u64>) -> f64 {
     // Beyond 64 words a bit can stand for several of them. Count only the ones actually here.
@@ -1793,7 +1815,5 @@ pub fn focus_score(d: [u8], q: Query, which: Map<u64, u64>) -> f64 {
         let here = if seen.len() > 0 { seen[t] } else { mask & (1 << t) != 0 }
         if here { score += 0.5 + 0.15 * std.num.min(10u64, q.words[t].len()).to_f64() }
     }
-    for e in q.exact { if find_fold(d, std.bytes.of_str(e)) < d.len() { score += 3.0 } }
-    for n in q.names { if find_fold(d, std.bytes.of_str(n)) < d.len() { score += 1.5 } }
-    score
+    add_focus_bonus(d, q, score)
 }

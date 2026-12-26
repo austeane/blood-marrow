@@ -495,3 +495,64 @@ pub fn ViewCache.collect_replies(mut c: ViewCache, segs: Vec<Segment>, n: u64, a
         }
     }
 }
+
+/// Stamps every `(doc_id, pos)` entry in sorted `docs` that appears in posting list `place`.
+priv fn mark_posting(v: View, place: Place, docs: Vec<(u64, u64)>, mark: u64, mut stamp: Vec<u64>) -> bool {
+    let (lo, hi, p, any) = (docs[0].0, docs[docs.len() - 1].0, 0u64, false)
+    let it = v.postings_of(place)
+    while v.next_posting(mut it) is .Some((doc, _)) {
+        if doc < lo { continue }
+        if doc > hi { break }
+        while p < docs.len() && docs[p].0 < doc { p += 1 }
+        if p == docs.len() { break }
+        if docs[p].0 == doc { stamp[docs[p].1] = mark; any = true; p += 1; if p == docs.len() { break } }
+    }
+    any
+}
+
+/// Scores eligible documents `sorted` (`(doc_id, idx)` sorted by `doc_id`) in segment `n` from its
+/// word lists and marks `check_bonus[idx]` for documents that can hold any phrase in `phrases`.
+pub fn ViewCache.score_focus_seg(
+    mut c: ViewCache, segs: Vec<Segment>, n: u64, sorted: Vec<(u64, u64)>,
+    groups: Vec<Vec<str>>, weights: Vec<f64>, phrases: Vec<Vec<Piece>>,
+    mut scores: Vec<f64>, mut check_bonus: Vec<bool>
+) needs { std.sys.Fs } fails { Damaged } {
+    if sorted.len() == 0 { return }
+    let k = c.slot(segs, n)?
+    let local: Vec<(u64, u64)> = [(sorted[j].0, j) for j in 0..sorted.len()]
+    let stamp: Vec<u64> = Vec.filled(sorted.len(), 0u64)
+    let stamp_val: u64 = 0
+    for t in 0..groups.len() {
+        stamp_val += 1
+        let any = false
+        for term in groups[t] {
+            if c.views[k].find(std.bytes.of_str(term)) is .Some(place) && mark_posting(c.views[k], place, local, stamp_val, mut stamp) { any = true }
+        }
+        if any { for j in 0..sorted.len() { if stamp[j] == stamp_val { scores[sorted[j].1] += weights[t] } } }
+    }
+    for ps in phrases {
+        let closed: Vec<Place> = []
+        if (for piece in ps {
+            if piece.right { continue }
+            let .Some(place) = c.views[k].find(std.bytes.of_str(piece.word)) else { break true }
+            closed.push(place)
+        } else { false }) { continue }
+        closed.sort_by { x, y => if x.count < y.count { .Less } else if x.count > y.count { .Greater } else { .Equal } }
+        let cand = local.clone()
+        for place in closed {
+            stamp_val += 1
+            let _ = mark_posting(c.views[k], place, cand, stamp_val, mut stamp)
+            cand = [e for e in cand if stamp[e.1] == stamp_val]
+            if cand.len() == 0 { break }
+        }
+        for piece in ps {
+            if !piece.right || cand.len() == 0 { continue }
+            let places = c.views[k].like(piece)
+            if places.len() == 0 { cand.clear(); break }
+            stamp_val += 1
+            for place in places { let _ = mark_posting(c.views[k], place, cand, stamp_val, mut stamp) }
+            cand = [e for e in cand if stamp[e.1] == stamp_val]
+        }
+        for (_, j) in cand { check_bonus[sorted[j].1] = true }
+    }
+}
