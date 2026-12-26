@@ -101,3 +101,49 @@ test "a later parent still names a session found through a helper" {
         }
     }? }
 }
+
+test "a helper borrows the original project even when its continuation is indexed last" {
+    provide { Real } {
+        for original in [false, true] { at_home { mut h =>
+            let main = said("repair the fabric", session: "c0010001").replace("/tmp/demo", if original { "/tmp/velvet" } else { "/tmp/cotton" })
+            let part = said("continue the repairs", session: "c0010001").replace("/tmp/demo", if original { "/tmp/cotton" } else { "/tmp/velvet" })
+            put(h.file("c0010001"), main)?
+            put(h.file("agent-weaver"), from_sub("inspect the shuttle before testing the mechanism", "c0010001", "weaver"))?
+            put(h.file("agent-roller"), from_sub("inspect the shuttle", "d0020002", "roller"))?
+            let _ = h.run(["index"])?
+            put(h.file("a0030003"), part.replace("2026-12-01", "2026-11-30"))?
+            for fresh in [false, true] {
+                if fresh { let _ = h.run(["index", "--fresh"])? }
+                let found = h.hits(["shuttle", "velvet"])?
+                assert found.len() == 2
+                assert found[0].session == (if original { "c0010001" } else { "d0020002" })
+                assert h.hits(["shuttle"])?[0].session == "d0020002"
+            }
+        }? }
+    }
+}
+
+test "the parent fallback prefers the earliest known time and then a stable path" {
+    provide { Real } { at_home { mut h =>
+        put(h.file("agent-weaver"), from_sub("inspect the shuttle", "shared01", "weaver"))?
+        let _ = h.run(["index"])?
+        let segs: Vec<Segment> = []
+        defer close_all(move segs)
+        let c = open_index(h.path, .None, mut segs)?
+        let normal = score_helper(c, segs)?
+        let at = c.sources.len()
+        c.sources.push(Source { path: "/tmp/z.jsonl", session: "shared01", account: "me", title: "velvet", from: 10 })
+        c.sources.push(Source { path: "/tmp/a.jsonl", session: "shared01", account: "me" })
+        let better = score_helper(c, segs)?
+        assert better > normal
+        c.sources[at + 1].from = 11
+        assert score_helper(c, segs)? == better
+        c.sources[at + 1].from = 10
+        assert score_helper(c, segs)? == normal
+        c.sources[at].path = "/tmp/shared01.jsonl"
+        c.sources[at].from = 20
+        assert score_helper(c, segs)? == better
+        c.sources[at].dead = true
+        assert score_helper(c, segs)? == normal
+    }? }
+}

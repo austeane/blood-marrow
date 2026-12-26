@@ -133,6 +133,15 @@ pub fn file_id(s: Source) -> str {
     s.path[from..end].clone()
 }
 
+/// Prefer the original main transcript. Among continuations use the earliest
+/// known opening time, then the path, independent of indexing order.
+fn main_before(a: Source, b: Source) -> bool {
+    let original = file_id(a) == a.session
+    if original != (file_id(b) == b.session) { return original }
+    if a.from != b.from { return a.from > 0 && (b.from == 0 || a.from < b.from) }
+    std.text.cmp(a.path, b.path) is .Less
+}
+
 /// Marks which main transcripts of the session `sources` go on with it. A long session can have several, each
 /// with its own line numbers, so all but one go by the id in the name of their file.
 pub fn tell_apart(mut c: Catalog, sources: Vec<u64>) {

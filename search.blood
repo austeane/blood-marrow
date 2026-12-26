@@ -1701,7 +1701,10 @@ priv fn heads_of(c: Catalog, mut matched: Vec<u8>, any_subagent: bool, which: Ma
         let mains: Map<str, u64> = Map.new()
         for i in 0..source_count {
             if !c.sources[i].dead && c.sources[i].sub.len() == 0 && c.sources[i].session.len() > 0 {
-                mains.insert(session_key(c.sources[i]), i)
+                let slot = mains.ensure(session_key(c.sources[i]), i)
+                mains.with_value_mut(slot) { mut prior =>
+                    if prior != i && main_before(c.sources[i], c.sources[prior]) { prior = i }
+                }
             }
         }
         for i in 0..source_count {
