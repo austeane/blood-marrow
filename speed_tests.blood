@@ -148,6 +148,11 @@ test "search preserves exact tie order across 1200 stretches, tail fallback, fla
         assert one_word.len() == 6
         let dated = h.hits(["narwhal", "--until", "2026-12-01"])?
         assert dated.len() == 2
+        // The default asks for 48 sessions of up to 48 stretches, more than fit
+        // on the first list. The leading tied messages must stay in order.
+        let default_mine = h.run(["narwhal", "beacon", "--mine"])?
+        assert default_mine.contains("token0000") && default_mine.contains("token0008")
+        assert default_mine == h.run(["narwhal", "beacon", "--mine", "--limit", "12"])?
         let mine = h.run(["narwhal", "--mine", "--limit", "15"])?
         assert mine.contains("token0000") && mine.contains("token0008") && !mine.contains("quartz")
         let commands = h.run(["check-narwhal", "--commands", "--limit", "10"])?
@@ -215,4 +220,32 @@ test "multi-segment transcript merges stretches and finds closing reply in later
         let fresh_out = h.run(["falcon", "horizon"])?
         assert split_out == fresh_out
     }? }
+}
+
+test "the first list can fill 39 sessions of 39 matches but not 40 of 40" {
+    provide { Real } {
+        for count in [39u64, 40, 48] {
+            let sources: Vec<Source> = []
+            for i in 0..count {
+                sources.push(Source { path: "/tmp/box$i.jsonl", session: "box-$i" })
+            }
+            let catalog = Catalog { parts: [], sources }
+            let all = Tally.new()
+            let ranked: Vec<(f64, u64)> = []
+            for i in 0..1536u64 {
+                let g = all.stretch(((i % count) << 32) | i)
+                let score = if i < count * count { 1.0 } else { 0.5 }
+                all.picks[g * PICKS] = Pick { score, seg: 0, doc: i.to_u32(), len: 20, role: 'm' }
+                ranked.push((score, g))
+            }
+            let q = Query.new()
+            q.only = 'm'
+            q.limit = count
+            let segments: Vec<Segment> = []
+            defer close_all(move segments)
+            let (found, stopped) = gather(catalog, segments, [], all, ranked, q)
+            assert found.len() == count
+            assert stopped == (count == 39)
+        }
+    }
 }

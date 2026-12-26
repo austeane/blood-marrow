@@ -858,6 +858,11 @@ fn scaled_limit(limit: u64, factor: u64) -> u64 {
     std.num.min(limit, u64.MAX / factor) * factor
 }
 
+/// How many matching stretches fill one result in gather.
+priv fn Query.per_session(q: Query) -> u64 {
+    if q.only != 0 || q.within.len() > 0 { q.limit } else { STRETCHES }
+}
+
 /// The sessions that best answer `q`, best first. What is ranked is a stretch of work: it scores for
 /// each word it holds anywhere, and again for the one passage that holds most of them together.
 pub fn search(c: Catalog, segs: Vec<Segment>, mut q: Query) -> Vec<Found>
@@ -980,8 +985,13 @@ pub fn search(c: Catalog, segs: Vec<Segment>, mut q: Query) -> Vec<Found>
     }
     // Sorting them all takes longer than the search needs. The best are enough unless copies use them up.
     let top_limit = std.num.max(LOOKED_AT + SPARE, scaled_limit(q.limit, 32))
-    let ranked = select_top_k(raw_scores, top_limit)
     let truncated = nonzero > top_limit
+    // To stop early, gather must fill q.limit sessions. If even a list with no copies
+    // cannot hold that many matches, we would only read and rank the leaders twice.
+    if truncated && q.limit > 0 && top_limit / q.limit < q.per_session() {
+        return finish_full(c, segs, all, q, terms, which, heads, every, workers, raw_scores)?
+    }
+    let ranked = select_top_k(raw_scores, top_limit)
     let last = if truncated { ranked[ranked.len() - 1].1 } else { 0 }
     if word_count > 1 {
         reorder(c, segs, all, q, terms, which, heads, every, workers, mut ranked)?
@@ -1385,7 +1395,7 @@ priv fn cached_text(segs: Vec<Segment>, mut cache: ViewCache, n: u64, i: u64, mu
 /// unique matching stretch further down still earns a slot of its own.
 fn gather(c: Catalog, segs: Vec<Segment>, segment_files: Vec<Vec<u32>>, all: Tally, ranked: Vec<(f64, u64)>, q: Query) -> (Vec<Found>, bool) needs { std.sys.Fs } {
     // Every message typed is an answer of its own, however many are from one session.
-    let most = if q.only != 0 || q.within.len() > 0 { q.limit } else { STRETCHES }
+    let most = q.per_session()
     let dedup = q.within.len() == 0
     let only_first = q.only != 0
     let found: Vec<Found> = []
