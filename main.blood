@@ -589,6 +589,16 @@ priv fn own_session() -> str needs { std.sys.Env } {
     ""
 }
 
+/// A helper writes its command before it runs. Use the time already in the catalog.
+priv fn may_be_asking(s: Source, now: i64) -> bool needs { std.sys.Env } {
+    if s.dead || s.sub.len() == 0 || s.mtime < now - 60_000_000_000 || s.mtime > now { return false }
+    match s.agent {
+        .Claude => true, // Its shell shares the parent's session ID.
+        .Codex => false, // A separate thread ID already leaves the parent in the results.
+        .Agy => s.sub == (std.sys.Env.var("ANTIGRAVITY_CONVERSATION_ID") ?? ""),
+    }
+}
+
 /// Keeps `q` to the days, the project and the account that were asked for.
 fn narrow(mut q: Query, days: Option<u64>, since: Option<str>, until: Option<str>, project: Option<str>, account: Option<str>)
     needs { std.sys.Clock } fails { marrow.Refused } {
@@ -620,9 +630,17 @@ priv fn find(home: str, move have: Option<Catalog>, f: Find)
     if c.sources.len() == 0 { fail no_transcripts(home)? }
     if f.account is .Some(a) { check_account(c, a)? }
     if q.own_session.len() > 0 {
-        for i in 0..c.sources.len() {
-            if c.sources[i].session == q.own_session {
-                q.own_account = c.sources[i].account.clone()
+        let now = std.sys.Clock.wall().ns
+        let known = false
+        for s in c.sources {
+            if s.session != q.own_session { continue }
+            if !known {
+                q.own_account = s.account.clone()
+                known = true
+                if f.json || f.session is .Some(_) || s.agent is .Codex { break }
+            }
+            if s.account == q.own_account && may_be_asking(s, now) {
+                q.check_own = true
                 break
             }
         }
@@ -644,7 +662,6 @@ priv fn find(home: str, move have: Option<Catalog>, f: Find)
     let most = q.limit
     // Quotes that turn out to be repeats leave room for others.
     if q.only != 0 && !f.json { q.limit = scaled_limit(most, 4) }
-    q.check_own = !f.json && q.own_session.len() > 0
     let found = search(c, segs, mut q)?
     // The suggested command keeps the original filters, even if we widen the other results.
     let own_score = q.own_score

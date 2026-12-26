@@ -1,12 +1,18 @@
 /// What to do when a worker inherits the ID of a conversation it has not read.
 namespace marrow
 
+fn Home.helper(h: Home, parent: str = "a") -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = h.file("agent-$parent")
+    let task = said("a helper looks for a garnet", session: parent.clone())
+    put(path, "{\"agentId\":\"x\", ${task[1..]}")?
+    path
+}
+
 test "a stronger match in the asking session gets a hint, not a passage" {
     provide { Real } { at_home { mut h =>
         put(h.file(), said("polish the cobalt pulley with pumice"))?
         put(h.file("b"), said("a cobalt cup", session: "b"))?
-        let task = said("a helper looks for a garnet")
-        put(h.file("agent-x"), "{\"agentId\":\"x\", ${task[1..]}")?
+        h.helper()?
         h.env = [("CLAUDE_CODE_SESSION_ID", "a")]
         let queries: Vec<Vec<str>> = [["cobalt", "pulley", "--limit", "1"], ["cobalt", "pulley", "--mine"]]
         for args in queries {
@@ -28,6 +34,7 @@ test "a stronger match in the asking session gets a hint, not a passage" {
 test "the only match may be in the asking session" {
     provide { Real } { at_home { mut h =>
         put(h.file(), "${said("polish the cobalt pulley")}${called("one", "rinse sapphire")}")?
+        h.helper()?
         h.env = [("CLAUDE_CODE_SESSION_ID", "a")]
         let positives: Vec<Vec<str>> = [["cobalt", "--mine"], ["rinse", "--commands"], ["polish", "cobalt pulley"]]
         for args in positives {
@@ -46,6 +53,7 @@ test "the only match may be in the asking session" {
 test "a weaker or tied match in the asking session is silent" {
     provide { Real } { at_home { mut h =>
         put(h.file(), said("linen berry"))?
+        h.helper()?
         put(h.file("b"), said("linen crate", session: "b"))?
         h.env = [("CLAUDE_CODE_SESSION_ID", "a")]
         let ties: Vec<Vec<str>> = [["linen"], ["linen", "crate"], ["linen", "--mine"], ["crate"]]
@@ -62,6 +70,7 @@ test "a hint honors the requested date, project and account even after widening"
         std.sys.Fs.make_dir_all(other)?
         h.roots([("me", "claude", std.path.parent(h.src)?), ("work", "claude", std.path.parent(other)?)])?
         put(h.file(), said("polish the cobalt pulley"))?
+        h.helper()?
         put("$other/b.jsonl", said("a cobalt cup", session: "b").replace("/tmp/demo", "/tmp/forge"))?
         h.env = [("CLAUDE_CODE_SESSION_ID", "a")]
         for (flag, value) in [("--project", "forge"), ("--account", "work"), ("--since", "2026-12-04"), ("--until", "2026-11-28")] {
@@ -76,6 +85,7 @@ test "a hint honors the requested date, project and account even after widening"
 test "widening still reports a better match under the original project" {
     provide { Real } { at_home { mut h =>
         put(h.file(), said("the cobalt pulley"))?
+        h.helper()?
         put(h.file("b"), said("the cobalt cup", session: "b").replace("/tmp/demo", "/tmp/forge"))?
         h.env = [("CLAUDE_CODE_SESSION_ID", "a")]
         let out = h.run(["cobalt", "pulley", "--project", "demo"])?
@@ -93,6 +103,8 @@ test "a Codex worker with its own thread can already see the parent's requests" 
         h.env = [("CODEX_THREAD_ID", SECOND.clone()), ("CODEX_SESSION_ID", FIRST.clone())]
         let out = h.run(["bronze", "--mine"])?
         assert out.contains("count the bronze pulleys") && !out.contains("--session this")
+        h.env = [("CODEX_THREAD_ID", FIRST.clone()), ("CODEX_SESSION_ID", FIRST.clone())]
+        assert !h.run(["bronze", "--mine"])?.contains("--session this")
     }? }
 }
 
@@ -108,5 +120,51 @@ test "an agy worker can find its lead without a hint for its own assignment" {
         assert h.run(["bronze", "--mine"])?.contains("--session this")
         assert h.run(["bronze", "--mine", "--session", "this"])?.contains("count the bronze pulleys")
         assert !h.run(["scale"])?.contains("--session this")
+        h.env = [("ANTIGRAVITY_CONVERSATION_ID", FIRST.clone()), ("ANTIGRAVITY_ROOT_CONVERSATION_ID", FIRST.clone())]
+        assert !h.run(["bronze", "--mine"])?.contains("--session this")
     }? }
+}
+
+test "a Claude hint requires a recent helper of the asking session" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("inspect the cobalt pulley"))?
+        h.env = [("CLAUDE_CODE_SESSION_ID", "a")]
+        assert !h.run(["cobalt", "--mine"])?.contains("--session this")
+        h.helper("b")?
+        assert !h.run(["cobalt", "--mine"])?.contains("--session this")
+        let file = h.helper()?
+        let now = seconds_now().to_i64()
+        date(file, now - 120)?
+        assert !h.run(["cobalt", "--mine"])?.contains("--session this")
+        date(file, now + 120)?
+        assert !h.run(["cobalt", "--mine"])?.contains("--session this")
+        date(file, now - 30)?
+        assert h.run(["cobalt", "--mine"])?.contains("--session this")
+        date(file, now - 120)?
+        assert !h.run(["cobalt", "--mine"])?.contains("--session this")
+        // A new worker command can be the only change since the previous search.
+        add(file, called("one", "weigh a garnet"))?
+        assert h.run(["cobalt", "--mine"])?.contains("--session this")
+        assert !h.run(["garnet", "--commands"])?.contains("--session this")
+    }? }
+}
+
+test "the last minute is inclusive and a dead worker cannot be asking" {
+    provide { Real } {
+        let now: i64 = 1_800_000_000_000_000_000
+        let worker = Source { path: "/tmp/agent-x.jsonl", session: "a", sub: "x", mtime: now }
+        assert may_be_asking(worker, now)
+        worker.mtime = now - 60_000_000_000
+        assert may_be_asking(worker, now)
+        worker.mtime -= 1
+        assert !may_be_asking(worker, now)
+        worker.mtime = now + 1
+        assert !may_be_asking(worker, now)
+        worker.mtime = now
+        worker.dead = true
+        assert !may_be_asking(worker, now)
+        worker.dead = false
+        worker.sub = ""
+        assert !may_be_asking(worker, now)
+    }
 }

@@ -432,7 +432,7 @@ priv fn allowed(c: Catalog, q: Query) -> Vec<bool> {
         if ok && q.account.len() > 0 { ok = s.account == q.account }
         if ok && q.own_session.len() > 0 && s.session == q.own_session {
             // A helper can inherit the session ID. Its own assignment is not a reason to go back.
-            ok = q.check_own && s.sub.len() == 0
+            ok = q.check_own && s.sub.len() == 0 && s.account == q.own_account
         }
         out.push(ok)
     }
