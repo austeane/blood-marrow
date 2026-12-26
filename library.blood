@@ -1021,13 +1021,87 @@ priv fn read_in_steps(mut c: Catalog, move work: Vec<(u64, u64)>, before: Map<u6
     rewritten
 }
 
+/// Gives each root one spelling and drops repeats.
+pub fn clean_roots(roots: Vec<Root>) -> Vec<Root> needs { std.sys.Fs } {
+    let out: Vec<Root> = []
+    let seen: Set<str> = Set.new()
+    for r in roots {
+        let path = clean_root(r.path)
+        if seen.insert("${r.account}\n${r.agent.name()}\n$path") { out.push(Root { path, ..r.clone() }) }
+    }
+    out
+}
+
+/// Whether `path` has `.`, `..`, repeated `/`, a trailing `/`, or `\` on Windows.
+priv fn needs_clean(path: str) -> bool {
+    let d = std.bytes.of_str(path)
+    let n = d.len()
+    if n == 0 { return false }
+    if n > 1 && d[n - 1] == '/' { return true }
+    if d[0] == '.' && (n == 1 || d[1] == '/' || (d[1] == '.' && (n == 2 || d[2] == '/'))) { return true }
+    let win = std.os.windows()
+    let i: u64 = 0
+    while i < n {
+        let b = d[i]
+        if win && b == '\\' { return true }
+        if b == '/' && i + 1 < n {
+            if d[i + 1] == '/' { return true }
+            if d[i + 1] == '.' {
+                if i + 2 == n || d[i + 2] == '/' { return true }
+                if d[i + 2] == '.' && (i + 3 == n || d[i + 3] == '/') { return true }
+            }
+        }
+        i += 1
+    }
+    false
+}
+
+/// Renames live sources in `c` whose path has an older unnormalized spelling. Says whether any changed.
+priv fn Catalog.clean_sources(mut c: Catalog) -> bool needs { std.sys.Fs } {
+    let any = false
+    for s in mut c.sources {
+        if s.dead || !needs_clean(s.path) { continue }
+        let path = clean_root(s.path)
+        if path != s.path { s.path = path; any = true }
+    }
+    any
+}
+
+/// Live sources in `c` keyed by account and transcript key, limited to `only` when given.
+priv fn known_in(c: Catalog, only: Option<Set<u64>>) -> Map<str, u64> {
+    let known: Map<str, u64> = Map.new()
+    for i in 0..c.sources.len() {
+        if c.sources[i].dead { continue }
+        if only is .Some(o) && !(c.sources[i].agent is .Agy) && (o.len() == 0 || !o.contains(name_key(c.sources[i].path))) { continue }
+        known.insert("${c.sources[i].account} ${key_of(c.sources[i].path, c.sources[i].agent)}", i)
+    }
+    known
+}
+
+/// Leaves one live source when two hold the exact same agent, account and full path.
+priv fn Catalog.dedup_exact(mut c: Catalog) -> bool {
+    let seen: Map<str, u64> = Map.new()
+    let any = false
+    for i in 0..c.sources.len() {
+        if c.sources[i].dead || c.sources[i].path.len() == 0 { continue }
+        let key = "${c.sources[i].agent.name()}\n${c.sources[i].account}\n${c.sources[i].path}"
+        if seen.lookup(key) is .Some(j) {
+            let (a, b) = (c.sources[i].clone(), c.sources[j].clone())
+            let keep_i = a.said > b.said || (a.said == b.said && (a.offset > b.offset || (a.offset == b.offset && !a.fault && b.fault)))
+            if keep_i { c.sources[j].dead = true; seen.insert(key, i) } else { c.sources[i].dead = true }
+            any = true
+        } else { seen.insert(key, i) }
+    }
+    any
+}
+
 /// Gives each transcript the account of the root it is in. The person can name an account after its
 /// transcripts were read, and they stay the same transcripts.
 /// Says whether any changed.
 priv fn Catalog.name_accounts(mut c: Catalog, roots: Vec<Root>) -> bool {
     let any = false
     for r in roots {
-        let folder = "${r.path}/"
+        let folder = if r.path.ends_with("/") { r.path.clone() } else { "${r.path}/" }
         for s in mut c.sources {
             if s.agent == r.agent && s.account != r.account && s.path.starts_with(folder) {
                 s.account = r.account.clone()
@@ -1047,9 +1121,10 @@ pub enum Effort { Quick, Full, Fresh }
 /// Brings the index up to date with every root.
 /// The new catalog is the only thing that makes new segments count, so an interrupted run leaves the
 /// previous state in force.
-pub fn refresh(home: str, roots: Vec<Root>, named: Named, now: u64, effort: Effort, copies: Copies, least: u64 = STEP_MIN) -> (Added, Catalog)
+pub fn refresh(home: str, given_roots: Vec<Root>, named: Named, now: u64, effort: Effort, copies: Copies, least: u64 = STEP_MIN) -> (Added, Catalog)
     needs { std.sys.Fs, std.sys.Stdio, Bulk, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, Damaged } {
     std.sys.Fs.make_dir_all("$home/$SEGMENTS")?
+    let roots = clean_roots(given_roots)
     // The same places in a copy that is imported.
     let places: Vec<Root> = [Root { path: copies.place(r.path), ..r.clone() } for r in roots]
     let (c, found) = all { Catalog.load(home)?, look(home, places, named.forgotten, now.to_i64() * 1_000_000_000, !(effort is .Quick) || copies.is_some()) }
@@ -1059,17 +1134,17 @@ pub fn refresh(home: str, roots: Vec<Root>, named: Named, now: u64, effort: Effo
         mark_lost(mut c, home)?
         whole = true
     }
-    let changed = c.name_accounts(roots) || those_of(c, named.forgotten).contains(true)
+    let renamed = if !(effort is .Quick) { c.clean_sources() } else { false }
+    let changed = renamed
+    if c.name_accounts(roots) { changed = true }
+    let deduped = if renamed { c.dedup_exact() } else { false }
+    if deduped { changed = true }
+    if those_of(c, named.forgotten).contains(true) { changed = true }
     let left = c.kept_out(named.forgotten, mut changed)
     let reread: Vec<u64> = []
     // What is as it was when the last look was compared with this catalog needs no second comparison.
     let only: Option<Set<u64>> = if effort is .Quick && !whole && !changed && found.goes_on(c.mark()) { .Some(found.news(roots)) } else { .None }
-    let known: Map<str, u64> = Map.new()
-    for i in 0..c.sources.len() {
-        if c.sources[i].dead { continue }
-        if only is .Some(o) && !(c.sources[i].agent is .Agy) && (o.len() == 0 || !o.contains(name_key(c.sources[i].path))) { continue }
-        known.insert("${c.sources[i].account} ${key_of(c.sources[i].path, c.sources[i].agent)}", i)
-    }
+    let known = known_in(c, only)
     let seen = found.seen(only)
     if copies.is_some() { for f in mut seen {
         let r = roots[f.root].path.clone()
@@ -1089,6 +1164,19 @@ pub fn refresh(home: str, roots: Vec<Root>, named: Named, now: u64, effort: Effo
             if better { chosen.insert(key.clone(), k) }
         } else { chosen.insert(key.clone(), k) }
         keys.push(key)
+    }
+    // A plain search renames older unnormalized catalog paths only when it finds files the catalog doesn't know yet.
+    if effort is .Quick {
+        let any_new = for k in 0..seen.len() {
+            if chosen.lookup(keys[k]) is .Some(j) && j != k { continue }
+            if known.lookup(keys[k]) is .None && !is_left_out(left, seen[k].path, roots[seen[k].root].agent) { break true }
+        } else { false }
+        if any_new && c.clean_sources() {
+            changed = true
+            let _ = c.name_accounts(roots)
+            if c.dedup_exact() { deduped = true }
+            known = known_in(c, only)
+        }
     }
     let work: Vec<(u64, u64)> = []
     let were: Map<u64, Before> = Map.new()
@@ -1160,7 +1248,8 @@ pub fn refresh(home: str, roots: Vec<Root>, named: Named, now: u64, effort: Effo
         }
     }
     // After reading much, a search saves that at once and leaves the folding to a later one.
-    if !(effort is .Quick) || whole || total < least || rewritten.len() > 0 { fold(mut c, home, !(effort is .Quick), rewritten.len() > 0)? }
+    let replaced = rewritten.len() > 0 || deduped
+    if !(effort is .Quick) || whole || total < least || replaced { fold(mut c, home, !(effort is .Quick), replaced)? }
     c.checked = now
     publish(mut c, home)?
     if !copies.is_some() {

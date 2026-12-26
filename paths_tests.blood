@@ -37,3 +37,25 @@ test "settings saved by an editor on Windows are read" {
         assert h.refused(["walrus"])?.contains("ignore is not UTF-8 text")
     }? }
 }
+
+test "root paths are written one way without breaking links" {
+    provide { Real } { at_home { h =>
+        if std.os.windows() { return }
+        let top = std.path.parent(h.src)?
+        std.sys.Fs.make_dir_all("$top/sub")?
+        assert clean_root("$top/sub/../") == top
+        assert clean_root("$top//sub/./../") == top
+        // A root that is itself a link keeps its link spelling.
+        let linked = "${h.path}/linked"
+        link(top, linked)?
+        assert clean_root("$linked/") == linked
+        assert clean_root("$linked//") == linked
+        // When `..` steps out of a link to a different folder than lexical normalization, keep as written.
+        std.sys.Fs.make_dir_all("${h.path}/real/sub")?
+        std.sys.Fs.make_dir_all("${h.path}/real/data")?
+        std.sys.Fs.make_dir_all("${h.path}/other")?
+        link("${h.path}/real/sub", "${h.path}/other/via")?
+        let via = "${h.path}/other/via/../data"
+        assert clean_root(via) == via
+    }? }
+}

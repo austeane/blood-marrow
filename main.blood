@@ -58,12 +58,12 @@ priv fn load_roots(home: str) -> Vec<Root> needs { std.sys.Fs, std.sys.Env } fai
         for part in ["sessions", "archived_sessions"] { out.push(Root { account: "", agent: .Codex, path: "$d/$part" }) }
     }
     out.push(Root { account: "", agent: .Agy, path: "$h/.gemini/antigravity-cli/brain" })
-    out
+    clean_roots(out)
 }
 
 /// Reads `text`, the file `name`: one `account<TAB>claude, codex or agy<TAB>path` per line. Empty lines and those
 /// that start with `#` say nothing.
-pub fn roots_in(text: str, name: str, h: str) -> Vec<Root> fails { marrow.Refused } {
+pub fn roots_in(text: str, name: str, h: str) -> Vec<Root> needs { std.sys.Fs } fails { marrow.Refused } {
     let out: Vec<Root> = []
     let lines = text.lines()
     for k in 0..lines.len() {
@@ -78,10 +78,9 @@ pub fn roots_in(text: str, name: str, h: str) -> Vec<Root> fails { marrow.Refuse
         let path = given_path(f[2].trim())
         if path == "~" || path.starts_with("~/") { path = "$h${path[1..path.len()]}" }
         if !is_whole_path(path) { fail Refused { why: "$at: write the whole path of the folder, from ${if std.os.windows() { "C:\\" } else { "/" }} or ~/ on, not $path" } }
-        while path.len() > 1 && path.ends_with("/") { path = path[0..path.len() - 1].clone() }
-        out.push(Root { account: f[0].trim().clone(), agent: Agent.of(agent), path })
+        out.push(Root { account: f[0].trim().clone(), agent: Agent.of(agent), path: clean_root(path) })
     }
-    out
+    clean_roots(out)
 }
 
 /// Why there is nothing to search at all, and what to do about it.
@@ -107,12 +106,12 @@ priv fn check_account(c: Catalog, name: str) fails { marrow.Refused } {
 /// The usual folder, and the one that the variable `name` gives, unless its `inner` folder is the same
 /// one, perhaps by way of a link.
 fn either(usual: str, name: str, inner: str) -> Vec<str> needs { std.sys.Fs, std.sys.Env } {
-    let out: Vec<str> = [usual.clone()]
+    let base = clean_root(usual)
+    let out: Vec<str> = [base.clone()]
     let .Some(given) = std.sys.Env.var(name) else { return out }
-    let d = given_path(given)
-    while d.ends_with("/") { d = d[0..d.len() - 1].clone() }
+    let d = clean_root(given_path(given))
     if d.len() == 0 { return out }
-    let one = std.sys.Fs.resolve("$usual/$inner") ?? usual
+    let one = std.sys.Fs.resolve("$base/$inner") ?? base
     let other = std.sys.Fs.resolve("$d/$inner") ?? d
     if one != other { out.push(d) }
     out

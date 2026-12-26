@@ -15,6 +15,19 @@ pub fn is_whole_path(path: str) -> bool {
 
 pub fn home_dir() -> str needs { std.sys.Env } { slashed(std.sys.home_dir() ?? "/") }
 
+/// `path` written one way, without `.`, `..`, repeated `/` or a trailing `/`.
+/// When `..` steps out of a link so the shortened path would name another folder, keeps `path` as written.
+pub fn clean_root(path: str) -> str needs { std.sys.Fs } {
+    if path.len() == 0 { return "" }
+    let clean = if std.os.windows() { slashed(std.path.normalize_in(.Windows, path)) } else { std.path.normalize_in(.Posix, path) }
+    if clean != path && path.contains("..") {
+        if (try std.sys.Fs.resolve(path)) is .Ok(raw) {
+            if (std.sys.Fs.resolve(clean) ?? "") != raw { return path.clone() }
+        }
+    }
+    clean
+}
+
 /// The folder that marrow was started in. `PWD` keeps the name by which the person went there, but on
 /// Windows only some shells set it, and others pass an old one on.
 pub fn here() -> str needs { std.sys.Fs, std.sys.Env } {

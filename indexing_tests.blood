@@ -708,6 +708,112 @@ test "a second folder by way of a link is the same one" {
     }? }
 }
 
+test "a root written two ways is indexed once" {
+    provide { Real } { at_home { mut h =>
+        let top = std.path.parent(h.src)?
+        std.sys.Fs.make_dir_all("$top/sub")?
+        put(h.file("a"), said("the walrus sings"))?
+        h.roots([("me", "claude", "$top/sub/../"), ("me", "claude", "$top//")])?
+        assert h.run(["index"])?.starts_with("read 1 new")
+        assert h.run(["files"])?.lines().len() == 1
+        assert h.run(["show", "a"])?.count("you: the walrus sings") == 1
+        h.roots([("me", "claude", top.clone())])?
+        assert h.run(["index"])?.starts_with("read 0 new")
+        assert h.hits(["walrus"])?.len() == 1 && h.hits(["walrus"])?[0].path == h.file("a")
+        if !std.os.windows() {
+            let linked = "${h.path}/link-root"
+            link(top, linked)?
+            h.roots([("me", "claude", "$linked/")])?
+            assert h.run(["index"])?.starts_with("read 1 new")
+            h.roots([("me", "claude", "$linked//")])?
+            assert h.run(["index"])?.starts_with("read 0 new")
+            assert h.run(["files"])?.contains("$linked/-tmp-demo/a.jsonl")
+        }
+    }? }
+}
+
+test "an index that already holds two spellings of a root ends up with one" {
+    provide { Real } { at_home { mut h =>
+        let top = std.path.parent(h.src)?
+        std.sys.Fs.make_dir_all("$top/sub")?
+        put(h.file("a"), said("the walrus sings", session: "a"))?
+        put(h.file("gone"), "${said("the badger digs", session: "gone")}${said("and the heron flies", session: "gone")}")?
+        h.run(["index"])?
+        std.sys.Fs.remove(h.file("gone"))?
+        // Simulate an index made before root normalization: both spellings live in catalog and segments.
+        let c = Catalog.load(h.path)?
+        let a_at: u64 = if c.sources[0].session == "a" { 0 } else { 1 }
+        let g_at: u64 = 1 - a_at
+        let (ia, ig) = (c.sources.len(), c.sources.len() + 1)
+        c.sources.push(Source { path: "$top/sub/../-tmp-demo/a.jsonl", ..c.sources[a_at].clone() })
+        c.sources.push(Source { path: "$top/sub/../-tmp-demo/gone.jsonl", said: 1, offset: 50, ..c.sources[g_at].clone() })
+        let w = Writer.new()
+        w.add(ia, 1, c.sources[a_at].from, 'm', 1, std.bytes.of_str("the walrus sings"))
+        w.add(ig, 1, c.sources[g_at].from, 'm', 1, std.bytes.of_str("the badger digs"))
+        let name = "${c.next}w0-0"
+        c.next += 1
+        let size = w.finish("${h.path}/$SEGMENTS/$name")?
+        c.parts.push(Part { name, count: w.count, text: w.text, size })
+        let _ = put_out(mut c, h.path)?
+        let pre = Catalog.load(h.path)?
+        assert [s.path.clone() for s in pre.sources if !s.dead].len() == 4
+        // `marrow index` heals it: one copy of each transcript, clean paths, and dead copy folded away.
+        assert h.run(["index"])?.starts_with("read 0 new")
+        assert h.hits(["walrus"])?.len() == 1
+        assert h.run(["show", "a"])?.count("you: the walrus sings") == 1
+        let gone_out = h.run(["show", "gone"])?
+        assert gone_out.count("you: the badger digs") == 1 && gone_out.count("you: and the heron flies") == 1
+        let files = h.run(["files"])?.lines()
+        assert files.len() == 2
+        for l in files { assert !l.contains("..") && !l.contains("//") }
+        assert [s.path.clone() for s in Catalog.load(h.path)?.sources if !s.dead].len() == 2 && h.segments()?.len() == 1
+        assert h.run(["index"])?.starts_with("read 0 new")
+    }? }
+}
+
+test "a default folder with .. or repeated slashes is still the same one" {
+    provide { Real } { at_home { mut h =>
+        std.sys.Fs.remove("${h.path}/roots")?
+        for folder in [".claude/projects/x", "sub"] { std.sys.Fs.make_dir_all("${h.path}/$folder")? }
+        put("${h.path}/.claude/projects/x/a.jsonl", said("the walrus sings"))?
+        h.env = [("CLAUDE_CONFIG_DIR", "${h.path}/sub/../.claude//")]
+        let files = h.run(["files"])?.lines()
+        assert files.len() == 1 && !files[0].contains("..") && !files[0].contains("//")
+    }? }
+}
+
+test "a plain search upgrades an older index with unnormalized roots without doubling it" {
+    provide { Real } { at_home { mut h =>
+        let top = std.path.parent(h.src)?
+        std.sys.Fs.make_dir_all("$top/sub")?
+        put(h.file("a"), said("the walrus sings", session: "a"))?
+        put(h.file("b"), said("the badger digs", session: "b"))?
+        put(h.file("c"), said("the heron flies", session: "c"))?
+        h.run(["index"])?
+        // Test both repeated slashes and `..` in an index made by an older version before root normalization.
+        for raw_root in ["$top//", "$top/sub/../"] {
+            let c = Catalog.load(h.path)?
+            assert c.sources.len() == 3
+            for s in mut c.sources {
+                let tail = s.path[top.len()..s.path.len()].clone()
+                s.path = "$raw_root${if tail.starts_with("/") { tail[1..tail.len()].clone() } else { tail }}"
+            }
+            let _ = put_out(mut c, h.path)?
+            let parts_before = Catalog.load(h.path)?.parts.len()
+            h.roots([("me", "claude", raw_root.clone())])?
+            // One plain search (no `marrow index`): must rename in place without re-reading or doubling.
+            let hits = h.hits(["walrus"])?
+            assert hits.len() == 1 && hits[0].path == h.file("a")
+            let after = Catalog.load(h.path)?
+            assert after.sources.len() == 3 && after.parts.len() == parts_before
+            for s in after.sources { assert !s.dead && !s.path.contains("//") && !s.path.contains("..") }
+            assert h.run(["files"])?.lines().len() == 3
+            assert h.hits(["badger"])?.len() == 1
+            assert Catalog.load(h.path)?.sources.len() == 3
+        }
+    }? }
+}
+
 /// Reads what is new in steps of one transcript each.
 fn Home.step(h: Home) -> Catalog needs { Outside, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Damaged } {
     let named = Named { ignore: ["marrow"], programs: [] }

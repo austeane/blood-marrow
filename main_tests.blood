@@ -8,14 +8,18 @@ test "an argument with a space in it is exact text, unless it is the only one" {
 
 test "a roots file is read line by line" {
     let top = if std.os.windows() { "C:" } else { "" }
-    let r = roots_in("# mine\n\nhome\tclaude\t~/a/\n\tcodex\t$top/b\n", "roots", "$top/home/sam")?
-    assert r.len() == 2
-    assert r[0].account == "home" && r[0].path == "$top/home/sam/a"
-    assert r[1].account == "" && r[1].path == "$top/b" && r[1].agent is .Codex
+    provide { std.sys.Fs.Empty } {
+        let r = roots_in("# mine\n\nhome\tclaude\t~/a/\n\tcodex\t$top/b\n", "roots", "$top/home/sam")?
+        assert r.len() == 2
+        assert r[0].account == "home" && r[0].path == "$top/home/sam/a"
+        assert r[1].account == "" && r[1].path == "$top/b" && r[1].agent is .Codex
+        let dup = roots_in("me\tclaude\t$top/a/b/../data\nme\tclaude\t$top/a//data/\nme\tclaude\t$top/a/./data\n", "roots", "$top/home/sam")?
+        assert dup.len() == 1 && dup[0].path == "$top/a/data"
+    }
 }
 
 /// What is said about a roots file with the one line `line`.
-fn complaint(line: str) -> str { try { let _ = roots_in(line, "roots", "/home/sam")?; "" } catch { Refused { why } => why } }
+fn complaint(line: str) -> str { provide { std.sys.Fs.Empty } { try { let _ = roots_in(line, "roots", "/home/sam")?; "" } catch { Refused { why } => why } } }
 
 test "a mistake in a roots file is named with its line" {
     assert complaint("a\tcursor\t/b") == "roots, line 1: \"cursor\" is not claude, codex or agy"
