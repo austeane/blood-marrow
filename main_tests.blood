@@ -195,3 +195,11 @@ test "raw prints a line containing invalid UTF-8 instead of empty output" {
         assert out.contains("before ") && out.contains(" after")
     }? }
 }
+
+test "import refuses a path that is not a folder" {
+    provide { Real } { at_home { mut h =>
+        let file = "${h.path}/not-a-dir.txt"
+        put(file, "hello\n")?
+        assert h.refused(["import", file.clone()])?.contains("is not a folder")
+    }? }
+}

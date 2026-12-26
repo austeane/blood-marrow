@@ -1871,6 +1871,7 @@ priv fn answer(typed: Vec<str>)
     if args[0] == "import" {
         let i = cli.parse<marrow.Import>(rest)?
         if !std.sys.Fs.exists(i.folder)? { fail Refused { why: "there is no folder ${i.folder}" } }
+        if !(std.sys.Fs.stat(i.folder)?.kind is .Dir) { fail Refused { why: "${i.folder} is not a folder" } }
         let folder = slashed(std.sys.Fs.resolve(i.folder)?)
         if update(home, .Full, Copies { folder, stands_for: home_dir() })? is .Some(r) {
             name_failed(r.0, r.1)?
