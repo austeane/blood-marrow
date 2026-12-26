@@ -51,7 +51,7 @@ pub fn compact_heading(c: Catalog, sources: Vec<u64>, twin: bool, also: Vec<(u64
     let from_d = when_day(from)
     let last_w = when(last)
     let multi = from > 0 && to > from && when_day(last) != from_d
-    out.push_str("${if twin { "${s.account}/" } else { "" }}${short(s.session, s.agent is .Codex)} ")
+    out.push_str("${if twin { "${s.account}/" } else { "" }}${short(whole_id(s), s.agent is .Codex)} ")
     let title = title_of(c, sources)
     if title.len() > 0 { out.push_str(title) } else { put_flat(std.bytes.of_str(asked_first(s)), 80, mut out) }
     out.push_str(" (${project_of(s.cwd)}, ${agent_name(s)}, ")
@@ -149,9 +149,9 @@ pub fn tell_apart(mut c: Catalog, sources: Vec<u64>) {
 
 /// Whether `id` begins or ends the id of the file of a main transcript.
 pub fn is_file_id(s: Source, id: str) -> bool {
-    if s.sub.len() > 0 || id.len() < 4 { return false }
+    if s.sub.len() > 0 || id.len() == 0 { return false }
     let own = file_id(s)
-    own.starts_with(id) || own.ends_with(id)
+    (s.session.len() == 0 && own == id) || (id.len() >= 4 && (own.starts_with(id) || own.ends_with(id)))
 }
 
 /// The agent, and the account when the person named theirs.
@@ -164,7 +164,7 @@ priv fn agent_name(s: Source) -> str {
 /// of the same id, so the account goes before it. A file called like another session has its own session before it.
 pub fn id_of(s: Source, twin: bool) -> str {
     let by_time = s.agent is .Codex
-    let id = if s.sub.len() > 0 { short(s.sub, true) } else if !s.part { short(s.session, by_time) }
+    let id = if s.sub.len() > 0 { short(s.sub, true) } else if !s.part { short(whole_id(s), by_time) }
         else if s.shared { "${short(s.session, by_time)}/${short(file_id(s), by_time)}" } else { short(file_id(s), by_time) }
     if twin { "${s.account}/$id" } else { id }
 }
@@ -172,7 +172,7 @@ pub fn id_of(s: Source, twin: bool) -> str {
 /// One session's heading: id, title or first request, where, which agent, when.
 pub fn heading(c: Catalog, sources: Vec<u64>, twin: bool, mut out: std.bytes.Bytes) needs { std.sys.Clock } {
     let s = c.sources[lead(c, sources)].clone()
-    let id = "${if twin { "${s.account}/" } else { "" }}${short(s.session, s.agent is .Codex)}"
+    let id = "${if twin { "${s.account}/" } else { "" }}${short(whole_id(s), s.agent is .Codex)}"
     named_heading(c, sources, id, mut out)
 }
 

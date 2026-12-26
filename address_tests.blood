@@ -166,3 +166,22 @@ test "two files with the same full helper name are still a refusal" {
         std.test.assert_msg(why.contains("same full id") && why.contains("marrow files"), why)
     }? }
 }
+
+test "a transcript without a session id prints and opens by its file id" {
+    provide { Real } { at_home { mut h =>
+        let no_id = said("the osprey nests here").replace("\"sessionId\": \"a\", ", "")
+        let tiny = said("the pelican flies north").replace("\"sessionId\": \"a\", ", "")
+        put(h.file("nosess_file"), no_id)?
+        put(h.file("ab"), tiny)?
+        let hits = h.hits(["osprey"])?
+        assert hits.len() == 1 && hits[0].id == "nosess_f"
+        assert h.run(["osprey"])?.contains("1. nosess_f ")
+        assert h.run(["list", "--since", "2026-11-01"])?.contains("nosess_f  ")
+        assert h.run(["show", hits[0].id.clone()])?.contains("the osprey nests here")
+        assert h.run(["raw", hits[0].id.clone(), "1"])?.contains("the osprey nests here")
+        assert h.run(["forget", hits[0].id.clone()])?.contains("nosess_file")
+        let tiny_hits = h.hits(["pelican"])?
+        assert tiny_hits.len() == 1 && tiny_hits[0].id == "ab"
+        assert h.run(["show", "ab"])?.contains("the pelican flies north")
+    }? }
+}

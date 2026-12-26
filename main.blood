@@ -1022,7 +1022,7 @@ priv fn several(c: Catalog, all: Vec<Vec<u64>>, id: str, files: Vec<u64> = []) -
     for k in 0..std.num.min(total, 5u64) {
         let i = if reading { files[k] } else { lead(c, all[k]) }
         let s = c.sources[i].clone()
-        let address = if reading || s.account.len() > 0 { "${s.account}/${s.session}" } else { s.session.clone() }
+        let address = if reading || s.account.len() > 0 { "${s.account}/${whole_id(s)}" } else { whole_id(s) }
         if reading && s.sub.len() > 0 { address.push("/${s.sub}") }
         else if reading && s.part { address.push("/${file_id(s)}") }
         if names.contains(address) { repeated = true }
