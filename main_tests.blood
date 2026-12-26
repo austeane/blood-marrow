@@ -181,3 +181,17 @@ test "show --mine lists only what the person typed" {
         assert focused.contains("copper") && !focused.contains("bronze")
     }? }
 }
+
+test "raw prints a line containing invalid UTF-8 instead of empty output" {
+    provide { Real } { at_home { mut h =>
+        let raw = std.bytes.Bytes.new()
+        raw.push_str(said("the walrus sings", session: "rawutf01"))
+        raw.push_str("{\"type\":\"user\",\"sessionId\":\"rawutf01\",\"message\":{\"role\":\"user\",\"content\":\"before ")
+        raw.push_byte(0xff)
+        raw.push_str(" after\"}}\n")
+        std.sys.Fs.write(h.file("rawutf01"), std.bytes.Bytes.into_vec(move raw))?
+        h.run(["index"])?
+        let out = h.run(["raw", "rawutf01", "2"])?
+        assert out.contains("before ") && out.contains(" after")
+    }? }
+}

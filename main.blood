@@ -1591,7 +1591,7 @@ priv fn raw(home: str, move have: Option<Catalog>, r: Raw)
     let out = std.bytes.Bytes.new()
     if !original_line(s.path, line, mut out)? { fail Refused { why: "that transcript has no line $line" } }
     out.push_byte('\n')
-    say(out.to_str() ?? "")?
+    say(std.bytes.Bytes.into_str_lossy(move out))?
 }
 
 /// `marrow index`: read what is new and say how much.
