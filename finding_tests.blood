@@ -707,3 +707,67 @@ test "hyphenated and underscored query compounds match joined words" {
         assert b.len() == 1 && b[0].session == "b"
     }? }
 }
+
+test "a pasted passage of ordinary prose matches as a single quotation" {
+    provide { Real } { at_home { mut h =>
+        let passage = """
+        When you open the store on Saturday, take the blue ledger from the top shelf beside the scales.
+        Check the deliveries against the list in the back cover before you put anything away.
+        Leave room near the door for the school group. They will arrive just after lunch with two teachers
+        and enough empty boxes to carry the books back to the library.
+
+        The carpenter has finished the little wooden cart for the display in the front window.
+        Please collect it from the workshop across the street while the morning crew can help you.
+        The wheels are loose until the paint dries. Carry the cart by the frame and leave the narrow
+        end facing the door so the children can see the painted birds along the side.
+
+        If the rain continues, lay the spare mats down in the hall before the first visitors come in.
+        Put the umbrellas in the stone jar and hang the coats on the long rail beside the counter.
+        The kitchen has enough clean cups for everyone, including the drivers. Leave the two silver
+        trays on the bench until the baker calls to collect them.
+
+        Once the teachers have picked their books, count the boxes and write the total next to the
+        date in the ledger. Keep the receipt under the glass on the desk until the van comes back.
+        One of the drivers will bring you the signed copy. Give the other copy to the teacher in charge.
+
+        Before you close the shop, return the keys to the brass hook by the stairs and make sure the
+        windows are shut upstairs. Take the paper sign out of the window and put it beside the ledger
+        for Monday. Leave the small light on above the door so the cleaners can find the right switch.
+        """
+        put(h.file(), said(passage))?
+        let quote = "\"$passage\""
+        assert h.hits([quote.clone()])?.len() == 1
+        assert h.hits([quote.clone(), "--mine"])?.len() == 1
+        assert h.hits([quote, "--session", "a"])?.len() == 1
+    }? }
+}
+
+test "a long list of quoted pieces can narrow a common word without losing the final piece" {
+    provide { Real } { at_home { mut h =>
+        let lines = ""
+        for n in 0..24 {
+            let item = if n == 18 { "barley" } else { "ginger" }
+            lines = "$lines${said("store prearranged supplies of $item in crate $n")}"
+        }
+        put(h.file(), lines)?
+        for n in [253u64, 254, 255, 256, 509] {
+            let parts = "\"arrang\" ".repeat(n)
+            let hits = h.hits(["\"store\" ${parts}\"arley\""])?
+            assert hits.len() == 1 && hits[0].passages[0].text.contains("crate 18")
+            assert h.hits(["\"store\" ${parts}\"auburn\""])?.len() == 0
+        }
+    }? }
+}
+
+test "a known word stays a whole word on either side of a long list" {
+    provide { Real } { at_home { mut h =>
+        put(h.file(), said("store barley"))?
+        put(h.file("b"), said("store pearlbarley", session: "b"))?
+        put(h.file("c"), said("restore barley", session: "c"))?
+        let words = "\"store\" ".repeat(510)
+        for args in ["$words\"barley\"", "\"barley\" $words"] {
+            let hits = h.hits([args.clone()])?
+            assert hits.len() == 1 && hits[0].session == "a"
+        }
+    }? }
+}

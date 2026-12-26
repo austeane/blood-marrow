@@ -487,6 +487,21 @@ priv fn filter_open(v: View, docs: Vec<u64>, open: Vec<Piece>) -> Vec<u64> {
     [i for i in docs if mark[i] == need]
 }
 
+/// Both filters have a one-byte mark per document. Narrowing starts at one.
+/// For unusually long quotations, feed each group of matches to the next filter.
+priv fn long_quotation(v: View, parts: Vec<Piece>, q: Query, ok: Vec<bool>, prior: Vec<u64>) -> Vec<u64> {
+    let docs = prior.clone()
+    let batch: Vec<Piece> = []
+    for k in 0..parts.len() {
+        batch.push(parts[k].clone())
+        if batch.len() < 254 && k + 1 < parts.len() { continue }
+        docs = if docs.len() == 0 { candidates(v, batch, q, ok) } else { filter_open(v, docs, batch) }
+        if docs.len() == 0 { break }
+        batch.clear()
+    }
+    docs
+}
+
 /// Finds all documents of segment `s` (number `n`) that hold every quoted phrase in `q.exact`,
 /// unmapping its tables immediately so mapped pages do not accumulate across the index.
 priv fn quoted_seg(s: Segment, n: u64, closed: Vec<Piece>, open: Vec<Piece>, sure: bool, q: Query, ok: Vec<bool>) -> Option<Vec<u64>>
@@ -494,10 +509,11 @@ priv fn quoted_seg(s: Segment, n: u64, closed: Vec<Piece>, open: Vec<Piece>, sur
     let opened: Option<View> = try s.view()
     let .Some(v) = move opened else { return .None }
     defer View.close(move v)
-    let docs = if closed.len() > 0 { candidates(v, closed, q, ok) } else { candidates(v, open, q, ok) }
+    let first = if closed.len() > 0 { closed } else { open }
+    let docs = if first.len() <= 255 { candidates(v, first, q, ok) } else { long_quotation(v, first, q, ok, []) }
     if sure || docs.len() == 0 { return .Some(docs) }
     if closed.len() > 0 && open.len() > 0 && docs.len() > FEW_SEG {
-        docs = filter_open(v, docs, open)
+        docs = if open.len() < 255 { filter_open(v, docs, open) } else { long_quotation(v, open, q, ok, docs) }
     }
     let u = Unpacked.new()
     let out: Vec<u64> = []
