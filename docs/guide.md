@@ -1,5 +1,7 @@
 # Guide
 
+For examples of what agents have used Marrow for, see [ideas.md](ideas.md).
+
 ## What it reads and what it keeps
 
 Without any settings, Marrow looks in these folders and leaves out those that don't exist:

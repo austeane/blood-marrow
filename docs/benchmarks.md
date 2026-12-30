@@ -41,6 +41,8 @@ Weaker models do worse with every tool. On the four older or smaller ones (Haiku
 
 Opus also answered 60 questions taken from real searches that agents had made in the 50,909 transcripts. Marrow 0.1.0 got 51 right, ctx and grep alone 53, funes and memex 52, cass 50, deja-vu 48, claude-history 46 and episodic-memory 45. Answers took 10,000 tokens with Marrow and 15,000 to 32,000 with the others.
 
+For what agents have used it for, see [ideas.md](ideas.md).
+
 ## How we measured
 
 ### Answers, tokens and cost
