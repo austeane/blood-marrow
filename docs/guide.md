@@ -29,7 +29,7 @@ agy keeps a list of what you typed in `history.jsonl`, next to `brain`. If you c
 
 Pi doesn't write down which requests came from a script, such as those of `pi -p`, so Marrow takes them for yours. When you go back to an earlier message in Pi, `marrow show` says where the new branch begins and from which line it goes on.
 
-DSH writes v4 sessions as JSONL in `session.v4.jsonl.zstd`, appending a zstd frame as new records arrive. When a session retains several format generations, Marrow reads only the highest one and supports v4. Marrow follows those frames and reads only new records after the first index. It keeps human messages, visible assistant answers, tool calls and results; reasoning, request headers, runtime reminders and other harness context stay out. A worker session has its own id and is grouped with the session named by `parentSession` when `origin` is `subagent`; ordinary forks stay independent. Seeded transcripts keep only records after the last `session/end-seed` with `inherited: true`, so inherited context is not indexed twice; untagged lifecycle markers do not cut history. A search from DSH leaves out the session named by `DSH_SESSION_ID`.
+DSH has a folder for each session, with a file named after its format, such as `session.v4.jsonl.zstd`. Marrow reads format 4, which DSH 0.4 writes. It leaves out sessions that are only in an older format, and `marrow index` says how many. DSH writes the current format once you continue such a session. When DSH moves to a newer format, Marrow keeps what a session said until then and tells you that the rest is missing. A subagent belongs to the session that started it. A fork is a session of its own, without the part that it copied. DSH doesn't write down which requests came from a script, such as those of `dsh --profile headless`, so Marrow takes them for yours.
 
 Two more files are optional, with one name on each line:
 
@@ -84,6 +84,7 @@ For earlier losses, run `marrow forget --deleted`. It counts sessions, files and
 
 - Marrow keeps known imports. Older versions did not mark imports. To see those missing files too, run `marrow forget --deleted --include-older`. They may be the only copies from a backup.
 - If Claude Code removes both a session's main transcript and its folder from a project, its subagents go too. If the whole project folder disappears, Marrow keeps the text. To include those files in the preview, add `--include-missing-projects`. This requires another readable project under the same root. Check that you haven't moved the project elsewhere.
+- DSH removes a session's whole folder when you delete the session. Its text goes when that folder is gone, and stays while the folder still has another file of the session.
 - Marrow checks for moves within the folders it reads, including the Codex archive. Turn off automatic removal before moving files elsewhere. An unreadable folder stops removal. Changing the roots starts tracking afresh. Backups and older indexes set aside during an upgrade can still hold the text.
 
 ## Privacy
@@ -150,6 +151,17 @@ Each request gets one line back, in the same order: `{"id", "status", "out", "er
 ```toml
 [sandbox_workspace_write]
 writable_roots = ["/Users/sam/.marrow"]
+```
+
+DSH has such a sandbox too, and Marrow says the same there. To let it read the newest messages, add this to `cordis.patch.yml` in `~/.dsh`. The first two settings are DSH's own, which it would otherwise forget:
+
+```yaml
+- id: sandbox-policy
+  config:
+    mode: !!js process.env.DSH_PERMISSION_MODE ?? 'workspace-write'
+    workspaceRoot: !!js process.cwd()
+    additionalWritableRoots:
+      - /Users/sam/.marrow
 ```
 
 **A session had many subagents, and I want to know which one did it.** A session is one result, however many subagents it had. Add `--subagents` to get each of them as a result with its own id, or `--subagents --session ID` for those of one session. Then `marrow WORDS --session` with the id of a subagent searches only that one.

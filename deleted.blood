@@ -62,7 +62,8 @@ priv fn missing_files(c: Catalog, roots: Vec<Root>, observed: Vec<Seen>, include
     out
 }
 
-/// Prefer the direct parent. A vanished Claude worker folder is a special case. The
+/// Prefer the direct parent. A vanished Claude worker folder is a special case, and so is the folder that DSH
+/// has for each session and removes with it. While that one is there, DSH still has the session. The
 /// session folder and its main file must both be gone from the original project.
 /// A whole project can only be requested explicitly, under a populated root.
 priv fn consider(s: Source, r: Root, slot: u64, root: u64, old: Option<Witness>, action: Removal, mut out: Candidates)
@@ -73,13 +74,14 @@ priv fn consider(s: Source, r: Root, slot: u64, root: u64, old: Option<Witness>,
     if old is .Some(w) { owner = w.root; file = .Some(w.file) }
     let dir = above(s.path)
     if entry_kind(dir)? is .Some(_) {
+        if s.agent is .Dsh { out.skipped += 1; return }
         let .Some(here) = folder_id(dir) else { out.skipped += 1; return }
         let parent = if old is .Some(w) { w.parent } else { here }
         out.files.push(Missing { slot, root, owner, parent, file })
         return
     }
-    if !(s.agent is .Claude) { out.folders += 1; return }
-    let room = worker_room(s, r)
+    let room = own_room(s, r)
+    if !(s.agent is .Claude) && room.len() == 0 { out.folders += 1; return }
     let project = if room.len() == 0 { dir } else { above(room) }
     if room.len() > 0 {
         if entry_kind(room)? is .Some(_) { out.folders += 1; return }
@@ -89,7 +91,7 @@ priv fn consider(s: Source, r: Root, slot: u64, root: u64, old: Option<Witness>,
             return
         }
     }
-    if above(project) != r.path || entry_kind(project)? is .Some(_) { out.folders += 1; return }
+    if !(s.agent is .Claude) || above(project) != r.path || entry_kind(project)? is .Some(_) { out.folders += 1; return }
     if !action.manual || !action.projects { out.projects += 1; return }
     out.files.push(Missing { slot, root, owner, parent: owner, file, room, project })
 }

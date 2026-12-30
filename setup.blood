@@ -118,9 +118,9 @@ fn agents_here() -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Env } fails { st
     if pi { out.push(("Pi", "$h/.agents/skills")) }
     // DSH shares the user-level skills folder with Codex and Pi unless it was moved.
     let shared = if std.sys.Env.var("DSH_AGENTS_HOME") is .Some(d) && d.len() > 0 { clean_root(given_path(d)) } else { "$h/.agents" }
-    for d in either("$h/.dsh", "DSH_HOME", "sessions") {
-        if std.sys.Fs.exists(d)? { out.push(("DSH", "$shared/skills")) }
-    }
+    let dsh = false
+    for d in either("$h/.dsh", "DSH_HOME", "sessions") { if std.sys.Fs.exists(d)? { dsh = true } }
+    if dsh { out.push(("DSH", "$shared/skills")) }
     out
 }
 

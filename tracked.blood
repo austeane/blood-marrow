@@ -117,7 +117,11 @@ fn folder_id(path: str) -> Option<std.sys.FileId> needs { std.sys.Fs } {
 
 /// A Claude worker can be nested several folders under PROJECT/SESSION/subagents.
 /// Derive the session folder from the actual path and check the id against it.
-fn worker_room(s: Source, root: Root) -> str {
+fn own_room(s: Source, root: Root) -> str {
+    if s.agent is .Dsh {
+        let dir = above(s.path)
+        return if above(dir).len() > root.path.len() { dir } else { "" }
+    }
     if !(s.agent is .Claude) || s.sub.len() == 0 || s.session.len() == 0 || s.session.contains("/") { return "" }
     let marker = "/${s.session}/subagents/"
     let i = s.path.find(marker) catch { std.NotFound {} => return "" }
@@ -133,7 +137,7 @@ fn observe(s: Source, root: Root) -> Option<Witness> needs { std.sys.Fs } {
     let .Some(file) = st.file_id() else { return .None }
     if !(st.kind is .File) || st.len != s.size || st.modified.ns != s.mtime { return .None }
     if s.origin is .Unknown && !(is_same(s) ?? false) { return .None }
-    let room = worker_room(s, root)
+    let room = own_room(s, root)
     let project = if room.len() == 0 { b } else { folder_id(above(room)) ?? b }
     .Some(Witness { mark: version_of(s), root: a, parent: b, file, project })
 }

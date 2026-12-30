@@ -353,6 +353,13 @@ priv fn update(home: str, effort: Effort, copies: Copies, removal: Removal = Rem
         warn("could not read ${shut[0]}${if shut.len() > 1 { " and ${shut.len() - 1} more" } else { "" }}, so sessions there may be missing")
     }
     if effort is .Quick { say_incomplete(r.1) }
+    if r.0.newer > 0 {
+        let what = if effort is .Quick { "DSH now writes" } else if r.0.newer == 1 { "1 DSH session is in" } else { "${r.0.newer} DSH sessions are in" }
+        warn("$what a newer format than this version of marrow can read, so the newest messages there are missing. A newer version of marrow may read them")
+    }
+    if r.0.older > 0 && !(effort is .Quick) {
+        warn("${if r.0.older == 1 { "1 DSH session is" } else { "${r.0.older} DSH sessions are" }} only in an older format, which marrow can't read. DSH writes the current one when you continue such a session")
+    }
     .Some(r)
 }
 

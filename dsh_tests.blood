@@ -183,20 +183,102 @@ test "an untagged DSH lifecycle marker does not discard session history" {
     }? }
 }
 
-test "only the highest supported DSH generation is indexed" {
+test "a DSH session that goes on in a newer format keeps what it said until then" {
     provide { Real } { at_home { mut h =>
         let current = h.dsh()?
         put(current, "${dsh_start()}${dsh_user("the current walrus")}")?
-        let older = current.replace("session.v4.jsonl", "session.v3.jsonl")
-        put(older, "${dsh_start()}${dsh_user("old newt")}")?
+        put(current.replace("session.v4.jsonl", "session.v3.jsonl"), "${dsh_start()}${dsh_user("old newt")}")?
         put(current.replace("session.v4.jsonl", "notes.jsonl.zst"), "not a DSH transcript")?
+        let before = h.ran(["index"])?
+        assert before.err == "" && before.out.contains("the index has 1 sessions in 1 transcripts")
         assert h.finds("current walrus")? && !h.finds("newt")?
         let future = current.replace("session.v4.jsonl", "session.v5.jsonl")
         put(future, "${dsh_start()}${dsh_user("future puffin")}")?
-        // DSH selects v5, which this version doesn't understand; it must not fall back to v4.
-        assert !h.finds("current walrus")? && !h.finds("future puffin")?
-        std.sys.Fs.remove(future)?
+        // The first search that sees the new file says that something is missing.
+        let first = h.ran(["current walrus"])?
+        assert first.out.contains("the current walrus") && first.err.contains("DSH now writes a newer format than this version of marrow can read")
+        assert !h.finds("future puffin")?
+        assert h.ran(["index"])?.err.contains("1 DSH session is in a newer format")
+        // Nor does it take DSH's old file to keep the text.
+        std.sys.Fs.remove(current)?
         assert h.finds("current walrus")?
+    }? }
+}
+
+test "a DSH session that is only in an older format is counted by index" {
+    provide { Real } { at_home { mut h =>
+        put(h.dsh()?, "${dsh_start()}${dsh_user("the current walrus")}")?
+        let old = h.dsh(DSH_CHILD)?.replace("session.v4.jsonl", "session.v3.jsonl")
+        put(old, "${dsh_start(DSH_CHILD)}${dsh_user("old newt")}")?
+        assert h.ran(["index"])?.err.contains("1 DSH session is only in an older format")
+        let found = h.ran(["walrus"])?
+        assert found.out.contains("the current walrus") && found.err == ""
+    }? }
+}
+
+test "with remove-deleted a DSH session goes with its folder, and not with one of its files" {
+    provide { Real } { at_home { mut h =>
+        h.follow_deletions()?
+        let kept = h.dsh()?
+        put(kept, "${dsh_start()}${dsh_user("marigold walrus")}")?
+        let gone = h.dsh(DSH_CHILD)?
+        put(gone, "${dsh_start(DSH_CHILD, "/tmp/dev/pond", DSH_ID)}${dsh_user("corianderheron")}")?
+        h.run(["index"])?
+        put(kept.replace("session.v4.jsonl", "session.v5.jsonl"), "${dsh_start()}${dsh_user("future puffin")}")?
+        std.sys.Fs.remove(kept)?
+        assert h.finds("marigold walrus")? && h.finds("corianderheron")?
+        // DSH removes the whole folder.
+        std.sys.Fs.remove_tree(above(gone))?
+        assert !h.finds("corianderheron")? && h.having("corianderheron")?.len() == 0
+        assert h.finds("marigold walrus")?
+    }? }
+}
+
+test "answers to DSH's questions are the person's own words" {
+    provide { Real } { at_home { mut h =>
+        let text = dsh_start()
+        text.push(dsh_user("plan the pond"))
+        text.push(dsh_call("ask-1", "ask_user_question", "{\"questions\":[{\"id\":\"depth\",\"question\":\"How deep?\"}]}"))
+        text.push(dsh_result("ask-1", "{\"answers\":[{\"id\":\"depth\",\"selected\":[\"Shallow\"],\"custom\":\"for the plovers\"}]}"))
+        let later = "{\"kind\":\"answer_to_pending_question\",\"questions\":[{\"id\":\"edge\",\"question\":\"Which edge?\",\"options\":[{\"label\":\"Reeds\"},{\"label\":\"Newts\"}]},{\"id\":\"b\",\"question\":\"Why?\"}],\"answers\":[{\"id\":\"edge\",\"selected\":[\"Reeds\"]},{\"id\":\"b\",\"selected\":[]}]}"
+        text.push(dsh_user(later, "user-question-reply"))
+        text.push(dsh_user("count the grebes once more", "retry"))
+        text.push(dsh_call("other", "bash", "{\"command\":\"quiz\"}"))
+        text.push(dsh_result("other", "{\"answers\":[\"kingfisher\"]}"))
+        put(h.dsh()?, text)?
+        assert h.run(["shallow", "--mine"])?.contains("4: Answered: Shallow, for the plovers")
+        let shown = h.run(["show", "01234567", "5"])?
+        assert shown.contains("5 you: Answered: Reeds") && shown.contains("to the question: Which edge?") && !shown.contains("Why?")
+        assert h.run(["grebes", "--mine"])?.contains("count the grebes once more") && !h.finds("newts")?
+        assert h.run(["kingfisher", "--mine"])?.contains("Nothing found") && h.finds("kingfisher")?
+    }? }
+}
+
+test "what a DSH worker was told comes without DSH's own sentences" {
+    provide { Real } { at_home { mut h =>
+        let guidance = "Your final answer is delivered automatically if your parent is still online. Include the newt."
+        let blocks = "[{\"type\":\"text\",\"text\":\"Agent lead sent a message: \"},{\"type\":\"text\",\"text\":\"count the herons\"},{\"type\":\"text\",\"text\":${js(guidance)}}]"
+        let told = dsh_record("user/message", "{\"content\":$blocks,\"source\":{\"kind\":\"agent-message\"},\"role\":\"user\"}")
+        put(h.dsh(DSH_CHILD)?, "${dsh_start(DSH_CHILD, "/tmp/dev/pond", DSH_ID)}$told")?
+        assert h.run(["show", DSH_CHILD])?.contains("2 brief: count the herons\n") && !h.finds("newt")? && !h.finds("lead")?
+    }? }
+}
+
+test "the last part of a DSH transcript that is there by half waits until it is whole" {
+    provide { Real } { at_home { mut h =>
+        let plain = h.dsh()?
+        put(plain, "${dsh_start()}${dsh_user("count the walrus")}")?
+        let file = dsh_pack(plain)?
+        let before = std.sys.Fs.read(file)?.len()
+        dsh_append(file, dsh_assistant("and now a plover"))?
+        let whole = std.sys.Fs.read(file)?
+        let part: Vec<u8> = []
+        for i in 0..before + (whole.len() - before) / 2 { part.push(whole[i]) }
+        std.sys.Fs.write(file, part)?
+        let half = h.ran(["walrus"])?
+        assert half.out.contains("count the walrus") && half.err == "" && !h.finds("plover")?
+        std.sys.Fs.write(file, whole)?
+        assert h.finds("plover")? && h.run(["show", "01234567"])?.count("you: count the walrus") == 1
     }? }
 }
 
@@ -212,5 +294,17 @@ test "DSH keeps its identity in the catalog and is repaired after an older versi
         assert h.hits(["walrus"])?[0].agent == "dsh"
         add(file, dsh_assistant("and the heron"))?
         assert h.hits(["heron"])?[0].agent == "dsh" && h.run(["show", "01234567"])?.contains("count the walrus")
+    }? }
+}
+
+test "a DSH transcript that is gone keeps its text when an older version took it for Claude's" {
+    provide { Real } { at_home { mut h =>
+        let file = h.dsh()?
+        put(file, "${dsh_start()}${dsh_user("count the walrus")}")?
+        assert h.finds("walrus")?
+        std.sys.Fs.remove(file)?
+        let catalog = std.sys.Fs.read_text("${h.path}/catalog")?
+        put("${h.path}/catalog", catalog.replace("\td\t", "\tc\t"))?
+        assert h.hits(["walrus"])?[0].agent == "dsh"
     }? }
 }

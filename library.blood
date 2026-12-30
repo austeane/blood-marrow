@@ -79,6 +79,10 @@ pub struct Added { files: u64 = 0, lines: u64 = 0, bad: u64 = 0, docs: u64 = 0, 
     shorter: u64 = 0
     /// Only for the optional deletion check. Includes unchanged transcripts from the folder cache.
     observed: Vec<Seen> = []
+    /// Of the DSH sessions looked at, how many go on in a newer format than the one read here, and how many
+    /// have only older ones.
+    newer: u64 = 0
+    older: u64 = 0
 }
 
 /// Texts in one stretch of work before the next begins, when no new request arrives first.
@@ -522,6 +526,28 @@ pub fn Catalog.save(mut c: Catalog, home: str, format: str = FORMAT) needs { std
     c.stamp(home)?
 }
 
+/// The format of DSH's transcripts that `record.blood` reads.
+const DSH_FORMAT: u64 = 4
+
+/// `seen` without the DSH transcripts in other formats. DSH begins a new file in the same folder when its format
+/// changes and leaves the old one as it is. So a session that goes on in a newer format keeps what it said until then.
+priv fn readable(seen: Vec<Seen>, roots: Vec<Root>, mut sum: Added) -> Vec<Seen> {
+    let out: Vec<Seen> = Vec.with_capacity<Seen>(seen.len())
+    let last: Map<str, u64> = Map.new()
+    for f in seen {
+        if !(roots[f.root].agent is .Dsh) { out.push(f.clone()); continue }
+        let .Some(v) = dsh_generation(f.path) else { continue }
+        if v == DSH_FORMAT { out.push(f.clone()) }
+        let folder = key_of(f.path, .Dsh)
+        if v >= (last.lookup(folder) ?? 0) { last.insert(folder, v) }
+    }
+    for folder in last.keys() {
+        let v = last.lookup(folder) ?? DSH_FORMAT
+        if v > DSH_FORMAT { sum.newer += 1 } else if v < DSH_FORMAT { sum.older += 1 }
+    }
+    out
+}
+
 /// The canonical DSH generation in `session.vN.jsonl` (or `session.jsonl` for v0).
 priv fn dsh_generation(path: str) -> Option<u64> {
     let plain = path[0..path.len() - packed_suffix(path)]
@@ -603,7 +629,10 @@ priv fn Ends.add(mut e: Ends, d: [u8]) {
 
 priv fn Ends.print(e: Ends) -> u64 { std.hash.wyhash(e.tail, std.hash.wyhash(e.head, 0)) }
 
-/// The last tagged DSH seed cut, found by parsing records rather than searching message text.
+/// No record that ends what a DSH session inherited is longer.
+const SEED_LINE: u64 = 4096
+
+/// The last line up to which a DSH session is a copy of the one it began from; 0 when it isn't one.
 priv fn dsh_seed_cut(path: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, Damaged } {
     let packed = packed_file(path)
     let fd = std.sys.Fs.open(path, .Read)?
@@ -621,7 +650,7 @@ priv fn dsh_seed_cut(path: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoEr
         at += n
         out.clear()
         if packed {
-            try { if n > 0 { dec.push(chunk, mut out)? } else if at > 0 { let _ = dec.finish_reuse(mut out)? } } catch { _ => fail Damaged {} }
+            try { if n > 0 { dec.push(chunk, mut out)? } else if at > 0 { let _ = dec.finish_reuse(mut out)? } } catch { _ => if n > 0 { fail Damaged {} } }
             plain.push_bytes(out)
         } else { plain.push_bytes(chunk) }
         let from: u64 = 0
@@ -630,9 +659,13 @@ priv fn dsh_seed_cut(path: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoEr
             if nl == plain.len() { break }
             lines += 1
             let _ = try {
-                let c = std.json.Cursor.new(plain.view_range(from, nl))
-                if c.str_or("type", "")? == "session/end-seed" {
-                    if c.get_field("data")? is .Some(d) && d.bool_or("inherited", false)? { cut = lines }
+                if lines == 1 || nl - from <= SEED_LINE {
+                    let c = std.json.Cursor.new(plain.view_range(from, nl))
+                    // The first line says whether it began from another one.
+                    if lines == 1 && !c.bool_or("isSeeded", false)? && c.str_or("parentSession", "")?.len() == 0 { return 0 }
+                    if c.str_or("type", "")? == "session/end-seed" {
+                        if c.get_field("data")? is .Some(d) && d.bool_or("inherited", false)? { cut = lines }
+                    }
                 }
                 true
             } catch { std.json.Bad { .. } => false }
@@ -696,7 +729,8 @@ priv fn read_source(mut src: Source, i: u64, mut w: Writer, mut parts: Vec<Part>
         at += n
         if packed {
             out.clear()
-            try { if n > 0 { dec.push(chunk, mut out)? } else if at > 0 { let _ = dec.finish_reuse(mut out)? } } catch { _ => fail Damaged {} }
+            // DSH adds to a compressed file while it works, so the last part can be there by half. It waits like half a line.
+            try { if n > 0 { dec.push(chunk, mut out)? } else if at > 0 { let _ = dec.finish_reuse(mut out)? } } catch { _ => if n > 0 || !(src.agent is .Dsh) { fail Damaged {} } }
             plain.push_bytes(out)
             if skip > 0 {
                 let drop = std.num.min(skip, plain.len())
@@ -1365,28 +1399,29 @@ priv fn Catalog.dedup_exact(mut c: Catalog) -> bool {
 /// Gives each transcript the account of the root it is in. The person can name an account after its
 /// transcripts were read, and they stay the same transcripts.
 /// Says whether any changed.
-priv fn Catalog.name_accounts(mut c: Catalog, roots: Vec<Root>) -> bool {
+priv fn Catalog.name_accounts(mut c: Catalog, roots: Vec<Root>) -> bool needs { std.sys.Fs } {
     let any = false
+    let again: Vec<Source> = []
     for r in roots {
         let folder = if r.path.ends_with("/") { r.path.clone() } else { "${r.path}/" }
-        let n = c.sources.len()
-        for i in 0..n {
-            let s = c.sources[i].clone()
-            if s.dead { continue }
-            // Versions that don't know Pi or DSH yet take their transcripts for Claude's.
-            // Read the file again: their parsers recognize different records, even when it hasn't changed.
-            if (r.agent is .Pi || r.agent is .Dsh) && s.agent is .Claude && s.path.starts_with(folder) {
-                c.sources[i].dead = true
-                c.sources.push(Source { path: s.path, agent: r.agent, account: r.account.clone(), origin: s.origin })
+        for s in mut c.sources {
+            // A version that doesn't know Pi or DSH yet takes their transcripts for Claude's.
+            if (r.agent is .Pi || r.agent is .Dsh) && s.agent is .Claude && !s.dead && s.path.starts_with(folder) {
+                s.agent = r.agent
                 any = true
-                continue
+                // It made nothing of the lines that it read, so they are read again if they are still there.
+                if std.sys.Fs.exists(s.path) ?? false {
+                    s.dead = true
+                    again.push(Source { path: s.path.clone(), agent: r.agent, account: r.account.clone(), origin: s.origin })
+                }
             }
-            if c.sources[i].agent == r.agent && c.sources[i].account != r.account && c.sources[i].path.starts_with(folder) {
-                c.sources[i].account = r.account.clone()
+            if s.agent == r.agent && s.account != r.account && s.path.starts_with(folder) {
+                s.account = r.account.clone()
                 any = true
             }
         }
     }
+    for s in again { c.sources.push(s.clone()) }
     any
 }
 
@@ -1444,19 +1479,17 @@ pub fn refresh(home: str, given_roots: Vec<Root>, named: Named, now: u64, effort
         let r = roots[f.root].path.clone()
         f.path = "$r${f.path[copies.place(r).len()..f.path.len()]}"
     } }
+    if (for r in roots { if r.agent is .Dsh { break true } } else { false }) { seen = readable(seen, roots, mut sum) }
     // One file speaks for each transcript: the plain one while both it and a compressed copy exist. Of two
     // that are alike, it is the one in the first root, whatever order they were found in.
     let chosen: Map<str, u64> = Map.new()
     let keys: Vec<str> = []
     for k in 0..seen.len() {
         let root = roots[seen[k].root].clone()
-        if root.agent is .Dsh && dsh_generation(seen[k].path) is .None { keys.push(""); continue }
         let key = "${root.account} ${key_of(seen[k].path, root.agent)}"
         if chosen.lookup(key) is .Some(j) {
             let packed = packed_file(seen[k].path)
-            let better = if root.agent is .Dsh && dsh_generation(seen[k].path) != dsh_generation(seen[j].path) {
-                (dsh_generation(seen[k].path) ?? 0) > (dsh_generation(seen[j].path) ?? 0)
-            } else if packed != packed_file(seen[j].path) { !packed } else if seen[k].size != seen[j].size { seen[k].size > seen[j].size }
+            let better = if packed != packed_file(seen[j].path) { !packed } else if seen[k].size != seen[j].size { seen[k].size > seen[j].size }
                 else { seen[k].root < seen[j].root || seen[k].root == seen[j].root && seen[k].path < seen[j].path }
             if better { chosen.insert(key.clone(), k) }
         } else { chosen.insert(key.clone(), k) }
@@ -1482,12 +1515,6 @@ pub fn refresh(home: str, given_roots: Vec<Root>, named: Named, now: u64, effort
     let turned = if only is .None && !copies.is_some() { turned_in(c, named.rules) } else { Set.new() }
     for k in 0..seen.len() {
         if chosen.lookup(keys[k]) is .Some(j) { if j != k { continue } }
-        // Only the highest canonical DSH generation counts, and this reader supports v4.
-        if roots[seen[k].root].agent is .Dsh && (dsh_generation(seen[k].path) ?? 0) != 4 {
-            // An older source must disappear too when a newer, unsupported generation supersedes it.
-            if known.lookup(keys[k]) is .Some(at) && !c.sources[at].dead { c.sources[at].dead = true; changed = true }
-            continue
-        }
         let f = seen[k].clone()
         let row = known.lookup(keys[k])
         if row is .Some(at) {
@@ -1585,7 +1612,7 @@ pub fn refresh(home: str, given_roots: Vec<Root>, named: Named, now: u64, effort
 }
 
 /// Whether the file of `s` still begins with what was read from it. A compressed one is taken to, since it is
-/// written once.
+/// written once, or only added to by DSH.
 pub fn is_same(s: Source) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     if s.offset == 0 || packed_file(s.path) { return !s.fault }
     let fd = std.sys.Fs.open(s.path, .Read)?

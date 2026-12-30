@@ -710,6 +710,60 @@ priv fn dsh_time(c: std.json.Cursor, name: str) -> u32 fails { std.json.Bad } {
     if t > 0 && t <= std.u32.MAX.to_i64() { t.to_u32() } else { 0 }
 }
 
+/// Where a message with the user role comes from when the person wrote it.
+const DSH_TYPED: Vec<str> = ["user", "retry", "user-question-reply"]
+/// The same for one from another agent, a program or an earlier plan.
+const DSH_HANDED: Vec<str> = ["agent-message", "team-message", "schedule", "goal", "tool-goal", "im", "webhook"]
+
+/// What another agent wrote, without the sentences that DSH puts before and after it in blocks of their own.
+priv fn handed_over(c: std.json.Cursor, mut out: std.bytes.Bytes) fails { std.json.Bad } {
+    if !(c.kind()? is .Array) { text_of(c, mut out)?; return }
+    let it = c
+    while it.next_elem()? is .Some(b) {
+        let text = b.str_or("text", "")?
+        if text.ends_with(" sent a message: ") || text.starts_with("Your final answer is delivered automatically if your parent ") { continue }
+        if text.len() > 0 && out.len() > 0 { out.push_byte('\n') }
+        out.push_str(text)
+    }
+}
+
+/// What the person chose when DSH asked questions, in the same words as the answers in Claude Code. DSH writes it as
+/// JSON: the result of the call, or a later message that repeats the questions. False for any other text.
+priv fn dsh_answers(text: std.bytes.Bytes, mut out: std.bytes.Bytes) -> bool {
+    if !std.bytes.starts_with(text, "{") { return false }
+    let ok = try { dsh_chosen(std.json.Cursor.new(text), mut out)? } catch { std.json.Bad { .. } => false }
+    if !ok { out.clear() }
+    ok
+}
+
+priv fn dsh_chosen(all: std.json.Cursor, mut out: std.bytes.Bytes) -> bool fails { std.json.Bad } {
+    let .Some(answers) = all.get_field("answers")? else { return false }
+    if !(answers.kind()? is .Array) { return false }
+    let it = answers
+    while it.next_elem()? is .Some(a) {
+        if !(a.kind()? is .Object) { return false }
+        let .Some(chosen) = a.get_field("selected")? else { return false }
+        if !(chosen.kind()? is .Array) { return false }
+        let words: Vec<str> = []
+        let each = chosen
+        while each.next_elem()? is .Some(x) { words.push(x.as_str()?.clone()) }
+        let own = a.str_or("custom", "")?.trim().clone()
+        if own.len() > 0 { words.push(own) }
+        // Without an answer the person skipped the question.
+        if words.len() == 0 { continue }
+        if out.len() > 0 { out.push_byte('\n') }
+        out.push_str("Answered: ${std.text.join(words, ", ")}")
+        let id = a.str_or("id", "")?
+        let .Some(questions) = all.get_field("questions")? else { continue }
+        if !(questions.kind()? is .Array) { continue }
+        let ask = questions
+        while ask.next_elem()? is .Some(q) {
+            if q.str_or("id", "")? == id { out.push_str("\nto the question: ${q.str_or("question", "")?}") }
+        }
+    }
+    out.len() > 0
+}
+
 /// A DSH v4 session is one JSONL record per event, optionally zstd-compressed in appended frames.
 priv fn dsh_line(c: std.json.Cursor, kind: str, mut src: Source, mut s: Said) fails { std.json.Bad } {
     s.at = dsh_time(c, "time")?
@@ -746,13 +800,19 @@ priv fn dsh_line(c: std.json.Cursor, kind: str, mut src: Source, mut s: Said) fa
     }
     let .Some(d) = c.get_field("data")? else { return }
     if kind == "user/message" {
-        // DSH also uses the user role for harness context, clocks, goals and tool notices.
+        // DSH also uses the user role for harness context, clocks and tool notices, which stay out.
         let source = if d.get_field("source")? is .Some(from) { from.str_or("kind", "")? } else { "" }
-        if source != "user" && source != "schedule" && source != "goal" && source != "tool-goal" && source != "agent-message" { return }
         let .Some(ct) = d.get_field("content")? else { return }
         let one = std.bytes.Bytes.new()
-        text_of(ct, mut one)?
-        if source == "user" { s.put_message(src, one) } else { s.put('b', one) }
+        if DSH_TYPED.contains(source) {
+            text_of(ct, mut one)?
+            let told = std.bytes.Bytes.new()
+            if source == "user-question-reply" && dsh_answers(one, mut told) { one = told }
+            s.put_message(src, one)
+        } else if DSH_HANDED.contains(source) {
+            handed_over(ct, mut one)?
+            s.put('b', one)
+        }
         return
     }
     if kind == "assistant/message" {
@@ -782,6 +842,7 @@ priv fn dsh_line(c: std.json.Cursor, kind: str, mut src: Source, mut s: Said) fa
         let whole = std.bytes.Bytes.new()
         if m.get_field("content")? is .Some(ct) { output_of(ct, mut whole)? }
         let one = std.bytes.Bytes.new()
+        if dsh_answers(whole, mut one) { s.put_message(src, one); return }
         result(whole, m.bool_or("isError", false)?, mut one)
         s.put('t', one)
     }
