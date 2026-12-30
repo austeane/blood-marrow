@@ -103,6 +103,9 @@ const JUST_BEFORE: f64 = 0.4
 const ASIDE: f64 = 0.3
 /// Subagent transcripts are helper runs rather than the main conversation, so weight them slightly less.
 const SUB_WEIGHT: f64 = 0.50
+/// The same for what ran in the project and under the account of the session that asks.
+const PROJECT_WEIGHT: f64 = 1.25
+const ACCOUNT_WEIGHT: f64 = 1.1
 const SAME_PROJECT: u8 = 1
 const SUBAGENT: u8 = 2
 const SAME_ACCOUNT: u8 = 4
@@ -1000,9 +1003,9 @@ pub fn search(c: Catalog, segs: Vec<Segment>, mut q: Query) -> Vec<Found>
             let days = if q.now > first.at { (q.now - first.at).to_f64() / 86_400.0 } else { 0.0 }
             score *= 0.85 + 0.15 * std.f64.exp(0.0 - days / 60.0)
             let flags = source_flags[file]
-            if flags & SAME_PROJECT != 0 { score *= 1.25 }
+            if flags & SAME_PROJECT != 0 { score *= PROJECT_WEIGHT }
             if flags & SUBAGENT != 0 { score *= SUB_WEIGHT }
-            if flags & SAME_ACCOUNT != 0 { score *= 1.1 }
+            if flags & SAME_ACCOUNT != 0 { score *= ACCOUNT_WEIGHT }
             if flags & OWN_SESSION != 0 { here.push((score, g)) } else { out[g - from] = score }
         }
         (out, here)
@@ -1051,6 +1054,26 @@ pub fn search(c: Catalog, segs: Vec<Segment>, mut q: Query) -> Vec<Found>
         let _ = g.feed(c, segs, terms.segment_files, all, rest, q, mut cache)
     }
     g.finish(c, terms.segment_files, q)
+}
+
+/// How well `hit` fits the words of `q`: its score out of the most that they could give, wherever it comes from.
+pub fn fit_of(c: Catalog, hit: Found, q: Query) -> f64 {
+    let every: f64 = 0.0
+    for r in q.rare { every += r }
+    if every <= 0.0 { return 1.0 }
+    let s = c.sources[hit.matches[0].file]
+    let fit = hit.score / every
+    if s.sub.len() > 0 { fit /= SUB_WEIGHT }
+    if q.here.len() > 0 && project_of(s.cwd) == project_of(q.here) { fit /= PROJECT_WEIGHT }
+    if s.account == q.own_account { fit /= ACCOUNT_WEIGHT }
+    fit
+}
+
+/// How much of `q` is told by the words that stand together in one place of `text`, from 0 to 1.
+pub fn share_in(text: [u8], q: Query) -> f64 {
+    let every: f64 = 0.0
+    for r in q.rare { every += r }
+    share_of_every(closest(text, q, SPAN).1, 0, 0, q.rare, every)
 }
 
 /// Minimum length of the primary match before looking for a copied stretch.

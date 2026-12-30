@@ -142,6 +142,8 @@ Each request gets one line back, in the same order: `{"id", "status", "out", "er
 
 **It finds nothing for my words.** Try other names for the same thing. Words in quotes must appear exactly as written, as in `marrow redis "connection refused"`, so leave the quotes out if you aren't sure of the text. When the quoted text stands nowhere, Marrow says so and shows what it finds for the separate words.
 
+**It says that nothing matches well.** Even the best result has few of your words, so it is probably about something else. Marrow shows the closest ones anyway. The reverse doesn't hold: when you ask about something that never happened, results about related work can match your words well.
+
 **A long message is cut in the middle.** `marrow show ID LINE --full` prints all of it. That works after the transcript is deleted too, since Marrow keeps the text.
 
 **What is a subagent doing right now?** `marrow show ID --last 3` shows its last three texts, and `--since 20min` what came after that time. The ID can also be the name or path of the transcript.

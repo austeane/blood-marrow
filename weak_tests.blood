@@ -1,0 +1,37 @@
+/// Whether a search says so when even its best result has little to do with the words.
+namespace marrow
+
+/// Ten sessions about a pond, each with words of its own.
+fn Home.pond(h: Home) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let birds = ["walrus", "heron", "plover", "grebe", "osprey", "puffin", "gannet", "curlew", "dunlin", "avocet"]
+    for k in 0..birds.len() {
+        let id = "aaaa000$k"
+        put(h.file(id), said("count the ${birds[k]} near the pond and write the number in the list", session: id))?
+    }
+}
+
+test "a search with little in common says so and still shows the closest" {
+    provide { Real } { at_home { mut h =>
+        h.pond()?
+        let far = h.run(["invoice", "currency", "rounding", "tax", "ledger", "export", "number"])?
+        assert far.starts_with("Nothing matches well. Try other names for the same thing. The closest:\n1. aaaa000") && far.contains("write the number")
+        let near = h.run(["heron", "count", "pond", "number", "invoice"])?
+        assert near.starts_with("1. aaaa0001") && !near.contains("Nothing matches")
+        // One word that is there fits, however common it is, and so does quoted text.
+        assert h.run(["number"])?.starts_with("1. ")
+        assert h.run(["invoice", "currency", "rounding", "tax", "ledger", "export", "\"the number\""])?.starts_with("1. ")
+        assert h.run(["invoice", "currency", "rounding", "tax", "ledger", "export", "customs", "number", "--mine"])?.starts_with("Nothing matches well.")
+        assert h.run(["osprey", "count", "invoice", "--mine"])?.contains("count the osprey") && !h.run(["osprey", "count", "invoice", "--mine"])?.contains("Nothing matches")
+        // Inside a session that was asked for, only its texts are of interest.
+        assert !h.run(["invoice", "currency", "rounding", "tax", "number", "--session", "aaaa0003"])?.contains("Nothing matches")
+    }? }
+}
+
+test "with --json the remark stays out of the answer" {
+    provide { Real } { at_home { mut h =>
+        h.pond()?
+        let far = h.ran(["invoice", "currency", "rounding", "tax", "ledger", "export", "number", "--json"])?
+        assert far.out.starts_with("[{") && far.err.contains("Nothing matches well") && far.err.contains("These are the closest")
+        assert h.ran(["heron", "count", "pond", "--json"])?.err == ""
+    }? }
+}

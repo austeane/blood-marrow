@@ -32,7 +32,7 @@ marrow disk cleanup docker volumes --session this            # only inside this 
 - Filters: `--since 3w`, `--until "30 Nov"` (or `2026-11-30`), `--days N`, `--project NAME` (part of the folder the session ran in), and `--account NAME` if the person named their accounts. Work on a project is often done from another folder, so try without `--project` first.
 - Your own session is left out unless you pass `--own` or `--session this`.
 
-The first result shows its best passages and how the work ended; the others show less, and weak ones only their title. Two or three searches with different words, run together, beat one long hunt.
+The first result shows its best passages and how the work ended; the others show less, and weak ones only their title. When `marrow` says that nothing matches well, the results are only the closest and often about something else: try other words before you rely on them. Two or three searches with different words, run together, beat one long hunt.
 
 ```
 1. 1f0c9a52 Payment webhook retries (shop, Claude, 20 Dec 08:04)

@@ -633,6 +633,11 @@ const SNIP_RATIO: f64 = 0.55
 const FIND_BUDGET: u64 = 2500
 const QUOTE_BUDGET: u64 = 2400
 const NORM_FULL: f64 = 0.35
+/// Below these fits, for sessions and for single quotes, a search says that nothing matches well, unless one passage
+/// has this share of what the words tell. They are low, so that a search which shows the answer is rarely marked.
+const WEAK_FIT: f64 = 0.15
+const WEAK_QUOTE: f64 = 0.07
+const WEAK_SHARE: f64 = 0.5
 /// Max bytes per passage: primary agent prose, secondary/third/runner-up prose, user text, other, closing.
 const PROSE: u64 = 1200
 const SECOND_PROSE: u64 = 1000
@@ -790,6 +795,10 @@ priv fn find(home: str, move have: Option<Catalog>, f: Find)
     let cache = ViewCache.new()
     defer ViewCache.close(move cache)
     let u = Unpacked.new()
+    if found.len() > 0 && q.within.len() == 0 && fits_badly(c, segs, mut cache, found[0].clone(), q, mut u)? {
+        let less = "Nothing matches well. Try other names for the same thing."
+        if f.json { warn("$less These are the closest") } else { out.push_str("$less The closest:\n") }
+    }
     if f.json {
         out.push_byte('[')
         // Pick the best texts across sessions before grouping them for JSON.
@@ -823,6 +832,19 @@ priv fn find(home: str, move have: Option<Catalog>, f: Find)
     }
     if out.len() == 0 { out.push_str(nothing(q, f.words)) }
     say(out.to_str() ?? "")?
+}
+
+/// Whether even the best result has so little of the words that it is probably about something else. A good fit
+/// promises no answer: searches for what never happened find related work that fits as well as any.
+priv fn fits_badly(c: Catalog, segs: Vec<Segment>, mut cache: ViewCache, best: Found, q: Query, mut u: Unpacked) -> bool
+    needs { std.sys.Fs } fails { Damaged } {
+    if q.exact.len() > 0 || fit_of(c, best, q) >= (if q.only == 0 { WEAK_FIT } else { WEAK_QUOTE }) { return false }
+    for m in best.matches { for p in m.picks {
+        if p.score == 0.0 { continue }
+        cache.unpack(segs, p.seg.to_u64(), p.doc.to_u64(), mut u)?
+        if share_in(u.text(p.doc.to_u64()), q) >= WEAK_SHARE { return false }
+    } }
+    true
 }
 
 /// Candidate passage competing for the shared output budget across all sessions.
