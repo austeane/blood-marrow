@@ -54,7 +54,7 @@ More details in [benchmarks.md](docs/benchmarks.md).
 | Screen for browsing | – | ✓ | – | ✓ | ✓ | – | ✓ | – |
 | MCP server | – | ✓ | ✓ | ✓ | – | ✓ | ✓ | ✓ |
 | Filter: what you typed | ✓ | ✓ | ✓ | – | ✓ | – | ✓ | – |
-| Agents it reads | 4 | 19 | 5+ | 37 | 4 | 5 | 55 | 44 |
+| Agents it reads | 5 | 19 | 5+ | 37 | 4 | 5 | 55 | 44 |
 | Finds new messages | ✓ ⁴ | soon after, or at once if set | with hook | soon after | ✓ | with hook | ✓ | soon after |
 | Keeps deleted sessions | ✓ | – | ✓ | ✓ | – | ✓ | ✓ | – |
 | Hides API keys in its index | ✓ | optional | – | ✓ ⁵ | – | – | ✓ | – |
@@ -62,7 +62,7 @@ More details in [benchmarks.md](docs/benchmarks.md).
 
 ⁴ Codex's sandbox needs [one setting](docs/guide.md#questions) for this. ⁵ Its copy of the transcripts still contains them.
 
-Marrow reads Claude Code, Codex, agy (Google's Antigravity CLI) and Pi. Your agent runs it as a command, so it has no MCP server.
+Marrow reads Claude Code, Codex, agy (Google's Antigravity CLI), Pi and DeepSeek Harness (DSH). Your agent runs it as a command, so it has no MCP server.
 
 ## What it looks like
 
@@ -79,7 +79,7 @@ $ marrow webhook retry policy payment failed backoff decided
 
 ## Install
 
-**Let your agent do it.** Paste this into Claude Code, Codex, agy or Pi:
+**Let your agent do it.** Paste this into Claude Code, Codex, agy, Pi or DSH:
 
 ```text
 Install Marrow as described in https://github.com/austeane/blood-marrow, run `marrow setup`, then use it to tell me what I worked on this week.

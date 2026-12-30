@@ -58,6 +58,7 @@ fn load_roots(home: str) -> Vec<Root> needs { std.sys.Fs, std.sys.Env } fails { 
         for part in ["sessions", "archived_sessions"] { out.push(Root { account: "", agent: .Codex, path: "$d/$part" }) }
     }
     out.push(Root { account: "", agent: .Agy, path: "$h/.gemini/antigravity-cli/brain" })
+    for d in either("$h/.dsh", "DSH_HOME", "sessions") { out.push(Root { account: "", agent: .Dsh, path: "$d/sessions" }) }
     for d in either("$h/.pi/agent", "PI_CODING_AGENT_DIR", "sessions") {
         out.push(Root { account: "", agent: .Pi, path: "$d/sessions" })
         // Pi can be told to keep them elsewhere.
@@ -72,7 +73,7 @@ fn load_roots(home: str) -> Vec<Root> needs { std.sys.Fs, std.sys.Env } fails { 
 /// `path` with the home folder `h` for a `~` before it.
 fn from_home(path: str, h: str) -> str { if path == "~" || path.starts_with("~/") { "$h${path[1..path.len()]}" } else { path.clone() } }
 
-/// Reads `text`, the file `name`: one `account<TAB>claude, codex, agy or pi<TAB>path` per line. Empty lines and those
+/// Reads `text`, the file `name`: one `account<TAB>claude, codex, agy, pi or dsh<TAB>path` per line. Empty lines and those
 /// that start with `#` say nothing.
 pub fn roots_in(text: str, name: str, h: str) -> Vec<Root> needs { std.sys.Fs } fails { marrow.Refused } {
     let out: Vec<Root> = []
@@ -82,10 +83,10 @@ pub fn roots_in(text: str, name: str, h: str) -> Vec<Root> needs { std.sys.Fs } 
         if l.trim().len() == 0 || l.starts_with("#") { continue }
         let f = l.split("\t")
         let at = "$name, line ${k + 1}"
-        if f.len() != 3 { fail Refused { why: "$at: write an account name, then claude, codex, agy or pi, then a folder, with one tab between them" } }
+        if f.len() != 3 { fail Refused { why: "$at: write an account name, then claude, codex, agy, pi or dsh, then a folder, with one tab between them" } }
         let agent = f[1].trim()
         if f[0].contains("/") { fail Refused { why: "$at: an account name cannot have a / in it" } }
-        if agent != "claude" && agent != "codex" && agent != "agy" && agent != "pi" { fail Refused { why: "$at: \"$agent\" is not claude, codex, agy or pi" } }
+        if agent != "claude" && agent != "codex" && agent != "agy" && agent != "pi" && agent != "dsh" { fail Refused { why: "$at: \"$agent\" is not claude, codex, agy, pi or dsh" } }
         let path = from_home(given_path(f[2].trim()), h)
         if !is_whole_path(path) { fail Refused { why: "$at: write the whole path of the folder, from ${if std.os.windows() { "C:\\" } else { "/" }} or ~/ on, not $path" } }
         out.push(Root { account: f[0].trim().clone(), agent: Agent.of(agent), path: clean_root(path) })
@@ -95,7 +96,7 @@ pub fn roots_in(text: str, name: str, h: str) -> Vec<Root> needs { std.sys.Fs } 
 
 /// Why there is nothing to search at all, and what to do about it.
 priv fn no_transcripts(home: str) -> Refused needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, marrow.Refused } {
-    let how = "Name the folders that hold yours in $home/roots, one per line: an account name, then claude, codex, agy or pi, then the folder, with one tab between them"
+    let how = "Name the folders that hold yours in $home/roots, one per line: an account name, then claude, codex, agy, pi or dsh, then the folder, with one tab between them"
     let where = ""
     for r in load_roots(home)? { where = "$where\n  ${r.path}" }
     if where.len() == 0 { return Refused { why: "$home/roots names no folder. $how" } }
@@ -247,7 +248,7 @@ priv fn name_failed(sum: Added, c: Catalog) needs { std.sys.Fs, std.sys.Stdio } 
         more += 1
         if more > 10 { continue }
         let fd: Option<std.os.Fd> = try std.sys.Fs.open(s.path, .Read)
-        let why = if fd.is_none() { "it cannot be opened" } else if s.path.ends_with(".zst") { "it is damaged, or not all of it is there" } else { "reading it stopped halfway" }
+        let why = if fd.is_none() { "it cannot be opened" } else if packed_file(s.path) { "it is damaged, or not all of it is there" } else { "reading it stopped halfway" }
         if move fd is .Some(f) { std.sys.close_quiet(move f) }
         warn("could not read ${s.path}: $why")
     }
@@ -640,7 +641,7 @@ fn close_all(move segs: Vec<Segment>) needs { std.sys.Fs } {
 
 /// The session that is asking, when its program says so. For a worker of agy that is the session that started it.
 priv fn own_session() -> str needs { std.sys.Env } {
-    for name in ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_ROOT_CONVERSATION_ID", "ANTIGRAVITY_CONVERSATION_ID", "PI_SESSION_ID"] {
+    for name in ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_ROOT_CONVERSATION_ID", "ANTIGRAVITY_CONVERSATION_ID", "PI_SESSION_ID", "DSH_SESSION_ID"] {
         if std.sys.Env.var(name) is .Some(id) && id.len() > 0 { return id }
     }
     ""
@@ -654,6 +655,7 @@ priv fn may_be_asking(s: Source, now: i64) -> bool needs { std.sys.Env } {
         .Codex => false, // A separate thread ID already leaves the parent in the results.
         .Agy => s.sub == (std.sys.Env.var("ANTIGRAVITY_CONVERSATION_ID") ?? ""),
         .Pi => false, // It has no workers of its own.
+        .Dsh => false, // A worker's own id is distinct from its parent's.
     }
 }
 
@@ -716,7 +718,7 @@ priv fn find(home: str, move have: Option<Catalog>, f: Find)
         let now = std.sys.Clock.wall().ns
         let known = false
         for s in c.sources {
-            if s.session != q.own_session { continue }
+            if !is_own_session(s, q.own_session) { continue }
             if !known {
                 q.own_account = s.account.clone()
                 known = true
@@ -1156,7 +1158,7 @@ priv fn several(c: Catalog, all: Vec<Vec<u64>>, id: str, files: Vec<u64> = []) -
 priv fn file_stem(path: str) -> str {
     let parts = path.split("/")
     let name = parts[parts.len() - 1].clone()
-    for end in [".zst", ".jsonl", ".output"] { if name.ends_with(end) { name = name[0..name.len() - end.len()].clone() } }
+    for end in [".zstd", ".zst", ".jsonl", ".output"] { if name.ends_with(end) { name = name[0..name.len() - end.len()].clone() } }
     name
 }
 

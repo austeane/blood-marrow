@@ -25,17 +25,35 @@ pub struct Said {
     texts: Map<str, u64>
     branches: Map<u64, u64>
     lost: bool = false
+    /// A DSH fork or worker is still in the inherited prefix before session/end-seed.
+    dsh_skip: bool = false
+    /// Whether the seed marker was present when this read began.
+    dsh_known_seed: bool = false
+    /// The last tagged session/end-seed line in the transcript.
+    dsh_seed_line: u64 = 0
 }
 
 /// `waiting` names calls left out by an earlier run whose results may still come, as `waiting()` gave it.
 pub fn Said.new(named: Named, waiting: str) -> Said {
     let s = Said { buf: std.bytes.Bytes.new(), ends: [], roles: [], named: named.clone(), skipped: [], texts: Map.new(), branches: Map.new() }
-    for id in waiting.split(" ") { if id.len() > 0 { s.skipped.push(id.clone()) } }
+    for id in waiting.split(" ") {
+        if id.len() == 0 { continue }
+        if id == "dsh-seed-wait" { s.dsh_skip = true }
+        else if id.starts_with("dsh-seed-cut-") {
+            s.dsh_seed_line = std.num.parse_u64(id[13..id.len()]) ?? 0
+            s.dsh_known_seed = s.dsh_seed_line > 0
+        } else { s.skipped.push(id.clone()) }
+    }
     s
 }
 
 pub fn Said.waiting(s: Said) -> str {
     let out = std.bytes.Bytes.new()
+    if s.dsh_known_seed { out.push_str("dsh-seed-cut-${s.dsh_seed_line}") }
+    if s.dsh_skip {
+        if out.len() > 0 { out.push_byte(' ') }
+        out.push_str("dsh-seed-wait")
+    }
     for id in s.skipped {
         if out.len() > 0 { out.push_byte(' ') }
         out.push_str(id)
@@ -686,6 +704,89 @@ priv fn named_at(text: str, from: u64, open: str) -> str {
     text[at..text.find_from("\"", at) ?? at].clone()
 }
 
+/// DSH records epoch milliseconds rather than RFC3339 timestamps.
+priv fn dsh_time(c: std.json.Cursor, name: str) -> u32 fails { std.json.Bad } {
+    let t = c.i64_or(name, 0)? / 1000
+    if t > 0 && t <= std.u32.MAX.to_i64() { t.to_u32() } else { 0 }
+}
+
+/// A DSH v4 session is one JSONL record per event, optionally zstd-compressed in appended frames.
+priv fn dsh_line(c: std.json.Cursor, kind: str, mut src: Source, mut s: Said) fails { std.json.Bad } {
+    s.at = dsh_time(c, "time")?
+    if kind == "session" {
+        let own = c.str_or("id", "")?
+        let parent = c.str_or("parentSession", "")?
+        // Ordinary forks can retain parentSession too; only origin classifies a worker.
+        let worker = parent.len() > 0 && c.str_or("origin", "")? == "subagent"
+        learn(mut src.session, if worker { parent.clone() } else { own.clone() })
+        if worker { learn(mut src.sub, own) }
+        learn_folder(mut src, c.str_or("cwd", "")?)
+        // A fork or worker copies its parent's records before the seed boundary, when there is one.
+        s.dsh_skip = s.dsh_known_seed && (parent.len() > 0 || c.bool_or("isSeeded", false)?)
+        let at = dsh_time(c, "createdAt")?
+        if src.from == 0 { src.from = at }
+        if at > src.to { src.to = at }
+        return
+    }
+    if kind == "session/end-seed" {
+        let tagged = if c.get_field("data")? is .Some(d) { d.bool_or("inherited", false)? } else { false }
+        // Only the last tagged cut counts. An ancestor's earlier cut and untagged lifecycle markers don't end it.
+        if tagged && src.lines >= s.dsh_seed_line {
+            if src.lines > s.dsh_seed_line && src.said > 0 { s.lost = true }
+            s.dsh_known_seed = true
+            s.dsh_seed_line = src.lines
+            s.dsh_skip = false
+        }
+        return
+    }
+    if s.dsh_skip { return }
+    if kind == "session/title" {
+        if c.get_field("data")? is .Some(d) { src.title = masked(d.str_or("title", "")?.trim()) }
+        return
+    }
+    let .Some(d) = c.get_field("data")? else { return }
+    if kind == "user/message" {
+        // DSH also uses the user role for harness context, clocks, goals and tool notices.
+        let source = if d.get_field("source")? is .Some(from) { from.str_or("kind", "")? } else { "" }
+        if source != "user" && source != "schedule" && source != "goal" && source != "tool-goal" && source != "agent-message" { return }
+        let .Some(ct) = d.get_field("content")? else { return }
+        let one = std.bytes.Bytes.new()
+        text_of(ct, mut one)?
+        if source == "user" { s.put_message(src, one) } else { s.put('b', one) }
+        return
+    }
+    if kind == "assistant/message" {
+        let .Some(m) = d.get_field("message")? else { return }
+        let .Some(ct) = m.get_field("content")? else { return }
+        if !(ct.kind()? is .Array) { return }
+        let it = ct
+        while it.next_elem()? is .Some(b) {
+            if b.str_or("type", "")? != "text" { continue }
+            let one = std.bytes.Bytes.new()
+            one.push_str(b.str_or("text", "")?)
+            s.put('a', one)
+        }
+        // Tool calls have their own tool/call records, so don't index them twice here.
+        return
+    }
+    if kind == "tool/call" {
+        let one = std.bytes.Bytes.new()
+        let name = d.str_or("name", "")?
+        if d.get_field("arguments")? is .Some(a) { call(name, a, mut one)? } else { one.push_str(name) }
+        s.put_call(d.str_or("callId", "")?, name, one)
+        return
+    }
+    if kind == "tool/result" {
+        let .Some(m) = d.get_field("message")? else { return }
+        if s.leave_out(m.str_or("toolCallId", "")?) { return }
+        let whole = std.bytes.Bytes.new()
+        if m.get_field("content")? is .Some(ct) { output_of(ct, mut whole)? }
+        let one = std.bytes.Bytes.new()
+        result(whole, m.bool_or("isError", false)?, mut one)
+        s.put('t', one)
+    }
+}
+
 /// Reads `line` into `s` and lets it fill in what `src` does not know yet.
 /// `typed` tells which of agy's requests the person typed.
 pub fn read_line(line: [u8], typed: Map<u64, str>, workspaces: Map<u64, str>, mut src: Source, mut s: Said) fails { std.json.Bad } {
@@ -697,5 +798,6 @@ pub fn read_line(line: [u8], typed: Map<u64, str>, workspaces: Map<u64, str>, mu
         .Codex => codex_line(c, kind, mut src, mut s)?,
         .Agy => agy_line(c, kind, typed, workspaces, mut src, mut s)?,
         .Pi => pi_line(c, kind, mut src, mut s)?,
+        .Dsh => dsh_line(c, kind, mut src, mut s)?,
     }
 }

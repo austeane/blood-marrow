@@ -41,6 +41,18 @@ test "setup puts the skill where Pi and Codex both look" {
     }? }
 }
 
+test "setup puts the skill where DSH looks" {
+    provide { Real } { at_home { mut h =>
+        std.sys.Fs.make_dir_all("${h.path}/.dsh")?
+        assert h.run(["setup"])?.starts_with("DSH: added the skill, in ${h.path}/.agents/skills/marrow\n")
+        assert skill_in(h, ".agents/skills") == SKILL
+        h.env = [("DSH_HOME", "${h.path}/elsewhere"), ("DSH_AGENTS_HOME", "${h.path}/agents-custom")]
+        std.sys.Fs.make_dir_all("${h.path}/elsewhere")?
+        assert h.run(["setup"])?.contains("DSH: added the skill, in ${h.path}/agents-custom/skills/marrow")
+        assert skill_in(h, "agents-custom/skills") == SKILL
+    }? }
+}
+
 test "setup finds a Claude folder that is somewhere else" {
     provide { Real } {
         at_home { mut h =>

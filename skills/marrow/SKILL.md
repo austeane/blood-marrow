@@ -1,6 +1,6 @@
 ---
 name: marrow
-description: Search the person's past agent sessions (Claude Code, Codex, agy and Pi) on this machine. Use before asking them something they may already have answered, and to find what they said they like or dislike, how something was done before, the exact command that worked, what was decided and why, where a session, file or number is, or the text of a lost file. Also finds what was said earlier in this session after its context was summarised, and what agents keep having to look up.
+description: Search the person's past agent sessions (Claude Code, Codex, agy, Pi and DSH) on this machine. Use before asking them something they may already have answered, and to find what they said they like or dislike, how something was done before, the exact command that worked, what was decided and why, where a session, file or number is, or the text of a lost file. Also finds what was said earlier in this session after its context was summarised, and what agents keep having to look up.
 license: MIT
 metadata:
   source: https://github.com/austeane/blood-marrow

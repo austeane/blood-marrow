@@ -12,8 +12,9 @@ Without any settings, Marrow looks in these folders and leaves out those that do
 | Codex | `~/.codex/sessions` and `~/.codex/archived_sessions`, and the same two in `$CODEX_HOME` if you set that |
 | agy | `~/.gemini/antigravity-cli/brain` |
 | Pi | `~/.pi/agent/sessions`, `sessions` in `$PI_CODING_AGENT_DIR` if you set that, and the folder that `$PI_CODING_AGENT_SESSION_DIR` or `sessionDir` in Pi's own `settings.json` names |
+| DeepSeek Harness (DSH) | `~/.dsh/sessions`, and `sessions` in `$DSH_HOME` if you set that |
 
-If your transcripts are somewhere else, or you want to tell accounts apart, list the folders in `~/.marrow/roots`. Each line has a name for the account, then `claude`, `codex`, `agy` or `pi`, then the folder, with one tab between them:
+If your transcripts are somewhere else, or you want to tell accounts apart, list the folders in `~/.marrow/roots`. Each line has a name for the account, then `claude`, `codex`, `agy`, `pi` or `dsh`, then the folder, with one tab between them:
 
 ```
 home	claude	~/.claude/projects
@@ -27,6 +28,8 @@ On Windows you can write folders as `C:\Users\sam\...` too; results show them wi
 agy keeps a list of what you typed in `history.jsonl`, next to `brain`. If you copy `brain` somewhere else, copy that file too. Without it, Marrow takes everything in there for the work of scripts, and `marrow list` and `--mine` leave it out.
 
 Pi doesn't write down which requests came from a script, such as those of `pi -p`, so Marrow takes them for yours. When you go back to an earlier message in Pi, `marrow show` says where the new branch begins and from which line it goes on.
+
+DSH writes v4 sessions as JSONL in `session.v4.jsonl.zstd`, appending a zstd frame as new records arrive. When a session retains several format generations, Marrow reads only the highest one and supports v4. Marrow follows those frames and reads only new records after the first index. It keeps human messages, visible assistant answers, tool calls and results; reasoning, request headers, runtime reminders and other harness context stay out. A worker session has its own id and is grouped with the session named by `parentSession` when `origin` is `subagent`; ordinary forks stay independent. Seeded transcripts keep only records after the last `session/end-seed` with `inherited: true`, so inherited context is not indexed twice; untagged lifecycle markers do not cut history. A search from DSH leaves out the session named by `DSH_SESSION_ID`.
 
 Two more files are optional, with one name on each line:
 
@@ -42,7 +45,7 @@ Put one project folder per line in `~/.marrow/exclude`.
 ~/work/website
 ```
 
-This leaves out those folders, everything below them and the sessions' subagents. It works for Claude Code, Codex, agy and Pi. Capitals make no difference. Marrow reads just enough of a new transcript to decide whether to skip it.
+This leaves out those folders, everything below them and the sessions' subagents. It works for Claude Code, Codex, agy, Pi and DSH. Capitals make no difference. Marrow reads just enough of a new transcript to decide whether to skip it.
 
 **To read only some projects**, put their folders in `~/.marrow/include` instead. Marrow then leaves out everything else, also projects that you start later and sessions that name no folder. You can use both files. `exclude` wins.
 

@@ -1,13 +1,13 @@
 /// The catalog of every known transcript, and keeping it up to date.
 namespace marrow
 
-/// The programs whose transcripts are read: Claude Code, Codex, Google's agy, and Pi.
+/// The programs whose transcripts are read: Claude Code, Codex, Google's agy, Pi, and DSH.
 @derive(Copy, Eq)
-pub enum Agent { Claude, Codex, Agy, Pi }
+pub enum Agent { Claude, Codex, Agy, Pi, Dsh }
 
-pub fn Agent.name(a: Agent) -> str { match a { .Claude => "claude", .Codex => "codex", .Agy => "agy", .Pi => "pi" } }
+pub fn Agent.name(a: Agent) -> str { match a { .Claude => "claude", .Codex => "codex", .Agy => "agy", .Pi => "pi", .Dsh => "dsh" } }
 
-pub fn Agent.of(name: str) -> Agent { if name == "codex" { .Codex } else if name == "agy" { .Agy } else if name == "pi" { .Pi } else { .Claude } }
+pub fn Agent.of(name: str) -> Agent { if name == "codex" { .Codex } else if name == "agy" { .Agy } else if name == "pi" { .Pi } else if name == "dsh" { .Dsh } else { .Claude } }
 
 /// Where the indexed text came from. Imports are stored under the original path.
 @derive(Copy)
@@ -421,7 +421,7 @@ priv fn parse_catalog_line(line: str, mut c: Catalog) {
         c.parts.push(Part { name: f[1].to_owned(), count: std.num.parse_u64(f[2]) ?? 0, text: std.num.parse_u64(f[3]) ?? 0, size: std.num.parse_u64(f[4]) ?? 0 })
     } else if f[0] == "src" && f.len() == 25 {
         c.sources.push(Source {
-            path: if f[1].contains("\\") { path_in(f[1].to_owned()) } else { f[1].to_owned() }, agent: if f[2] == "x" { .Codex } else if f[2] == "g" { .Agy } else if f[2] == "p" { .Pi } else { .Claude }, account: f[3].to_owned(), offset: std.num.parse_u64(f[4]) ?? 0,
+            path: if f[1].contains("\\") { path_in(f[1].to_owned()) } else { f[1].to_owned() }, agent: if f[2] == "x" { .Codex } else if f[2] == "g" { .Agy } else if f[2] == "p" { .Pi } else if f[2] == "d" { .Dsh } else { .Claude }, account: f[3].to_owned(), offset: std.num.parse_u64(f[4]) ?? 0,
             size: std.num.parse_u64(f[5]) ?? 0, mtime: std.num.parse_i64(f[6]) ?? 0, lines: std.num.parse_u64(f[7]) ?? 0,
             // Older versions gave no id to the workers of agy, and the files of some are gone by now.
             session: if f[8].len() == 0 && f[2] == "g" { conversation_of(f[1].to_owned()) } else { f[8].to_owned() },
@@ -483,7 +483,7 @@ pub fn catalog_in(text: str) -> Catalog {
 priv fn put_source(s: Source, mut o: std.bytes.Bytes) {
     o.push_str("src\t")
     put_path(s.path, mut o)
-    o.push_str(match s.agent { .Claude => "\tc\t", .Codex => "\tx\t", .Agy => "\tg\t", .Pi => "\tp\t" })
+    o.push_str(match s.agent { .Claude => "\tc\t", .Codex => "\tx\t", .Agy => "\tg\t", .Pi => "\tp\t", .Dsh => "\td\t" })
     cell(s.account, mut o)
     o.push_str("\t${s.offset}\t${s.size}\t${s.mtime}\t${s.lines}")
     o.push_byte('\t')
@@ -522,9 +522,28 @@ pub fn Catalog.save(mut c: Catalog, home: str, format: str = FORMAT) needs { std
     c.stamp(home)?
 }
 
+/// The canonical DSH generation in `session.vN.jsonl` (or `session.jsonl` for v0).
+priv fn dsh_generation(path: str) -> Option<u64> {
+    let plain = path[0..path.len() - packed_suffix(path)]
+    if !plain.ends_with(".jsonl") { return .None }
+    let base = plain[0..plain.len() - 6]
+    let slash = base.rfind("/") ?? return .None
+    let name = base[slash + 1..base.len()]
+    if name == "session" { return .Some(0) }
+    if !name.starts_with("session.v") { return .None }
+    let digits = name[9..name.len()]
+    if digits.len() == 0 { return .None }
+    for b in std.bytes.of_str(digits) { if b < '0' || b > '9' { return .None } }
+    .Some(std.num.parse_u64(digits) ?? return .None)
+}
+
 /// What names a transcript when it is compressed or, for Codex, moved to the archive folder.
 pub fn key_of(path: str, agent: Agent) -> str {
-    let end = if path.ends_with(".zst") { path.len() - 4 } else { path.len() }
+    if agent is .Dsh && dsh_generation(path) is .Some(_) {
+        // All generations in one session directory have one catalog identity.
+        return path[0..(path.rfind("/") ?? 0)].clone()
+    }
+    let end = path.len() - packed_suffix(path)
     let from: u64 = 0
     if agent is .Codex {
         for i in 0..end { if path.byte(i) == '/' { from = i + 1 } }
@@ -584,11 +603,51 @@ priv fn Ends.add(mut e: Ends, d: [u8]) {
 
 priv fn Ends.print(e: Ends) -> u64 { std.hash.wyhash(e.tail, std.hash.wyhash(e.head, 0)) }
 
+/// The last tagged DSH seed cut, found by parsing records rather than searching message text.
+priv fn dsh_seed_cut(path: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, Damaged } {
+    let packed = packed_file(path)
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.close_quiet(move fd)
+    let dec = std.compress.zstd.Decoder.with_options(std.compress.zstd.DecodeOptions { max_out: 100_000_000_000, max_window: 2_147_483_648 })
+    let chunk = std.bytes.Bytes.new()
+    let plain = std.bytes.Bytes.new()
+    let out: Vec<u8> = []
+    let at: u64 = 0
+    let lines: u64 = 0
+    let cut: u64 = 0
+    loop {
+        chunk.clear()
+        let n = std.sys.Fs.read_at(fd, at, 1_048_576, mut chunk)?
+        at += n
+        out.clear()
+        if packed {
+            try { if n > 0 { dec.push(chunk, mut out)? } else if at > 0 { let _ = dec.finish_reuse(mut out)? } } catch { _ => fail Damaged {} }
+            plain.push_bytes(out)
+        } else { plain.push_bytes(chunk) }
+        let from: u64 = 0
+        loop {
+            let nl = std.bytes.find_byte(plain, from, plain.len(), '\n')
+            if nl == plain.len() { break }
+            lines += 1
+            let _ = try {
+                let c = std.json.Cursor.new(plain.view_range(from, nl))
+                if c.str_or("type", "")? == "session/end-seed" {
+                    if c.get_field("data")? is .Some(d) && d.bool_or("inherited", false)? { cut = lines }
+                }
+                true
+            } catch { std.json.Bad { .. } => false }
+            from = nl + 1
+        }
+        plain.consume(from)
+        if n == 0 { return cut }
+    }
+}
+
 /// Reads what is new in `src`, known as `i`. Only whole lines count, so a line still being written
 /// waits. After a failure `src` still says exactly what was read.
 priv fn read_source(mut src: Source, i: u64, mut w: Writer, mut parts: Vec<Part>, home: str, tag: str, how: Reading, mut sum: Added, inspect: bool = false)
     needs { std.sys.Fs } fails { std.sys.IoError, Damaged, Rewritten, Forgotten } {
-    let packed = src.path.ends_with(".zst")
+    let packed = packed_file(src.path)
     let fd = std.sys.Fs.open(how.copies.place(src.path), .Read)?
     defer std.sys.close_quiet(move fd)
     let dec = std.compress.zstd.Decoder.with_options(std.compress.zstd.DecodeOptions { max_out: 100_000_000_000, max_window: 2_147_483_648 })
@@ -596,6 +655,11 @@ priv fn read_source(mut src: Source, i: u64, mut w: Writer, mut parts: Vec<Part>
     let plain = std.bytes.Bytes.new()
     let out: Vec<u8> = []
     let said = Said.new(how.named, src.waiting)
+    if src.agent is .Dsh && src.offset == 0 {
+        said.dsh_seed_line = dsh_seed_cut(how.copies.place(src.path))?
+        said.dsh_known_seed = said.dsh_seed_line > 0
+        said.dsh_skip = said.dsh_known_seed
+    }
     if !inspect { src.alone = how.alone.contains(src.path) }
     if src.alone && !inspect {
         // Until it wrote something, no turn is known to be its own, so it starts over.
@@ -1305,11 +1369,20 @@ priv fn Catalog.name_accounts(mut c: Catalog, roots: Vec<Root>) -> bool {
     let any = false
     for r in roots {
         let folder = if r.path.ends_with("/") { r.path.clone() } else { "${r.path}/" }
-        for s in mut c.sources {
-            // A version that doesn't know Pi yet takes its transcripts for Claude's.
-            if r.agent is .Pi && s.agent is .Claude && s.path.starts_with(folder) { s.agent = .Pi; any = true }
-            if s.agent == r.agent && s.account != r.account && s.path.starts_with(folder) {
-                s.account = r.account.clone()
+        let n = c.sources.len()
+        for i in 0..n {
+            let s = c.sources[i].clone()
+            if s.dead { continue }
+            // Versions that don't know Pi or DSH yet take their transcripts for Claude's.
+            // Read the file again: their parsers recognize different records, even when it hasn't changed.
+            if (r.agent is .Pi || r.agent is .Dsh) && s.agent is .Claude && s.path.starts_with(folder) {
+                c.sources[i].dead = true
+                c.sources.push(Source { path: s.path, agent: r.agent, account: r.account.clone(), origin: s.origin })
+                any = true
+                continue
+            }
+            if c.sources[i].agent == r.agent && c.sources[i].account != r.account && c.sources[i].path.starts_with(folder) {
+                c.sources[i].account = r.account.clone()
                 any = true
             }
         }
@@ -1377,10 +1450,13 @@ pub fn refresh(home: str, given_roots: Vec<Root>, named: Named, now: u64, effort
     let keys: Vec<str> = []
     for k in 0..seen.len() {
         let root = roots[seen[k].root].clone()
+        if root.agent is .Dsh && dsh_generation(seen[k].path) is .None { keys.push(""); continue }
         let key = "${root.account} ${key_of(seen[k].path, root.agent)}"
         if chosen.lookup(key) is .Some(j) {
-            let packed = seen[k].path.ends_with(".zst")
-            let better = if packed != seen[j].path.ends_with(".zst") { !packed } else if seen[k].size != seen[j].size { seen[k].size > seen[j].size }
+            let packed = packed_file(seen[k].path)
+            let better = if root.agent is .Dsh && dsh_generation(seen[k].path) != dsh_generation(seen[j].path) {
+                (dsh_generation(seen[k].path) ?? 0) > (dsh_generation(seen[j].path) ?? 0)
+            } else if packed != packed_file(seen[j].path) { !packed } else if seen[k].size != seen[j].size { seen[k].size > seen[j].size }
                 else { seen[k].root < seen[j].root || seen[k].root == seen[j].root && seen[k].path < seen[j].path }
             if better { chosen.insert(key.clone(), k) }
         } else { chosen.insert(key.clone(), k) }
@@ -1406,6 +1482,12 @@ pub fn refresh(home: str, given_roots: Vec<Root>, named: Named, now: u64, effort
     let turned = if only is .None && !copies.is_some() { turned_in(c, named.rules) } else { Set.new() }
     for k in 0..seen.len() {
         if chosen.lookup(keys[k]) is .Some(j) { if j != k { continue } }
+        // Only the highest canonical DSH generation counts, and this reader supports v4.
+        if roots[seen[k].root].agent is .Dsh && (dsh_generation(seen[k].path) ?? 0) != 4 {
+            // An older source must disappear too when a newer, unsupported generation supersedes it.
+            if known.lookup(keys[k]) is .Some(at) && !c.sources[at].dead { c.sources[at].dead = true; changed = true }
+            continue
+        }
         let f = seen[k].clone()
         let row = known.lookup(keys[k])
         if row is .Some(at) {
@@ -1428,7 +1510,7 @@ pub fn refresh(home: str, given_roots: Vec<Root>, named: Named, now: u64, effort
     for (k, row) in pending {
         let f = seen[k].clone()
         if named.rules.len() > 0 && how.expected.lookup(f.path) is .None { continue }
-        let packed = f.path.ends_with(".zst")
+        let packed = packed_file(f.path)
         let at = row ?? c.sources.len()
         if at == c.sources.len() {
             let root = roots[f.root].clone()
@@ -1505,7 +1587,7 @@ pub fn refresh(home: str, given_roots: Vec<Root>, named: Named, now: u64, effort
 /// Whether the file of `s` still begins with what was read from it. A compressed one is taken to, since it is
 /// written once.
 pub fn is_same(s: Source) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    if s.offset == 0 || s.path.ends_with(".zst") { return !s.fault }
+    if s.offset == 0 || packed_file(s.path) { return !s.fault }
     let fd = std.sys.Fs.open(s.path, .Read)?
     defer std.sys.close_quiet(move fd)
     let ends = Ends { head: std.bytes.Bytes.new(), tail: std.bytes.Bytes.new() }
@@ -1518,7 +1600,7 @@ pub fn is_same(s: Source) -> bool needs { std.sys.Fs } fails { std.sys.IoError }
 /// Appends line `want` of the transcript at `path`, whole; false when it has no such line.
 pub fn original_line(path: str, want: u64, mut out: std.bytes.Bytes) -> bool
     needs { std.sys.Fs } fails { std.sys.IoError, Damaged } {
-    let packed = path.ends_with(".zst")
+    let packed = packed_file(path)
     let fd = std.sys.Fs.open(path, .Read)?
     defer std.sys.close_quiet(move fd)
     let dec = std.compress.zstd.Decoder.with_options(std.compress.zstd.DecodeOptions { max_out: 100_000_000_000, max_window: 2_147_483_648 })

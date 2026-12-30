@@ -1,0 +1,216 @@
+/// Whether DeepSeek Harness v4 sessions are found and read, including appended zstd frames and workers.
+namespace marrow
+
+const DSH_ID: str = "session-01234567-89ab-4cde-8f01-23456789abcd"
+const DSH_CHILD: str = "session-76543210-89ab-4cde-8f01-23456789abcd"
+const DSH_MS: u64 = 1796119200000
+
+fn dsh_start(id: str = DSH_ID, cwd: str = "/tmp/dev/pond", parent: str = "") -> str {
+    let lineage = if parent.len() == 0 { "" } else { ",\"parentSession\":${js(parent)},\"origin\":\"subagent\",\"delegationDepth\":1" }
+    "{\"type\":\"session\",\"version\":4,\"id\":${js(id)},\"createdAt\":$DSH_MS,\"cwd\":${js(cwd)}$lineage}\n"
+}
+
+fn dsh_record(kind: str, data: str, ms: u64 = DSH_MS) -> str {
+    "{\"type\":${js(kind)},\"seq\":12,\"time\":$ms,\"data\":$data}\n"
+}
+
+fn dsh_user(text: str, source: str = "user") -> str {
+    dsh_record("user/message", "{\"content\":[{\"type\":\"text\",\"text\":${js(text)}}],\"source\":{\"kind\":${js(source)}},\"role\":\"user\"}")
+}
+
+fn dsh_assistant(text: str) -> str {
+    let content = "[{\"type\":\"reasoning\",\"text\":\"hidden newt\"},{\"type\":\"text\",\"text\":${js(text)}},{\"type\":\"tool-call\",\"id\":\"duplicate\",\"name\":\"newt\",\"arguments\":\"{}\"}]"
+    dsh_record("assistant/message", "{\"message\":{\"role\":\"assistant\",\"content\":$content}}")
+}
+
+fn dsh_call(id: str, name: str, arguments: str) -> str {
+    dsh_record("tool/call", "{\"callId\":${js(id)},\"name\":${js(name)},\"arguments\":${js(arguments)}}")
+}
+
+fn dsh_result(id: str, text: str, failed: bool = false) -> str {
+    let message = "{\"role\":\"tool\",\"toolCallId\":${js(id)},\"content\":[{\"type\":\"text\",\"text\":${js(text)}}],\"isError\":$failed}"
+    dsh_record("tool/result", "{\"message\":$message}")
+}
+
+fn dsh_title(title: str) -> str { dsh_record("session/title", "{\"title\":${js(title)}}") }
+
+/// A transcript in the layout DSH uses, plain unless `compressed` asks for its usual suffix.
+fn Home.dsh(h: Home, id: str = DSH_ID, cwd: str = "/tmp/dev/pond", compressed: bool = false) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    h.roots([("me", "dsh", "${h.path}/dsh")])?
+    let project = cwd.replace("/", "-")
+    std.sys.Fs.make_dir_all("${h.path}/dsh/$project/$id")?
+    "${h.path}/dsh/$project/$id/session.v4.jsonl${if compressed { ".zstd" } else { "" }}"
+}
+
+/// Packs the transcript under DSH's suffix, then leaves only the compressed copy.
+fn dsh_pack(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.compress.zstd.EncodeError } {
+    let out: Vec<u8> = []
+    let z = std.compress.zstd.Encoder.new()
+    z.push(std.sys.Fs.read(path)?, mut out)
+    std.compress.zstd.Encoder.finish(move z, mut out)?
+    std.sys.Fs.write("$path.zstd", out)?
+    std.sys.Fs.remove(path)?
+    "$path.zstd"
+}
+
+/// DSH appends another complete zstd frame when it writes more records.
+fn dsh_append(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError, std.compress.zstd.EncodeError } {
+    let out: Vec<u8> = []
+    let z = std.compress.zstd.Encoder.new()
+    z.push(std.bytes.of_str(text), mut out)
+    std.compress.zstd.Encoder.finish(move z, mut out)?
+    let fd = std.sys.Fs.open(path, .Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, out)?
+}
+
+test "DSH sessions are read without harness context or duplicate tool calls" {
+    provide { Real } { at_home { mut h =>
+        let file = h.dsh()?
+        let text = dsh_start()
+        text.push(dsh_title("Bird count"))
+        text.push(dsh_user("count the walrus with ghp_${"a1".repeat(18)}"))
+        text.push(dsh_user("runtime newt", "runtime-context"))
+        text.push(dsh_assistant("I will look for herons"))
+        text.push(dsh_call("call-1", "bash", "{\"command\":\"ls nest\",\"timeout\":5}"))
+        text.push(dsh_result("call-1", "plover missing", true))
+        text.push(dsh_record("request/header", "{\"header\":{\"tools\":[{\"name\":\"newt\"}]}}"))
+        text.push(dsh_user("a scheduled puffin", "schedule"))
+        put(file, text)?
+        assert h.run(["walrus", "--mine"])?.contains("count the walrus with [secret]")
+        let found = h.hits(["walrus"])?[0].clone()
+        assert found.agent == "dsh" && found.session == DSH_ID && found.id == "01234567" && found.title == "Bird count"
+        assert found.project == "pond" && found.from == 1796119200 && found.path == file
+        assert h.hits(["ls nest", "--commands"])?.len() == 1
+        assert h.run(["show", "01234567", "7"])?.contains("7 output: [error] plover missing")
+        assert h.run(["raw", "01234567", "5"])? == "${text.split("\n")[4]}\n"
+        assert h.run(["list", "--since", "2026-12-01", "--project", "pond"])?.starts_with("01234567  Bird count\n")
+        assert h.run(["show", "01234567"])?.contains("brief: a scheduled puffin")
+        assert h.run(["puffin", "--mine"])?.contains("Nothing found")
+        assert !h.finds("newt")? && !h.finds("duplicate")?
+        h.env = [("DSH_SESSION_ID", DSH_ID.clone())]
+        assert !h.finds("walrus")? && h.run(["walrus", "--session", "this"])?.contains("count the walrus")
+    }? }
+}
+
+test "DSH reads several zstd frames and resumes at the next record" {
+    provide { Real } { at_home { mut h =>
+        let plain = h.dsh()?
+        put(plain, "${dsh_start()}${dsh_user("count the walrus")}${dsh_assistant("I see a heron")}")?
+        let file = dsh_pack(plain)?
+        assert h.finds("walrus")? && h.finds("heron")?
+        dsh_append(file, dsh_assistant("and now a plover"))?
+        assert h.finds("plover")?
+        assert h.run(["raw", "01234567", "4"])? == dsh_assistant("and now a plover")
+        for _ in 0..3 { assert h.run(["index"])?.contains("read 0 new or changed transcripts") }
+        let found = h.hits(["plover"])?[0].clone()
+        assert found.path == file && found.session == DSH_ID && found.id == "01234567"
+    }? }
+}
+
+test "a DSH worker belongs to its parent and keeps its own address" {
+    provide { Real } { at_home { mut h =>
+        put(h.dsh()?, "${dsh_start()}${dsh_user("count the walrus")}")?
+        let child = h.dsh(DSH_CHILD)?
+        put(child, "${dsh_start(DSH_CHILD, "/tmp/dev/pond", DSH_ID)}${dsh_user("inherited newt")}${dsh_record("session/end-seed", "{\"inherited\":true}")}${dsh_user("count the herons")}${dsh_assistant("the herons are counted")}")?
+        let together = h.hits(["walrus herons"])?
+        assert together.len() == 1 && together[0].session == DSH_ID && !h.finds("newt")?
+        let worker = h.hits(["herons", "--subagents"])?[0].clone()
+        assert worker.session == DSH_ID && worker.subagent == DSH_CHILD && worker.id == "6789abcd"
+        assert h.run(["herons", "--subagents"])?.contains("subagent of 01234567")
+        assert h.run(["show", DSH_CHILD])?.contains("brief: count the herons")
+        h.env = [("DSH_SESSION_ID", DSH_CHILD.clone())]
+        assert !h.finds("herons")? && h.finds("walrus")?
+        assert h.run(["herons", "--session", "this"])?.contains("count the herons")
+    }? }
+}
+
+test "DSH_HOME and the default .dsh folder are both discovered" {
+    provide { Real } { at_home { mut h =>
+        std.sys.Fs.remove("${h.path}/roots")?
+        let home_file = "${h.path}/.dsh/sessions/-tmp-dev-pond-/$DSH_ID/session.v4.jsonl"
+        std.sys.Fs.make_dir_all(std.path.parent(home_file)?)?
+        put(home_file, "${dsh_start()}${dsh_user("count the walrus")}")?
+        let other_file = "${h.path}/custom/sessions/-tmp-dev-pond-/$DSH_CHILD/session.v4.jsonl"
+        std.sys.Fs.make_dir_all(std.path.parent(other_file)?)?
+        put(other_file, "${dsh_start(DSH_CHILD)}${dsh_user("count the heron")}")?
+        h.env = [("DSH_HOME", "${h.path}/custom")]
+        assert h.finds("walrus")? && h.finds("heron")?
+    }? }
+}
+
+test "an ordinary DSH fork is independent and indexes only its own events" {
+    provide { Real } { at_home { mut h =>
+        put(h.dsh()?, "${dsh_start()}${dsh_user("the parent walrus")}")?
+        let fork = h.dsh(DSH_CHILD)?
+        put(fork, "${dsh_start(DSH_CHILD, "/tmp/dev/pond", DSH_ID).replace(",\"origin\":\"subagent\"", "")}${dsh_user("inherited newt")}${dsh_record("session/end-seed", "{\"inherited\":true}")}${dsh_user("the fork heron")}")?
+        let found = h.hits(["fork heron"])?[0].clone()
+        assert found.session == DSH_CHILD && found.subagent == "" && !h.finds("newt")?
+        assert h.hits(["parent walrus"])?[0].session == DSH_ID
+        h.env = [("DSH_SESSION_ID", DSH_CHILD.clone())]
+        assert !h.finds("fork heron")? && h.finds("parent walrus")?
+    }? }
+}
+
+test "the last tagged DSH seed cut wins, including after an incremental read" {
+    provide { Real } { at_home { mut h =>
+        let plain = h.dsh(DSH_CHILD)?
+        let text = dsh_start(DSH_CHILD, "/tmp/dev/pond", DSH_ID)
+        text.push(dsh_user("ancestor newt"))
+        text.push(dsh_record("session/end-seed", "{}"))
+        text.push(dsh_user("after the untagged marker"))
+        text.push(dsh_record("session/end-seed", "{\"inherited\":true}"))
+        text.push(dsh_user("intermediate parent heron"))
+        text.push(dsh_record("session/end-seed", "{\"inherited\":true}"))
+        text.push(dsh_user("child puffin"))
+        put(plain, text)?
+        let file = dsh_pack(plain)?
+        assert h.finds("child puffin")?
+        for word in ["newt", "untagged", "intermediate"] { assert !h.finds(word)? }
+        // A later tagged cut supersedes the previous one and forces a clean reread.
+        dsh_append(file, "${dsh_record("session/end-seed", "{\"inherited\":true}")}${dsh_user("new child walrus")}")?
+        let newer = h.ran(["new child walrus"])?
+        let older = h.ran(["child puffin"])?
+        std.test.assert_msg(newer.out.contains("new child walrus") && !older.out.contains("child puffin"), "newer: ${newer.out}${newer.err}\nolder: ${older.out}${older.err}")
+    }? }
+}
+
+test "an untagged DSH lifecycle marker does not discard session history" {
+    provide { Real } { at_home { mut h =>
+        let file = h.dsh(DSH_CHILD)?
+        put(file, "${dsh_start(DSH_CHILD, "/tmp/dev/pond", DSH_ID)}${dsh_user("before the lifecycle boundary")}${dsh_record("session/end-seed", "{}")}${dsh_user("after the lifecycle boundary")}")?
+        assert h.finds("before the lifecycle")? && h.finds("after the lifecycle")?
+    }? }
+}
+
+test "only the highest supported DSH generation is indexed" {
+    provide { Real } { at_home { mut h =>
+        let current = h.dsh()?
+        put(current, "${dsh_start()}${dsh_user("the current walrus")}")?
+        let older = current.replace("session.v4.jsonl", "session.v3.jsonl")
+        put(older, "${dsh_start()}${dsh_user("old newt")}")?
+        put(current.replace("session.v4.jsonl", "notes.jsonl.zst"), "not a DSH transcript")?
+        assert h.finds("current walrus")? && !h.finds("newt")?
+        let future = current.replace("session.v4.jsonl", "session.v5.jsonl")
+        put(future, "${dsh_start()}${dsh_user("future puffin")}")?
+        // DSH selects v5, which this version doesn't understand; it must not fall back to v4.
+        assert !h.finds("current walrus")? && !h.finds("future puffin")?
+        std.sys.Fs.remove(future)?
+        assert h.finds("current walrus")?
+    }? }
+}
+
+test "DSH keeps its identity in the catalog and is repaired after an older version" {
+    provide { Real } { at_home { mut h =>
+        let file = h.dsh()?
+        put(file, "${dsh_start()}${dsh_user("count the walrus")}")?
+        assert h.finds("walrus")?
+        let catalog = std.sys.Fs.read_text("${h.path}/catalog")?
+        assert catalog.count("\td\t") == 1
+        put("${h.path}/catalog", catalog.replace("\td\t", "\tc\t"))?
+        // The unchanged file must be read with the DSH parser, not kept as an empty Claude source.
+        assert h.hits(["walrus"])?[0].agent == "dsh"
+        add(file, dsh_assistant("and the heron"))?
+        assert h.hits(["heron"])?[0].agent == "dsh" && h.run(["show", "01234567"])?.contains("count the walrus")
+    }? }
+}

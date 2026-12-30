@@ -4,7 +4,7 @@ namespace marrow
 /// The skill, the same text as `skills/marrow/SKILL.md`. A test compares the two.
 const SKILL: str = r#"---
 name: marrow
-description: Search the person's past agent sessions (Claude Code, Codex, agy and Pi) on this machine. Use before asking them something they may already have answered, and to find what they said they like or dislike, how something was done before, the exact command that worked, what was decided and why, where a session, file or number is, or the text of a lost file. Also finds what was said earlier in this session after its context was summarised, and what agents keep having to look up.
+description: Search the person's past agent sessions (Claude Code, Codex, agy, Pi and DSH) on this machine. Use before asking them something they may already have answered, and to find what they said they like or dislike, how something was done before, the exact command that worked, what was decided and why, where a session, file or number is, or the text of a lost file. Also finds what was said earlier in this session after its context was summarised, and what agents keep having to look up.
 license: MIT
 metadata:
   source: https://github.com/austeane/blood-marrow
@@ -116,6 +116,11 @@ fn agents_here() -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Env } fails { st
     let pi = false
     for d in either("$h/.pi/agent", "PI_CODING_AGENT_DIR", "sessions") { if std.sys.Fs.exists(d)? { pi = true } }
     if pi { out.push(("Pi", "$h/.agents/skills")) }
+    // DSH shares the user-level skills folder with Codex and Pi unless it was moved.
+    let shared = if std.sys.Env.var("DSH_AGENTS_HOME") is .Some(d) && d.len() > 0 { clean_root(given_path(d)) } else { "$h/.agents" }
+    for d in either("$h/.dsh", "DSH_HOME", "sessions") {
+        if std.sys.Fs.exists(d)? { out.push(("DSH", "$shared/skills")) }
+    }
     out
 }
 
@@ -145,7 +150,7 @@ fn teach(skills: str, remove: bool) -> str needs { std.sys.Fs } fails { std.sys.
 fn setup(s: Setup) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, marrow.Refused } {
     let all = agents_here()?
     if all.len() == 0 {
-        fail Refused { why: "found no Claude Code, Codex, agy or Pi here. For another agent, add to its instructions: To look up earlier sessions, run `marrow help`." }
+        fail Refused { why: "found no Claude Code, Codex, agy, Pi or DSH here. For another agent, add to its instructions: To look up earlier sessions, run `marrow help`." }
     }
     let shut = false
     let ready: Vec<str> = []

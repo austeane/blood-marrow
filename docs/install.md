@@ -9,7 +9,7 @@ The commands are in the [README](../README.md#install). This page says what they
 | | Where it goes |
 |---|---|
 | The program | Homebrew's folder, or `~/.local/bin` with the script |
-| The skill | `~/.claude/skills/marrow` for Claude Code, and `skills/marrow` in `$CLAUDE_CONFIG_DIR` if you set that; `~/.agents/skills/marrow` for Codex and Pi, `~/.gemini/config/skills/marrow` for agy |
+| The skill | `~/.claude/skills/marrow` for Claude Code, and `skills/marrow` in `$CLAUDE_CONFIG_DIR` if you set that; `~/.agents/skills/marrow` for Codex, Pi and DSH (`skills/marrow` in `$DSH_AGENTS_HOME` if set), `~/.gemini/config/skills/marrow` for agy |
 | The index | `~/.marrow` |
 
 On Windows, `~` stands for your user folder, such as `C:\Users\sam`. The program is not signed yet, so Windows may warn about it.

@@ -22,7 +22,7 @@ test "a roots file is read line by line" {
 fn complaint(line: str) -> str { provide { std.sys.Fs.Empty } { try { let _ = roots_in(line, "roots", "/home/sam")?; "" } catch { Refused { why } => why } } }
 
 test "a mistake in a roots file is named with its line" {
-    assert complaint("a\tcursor\t/b") == "roots, line 1: \"cursor\" is not claude, codex, agy or pi"
+    assert complaint("a\tcursor\t/b") == "roots, line 1: \"cursor\" is not claude, codex, agy, pi or dsh"
     assert complaint("a claude /b").starts_with("roots, line 1: write an account name")
     assert complaint("a\tclaude\tb").contains("whole path")
     assert complaint("a/b\tclaude\t/b").contains("cannot have a /")

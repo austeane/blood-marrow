@@ -260,7 +260,7 @@ pub fn Look.count(l: Look) -> u64 {
 /// compressed one, have the same.
 pub fn name_key(path: str) -> u64 {
     let d = std.bytes.of_str(path)
-    let end = if path.ends_with(".zst") { d.len() - 4 } else { d.len() }
+    let end = d.len() - packed_suffix(path)
     let from = end
     while from > 0 && d[from - 1] != '/' { from -= 1 }
     std.hash.wyhash(d[from..end], 0)

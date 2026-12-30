@@ -208,7 +208,7 @@ priv fn absent(s: Source, r: Root, m: Missing, p: Present) -> bool needs { std.s
         if p.codex.contains(file_id(s)) || p.codex.contains(own) { return false }
     }
     let path = key_of(s.path, .Claude)
-    if p.paths.contains(path) || entry_kind(path)? is .Some(_) || entry_kind("$path.zst")? is .Some(_) { return false }
+    if p.paths.contains(path) || entry_kind(path)? is .Some(_) || entry_kind("$path.zst")? is .Some(_) || entry_kind("$path.zstd")? is .Some(_) { return false }
     let .Some(a) = folder_id(r.path) else { return false }
     let .Some(b) = folder_id(parent) else { return false }
     m.owner == a && m.parent == b

@@ -15,6 +15,10 @@ pub fn is_whole_path(path: str) -> bool {
 
 pub fn home_dir() -> str needs { std.sys.Env } { slashed(std.sys.home_dir() ?? "/") }
 
+/// The two compressed-transcript suffixes Marrow accepts, in bytes.
+pub fn packed_suffix(path: str) -> u64 { if path.ends_with(".zst") { 4 } else if path.ends_with(".zstd") { 5 } else { 0 } }
+pub fn packed_file(path: str) -> bool { packed_suffix(path) > 0 }
+
 /// `path` written one way, without `.`, `..`, repeated `/` or a trailing `/`.
 /// When `..` steps out of a link so the shortened path would name another folder, keeps `path` as written.
 pub fn clean_root(path: str) -> str needs { std.sys.Fs } {

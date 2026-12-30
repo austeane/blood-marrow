@@ -38,7 +38,7 @@ priv fn Walk.folder(mut w: Walk, known: Set<u64>, name: str, path: str, root: u6
     w.folders.push(Folder { path: path.clone(), root })
 }
 
-priv fn is_transcript(name: str) -> bool { name.ends_with(".jsonl") || name.ends_with(".jsonl.zst") }
+priv fn is_transcript(name: str) -> bool { name.ends_with(".jsonl") || name.ends_with(".jsonl.zst") || name.ends_with(".jsonl.zstd") }
 
 @repr(C)
 @derive(Copy)

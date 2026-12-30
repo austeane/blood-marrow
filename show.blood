@@ -105,6 +105,7 @@ pub fn short(id: str, by_time: bool) -> str {
 
 /// The short id of the session of `s`. One that the person chose in Pi stays whole.
 pub fn short_id(s: Source) -> str {
+    if s.agent is .Dsh && s.session.starts_with("session-") { return short(s.session[8..s.session.len()].clone(), false) }
     if s.agent is .Pi && s.session.len() > 0 && s.session.len() != 36 { s.session.clone() } else { short(whole_id(s), s.agent is .Codex) }
 }
 
@@ -138,10 +139,16 @@ pub fn asked_first(s: Source) -> str {
 /// The id in the name of the file that holds `s`. The files of agy all have one name.
 pub fn file_id(s: Source) -> str {
     if s.agent is .Agy { return s.session.clone() }
+    if s.agent is .Dsh {
+        // Every DSH transcript is named session.vN.jsonl.zstd; its parent directory is its id.
+        let dir = s.path[0..(s.path.rfind("/") ?? 0)]
+        let from = (dir.rfind("/") ?? return dir.clone()) + 1
+        return dir[from..dir.len()].clone()
+    }
     let from: u64 = 0
     for i in 0..s.path.len() { if s.path.byte(i) == '/' { from = i + 1 } }
     let end = s.path.len()
-    for tail in [".zst", ".jsonl"] { if s.path[from..end].ends_with(tail) { end -= tail.len() } }
+    for tail in [".zstd", ".zst", ".jsonl"] { if s.path[from..end].ends_with(tail) { end -= tail.len() } }
     // Two folders can have a session of one id in Pi. The date before it tells their files apart.
     if s.agent is .Pi { return s.path[from..s.path.find_from("_", from) ?? end].clone() }
     // Codex puts the date before the id.
@@ -199,7 +206,7 @@ fn sub_id(c: Catalog, file: u64, twin: bool) -> str {
 
 /// The agent, and the account when the person named theirs.
 fn agent_name(s: Source) -> str {
-    let agent = match s.agent { .Claude => "Claude", .Codex => "Codex", .Agy => "agy", .Pi => "Pi" }
+    let agent = match s.agent { .Claude => "Claude", .Codex => "Codex", .Agy => "agy", .Pi => "Pi", .Dsh => "DSH" }
     if s.account.len() > 0 { "$agent ${s.account}" } else { agent.clone() }
 }
 
@@ -265,7 +272,12 @@ fn shared_ids(c: Catalog, groups: Vec<Vec<u64>>) -> Set<str> {
 }
 
 /// Whether `part` begins or ends `id`.
-pub fn fits(id: str, part: str) -> bool { part.len() > 0 && (id.starts_with(part) || id.ends_with(part)) }
+pub fn fits(id: str, part: str) -> bool {
+    if part.len() == 0 { return false }
+    if id.starts_with(part) || id.ends_with(part) { return true }
+    // DSH's newer ids prefix the UUID with "session-", which its short display id leaves out.
+    id.starts_with("session-") && (id[8..id.len()].starts_with(part) || id[8..id.len()].ends_with(part))
+}
 
 /// The sessions whose id, or that of a subagent or a file of theirs, starts or ends with `what`. Before that
 /// can stand the account or the session, as in `account/id`.

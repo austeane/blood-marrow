@@ -67,6 +67,9 @@ pub struct Found {
     lead_segments: Vec<u64> = []
 }
 
+/// Whether `id` names this main session or, for DSH, this worker's own session.
+pub fn is_own_session(s: Source, id: str) -> bool { id.len() > 0 && (s.session == id || s.agent is .Dsh && s.sub == id) }
+
 /// Whether two transcripts belong to one session.
 pub fn same_session(a: Source, b: Source) -> bool {
     a.session == b.session && a.account == b.account && a.agent == b.agent && (a.session.len() > 0 || a.path == b.path)
@@ -972,7 +975,7 @@ pub fn search(c: Catalog, segs: Vec<Segment>, mut q: Query) -> Vec<Found>
             if has_here && std.bytes.cmp(project_bytes(c.sources[i].cwd), here_project) is .Equal { flags |= SAME_PROJECT }
             if c.sources[i].sub.len() > 0 { flags |= SUBAGENT }
             if c.sources[i].account == q.own_account { flags |= SAME_ACCOUNT }
-            if has_own_session && c.sources[i].session == q.own_session { flags |= OWN_SESSION }
+            if has_own_session && is_own_session(c.sources[i], q.own_session) { flags |= OWN_SESSION }
             out[i - from] = flags
         }
         out
